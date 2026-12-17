@@ -1,10 +1,10 @@
 # tKey · Bộ gõ tiếng Việt cho macOS và Windows
 
-**Tải tKey 0.3.4** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.4/tKey-0.3.4-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.4/tKey-0.3.4-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.4/tKey-0.3.4-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.4/tKey-0.3.4-Windows-x86.zip) · [Bản mới nhất](https://github.com/mtoan2111/tKey/releases/latest)
+**Tải tKey 0.3.5** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.5/tKey-0.3.5-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.5/tKey-0.3.5-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.5/tKey-0.3.5-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.5/tKey-0.3.5-Windows-x86.zip) · [Bản mới nhất](https://github.com/mtoan2111/tKey/releases/latest)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/tkey-macos-dark.png">
-  <img src="docs/images/tkey-macos-light.png" alt="Màn hình Tổng quan của tKey 0.3.4 trên macOS. Chế độ V đang bật, ô Gõ thử chuyển Tieengs Vieetj thành Tiếng Việt." width="100%">
+  <img src="docs/images/tkey-macos-light.png" alt="Màn hình Tổng quan của tKey trên macOS. Chế độ V đang bật, ô Gõ thử chuyển Tieengs Vieetj thành Tiếng Việt." width="100%">
 </picture>
 
 tKey mặc định dùng **Telex** và **Unicode**. Nhấn <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> để chuyển giữa **V** (tiếng Việt) và **E** (tiếng Anh).
