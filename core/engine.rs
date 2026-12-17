@@ -165,10 +165,15 @@ impl Word {
         ) {
             return None;
         }
-        if onset == b"k" && !b"eiEy".contains(&nucleus[0]) {
-            return None;
-        }
-        if !valid(nucleus, tail) && !matches!(word, b"quyn" | b"quynh" | b"gieng" | b"giEng") {
+        // "k" takes any rime: besides the i, e, ê and y of standard spelling it
+        // starts place and family names (Bắc Kạn, Kôn, Kốc).
+        // "DBk" and "lBk" are Đắk and Lắk, the only rimes here ending in k.
+        if !valid(nucleus, tail)
+            && !matches!(
+                word,
+                b"quyn" | b"quynh" | b"quych" | b"quyu" | b"gieng" | b"giEng" | b"DBk" | b"lBk"
+            )
+        {
             return None;
         }
         Some(Nucleus { start, end })
@@ -202,12 +207,14 @@ fn valid(v: &[u8], tail: &[u8]) -> bool {
         b"Q" => matches!(tail, b"" | b"m" | b"n" | b"p" | b"t"),
         b"y" => matches!(tail, b"" | b"t"),
         b"oe" | b"uye" | b"uyE" => matches!(tail, b"" | b"n" | b"t"),
+        // Loanwords with a long o: boóc, soóc, toòng.
+        b"oo" => matches!(tail, b"" | b"c" | b"ng"),
         b"ua" | b"uA" => matches!(tail, b"" | b"n" | b"ng" | b"t"),
         b"ue" | b"uE" => matches!(tail, b"" | b"c" | b"ch" | b"n" | b"nh"),
         b"ye" | b"yE" => matches!(tail, b"" | b"m" | b"n" | b"ng" | b"p" | b"t"),
         b"ai" | b"ao" | b"au" | b"ay" | b"Au" | b"Ay" | b"eo" | b"eu" | b"Eu" | b"ia" | b"iu"
         | b"oi" | b"Oi" | b"Qi" | b"ui" | b"uu" | b"Ua" | b"Ui" | b"Uu" | b"ieu" | b"iEu"
-        | b"oai" | b"oay" | b"oeo" | b"uay" | b"uAy" | b"uoi" | b"uou" | b"uOi" | b"uQi"
+        | b"oai" | b"oao" | b"oay" | b"oeo" | b"uay" | b"uAy" | b"uoi" | b"uou" | b"uOi" | b"uQi"
         | b"uQu" | b"uya" | b"uyu" | b"Uoi" | b"Uou" | b"UQi" | b"UQu" | b"yeu" | b"yEu" => {
             tail.is_empty()
         }
@@ -1052,7 +1059,7 @@ impl Engine {
                 // khachf must produce the same result as khafch.
                 let closed = !relaxed
                     && w.tone == 0
-                    && matches!(&w.letters[n.end..w.len], b"c" | b"p" | b"t");
+                    && matches!(&w.letters[n.end..w.len], b"c" | b"k" | b"p" | b"t");
                 if !(closed && (2..=4).contains(&t)) && (t > 0 || w.tone > 0) {
                     consumed = w.tone != t as u8;
                     w.tone = if consumed { t as u8 } else { 0 };
