@@ -17,17 +17,17 @@ Các từ gõ sai được ghi ra `.corpus/missed-*.tsv` và `.corpus/english-*.
 
 ## Kết quả
 
-tKey 0.3.5 cộng bản sửa âm tiết, Windows 10, ngày 17/12/2026. Cột Funput là số **họ công bố**, đo trên máy Apple M, không chạy lại ở đây.
+tKey 0.3.5 cộng bản sửa âm tiết, ngày 17/12/2026. Cột và dòng Funput là số **họ công bố**, không chạy lại ở đây.
 
 ### Tốc độ (Telex, cùng đoạn văn)
 
-| | tKey | Funput engine |
-|---|---:|---:|
-| Thời gian mỗi phím | ~58 ns | ~110 ns |
-| Cấp phát heap mỗi phím | 0 | ~1 |
-| `size_of::<Engine>` | 2656 byte | 216 byte |
+| | tKey, PC Windows 10 | tKey, Apple M1 Pro | Funput engine, Apple M |
+|---|---:|---:|---:|
+| Thời gian mỗi phím | ~58 ns | ~77 ns | ~110 ns |
+| Cấp phát heap mỗi phím | 0 | 0 | ~1 |
+| `size_of::<Engine>` | 2656 byte | 2656 byte | 216 byte |
 
-Hai máy khác nhau nên tốc độ chỉ để tham khảo. Số này không gồm hook bàn phím của hệ điều hành và phần ứng dụng vẽ chữ.
+Số trên M1 Pro (macOS 15.7, rustc 1.99.1) đo lúc máy đang bận việc khác. Funput không nói rõ chip nào và không được chạy lại, nên so tốc độ chỉ để tham khảo. Số này không gồm hook bàn phím của hệ điều hành và phần ứng dụng vẽ chữ.
 
 ### Gõ lại âm tiết tiếng Việt (Viet74K)
 
