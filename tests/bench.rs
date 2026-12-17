@@ -228,17 +228,10 @@ const RIMES: &str = "a ac ach ai am an ang anh ao ap at au ay ăc ăm ăn ăng �
     uy uya uych uyn uynh uyt uyu uyên uyêt ư ưa ưc ưi ưn ưng ưt ưu ươc ươi ươm ươn ương ươp ươt ươu \
     y ych yn ynh yt";
 
-/// Misspellings in Viet74K (two tones, or a tone on the wrong letter), as listed
-/// by Funput's CORPUS_NOISE. They are not counted as standard syllables.
-const NOISE: &str = "chưởì cướì cưỡì dướỉ dịệp lèõ lưỡì lưỡí lưỡỉ lạị ngườì ngườí ngồí phổí \
-    gìặt gĩữ qùy qúy qũy qụy gịa gỵa ngươí ngóeo quoắt rià sóoc tơì tươì";
-
-/// Whether a word is built as a standard syllable: a known onset and rime, with
-/// only sắc or nặng before a stop. Written without looking at the engine's own
-/// tables, so it cannot hide what the engine rejects.
-fn standard(word: &str) -> bool {
+/// A word without its tone marks, in lower case, and the tones it carried.
+fn split_tones(word: &str) -> (String, Vec<usize>) {
     let mut tones = Vec::new();
-    let plain: String = word
+    let plain = word
         .to_lowercase()
         .chars()
         .map(|c| {
@@ -253,6 +246,19 @@ fn standard(word: &str) -> bool {
             c
         })
         .collect();
+    (plain, tones)
+}
+
+/// Misspellings in Viet74K (two tones, or a tone on the wrong letter), as listed
+/// by Funput's CORPUS_NOISE. They are not counted as standard syllables.
+const NOISE: &str = "chưởì cướì cưỡì dướỉ dịệp lèõ lưỡì lưỡí lưỡỉ lạị ngườì ngườí ngồí phổí \
+    gìặt gĩữ qùy qúy qũy qụy gịa gỵa ngươí ngóeo quoắt rià sóoc tơì tươì";
+
+/// Whether a word is built as a standard syllable: a known onset and rime, with
+/// only sắc or nặng before a stop. Written without looking at the engine's own
+/// tables, so it cannot hide what the engine rejects.
+fn standard(word: &str) -> bool {
+    let (plain, tones) = split_tones(word);
     if tones.len() > 1 {
         return false;
     }
@@ -313,6 +319,91 @@ fn coverage() {
             );
             std::fs::create_dir_all("benchmarks/.corpus").unwrap();
             std::fs::write(report, missed.join("\n")).unwrap();
+        }
+    }
+}
+
+// ── Every spelling the rules allow ─────────────────────────────────────────
+
+/// Whether spelling lets `onset` stand before `rime`.
+fn joins(onset: &str, rime: &str) -> bool {
+    let front = rime.starts_with(['i', 'e', 'ê', 'y']);
+    let soft = rime.starts_with(['i', 'e', 'ê']);
+    if rime.starts_with('y') && !matches!(onset, "" | "qu") {
+        return rime == "y" && matches!(onset, "h" | "k" | "l" | "m" | "s" | "t" | "v");
+    }
+    match onset {
+        "" => !rime.starts_with("iê") && !matches!(rime, "ych" | "yn" | "ynh" | "yt"),
+        "k" => front,
+        "c" => !front,
+        "gh" | "ngh" => soft,
+        "g" | "ng" => !soft,
+        "gi" => !rime.starts_with(['i', 'y']),
+        "qu" => !rime.starts_with(['o', 'u', 'ư']) || rime == "ôc",
+        _ => true,
+    }
+}
+
+/// Each onset, rime and tone that spelling allows, typed and checked. Many are
+/// not words; they show which parts of the syllable table the engine refuses.
+/// Any placement of the tone mark counts.
+#[test]
+#[ignore = "measurement"]
+fn generated() {
+    println!("\nmethod | tone key | syllables | covered | missed | percent");
+    let onsets: Vec<&str> = std::iter::once("").chain(ONSETS.split_whitespace()).collect();
+    for (name, method) in [("Telex", TELEX), ("VNI", VNI)] {
+        for (order, tone_last) in [("before the final consonant", false), ("last", true)] {
+            let tones = if method == VNI {
+                ["", "2", "3", "4", "1", "5"]
+            } else {
+                ["", "f", "r", "x", "s", "j"]
+            };
+            let mut total = 0;
+            let mut missed = Vec::new();
+            for onset in onsets.iter().filter(|&&o| o != "q") {
+                for rime in RIMES.split_whitespace().filter(|r| joins(onset, r)) {
+                    let coda = ["ch", "ng", "nh", "c", "m", "n", "p", "t"]
+                        .into_iter()
+                        .find(|c| rime.ends_with(c))
+                        .unwrap_or("");
+                    let plain = format!("{onset}{rime}");
+                    let head = encode(&plain[..plain.len() - coda.len()], method, false);
+                    let coda_keys = encode(&plain, method, false)[head.len()..].to_owned();
+                    for (tone, key) in tones.iter().enumerate() {
+                        if matches!(coda, "c" | "ch" | "p" | "t") && tone < 4 {
+                            continue;
+                        }
+                        let keys = if tone_last {
+                            format!("{head}{coda_keys}{key}")
+                        } else {
+                            format!("{head}{key}{coda_keys}")
+                        };
+                        let want = (plain.clone(), Vec::from_iter((tone != 0).then_some(tone)));
+                        let got = typed(method, false, 0, &keys);
+                        total += 1;
+                        if split_tones(&got) != want {
+                            missed.push(format!("{plain}\t{tone}\t{keys}\t{got}"));
+                        }
+                    }
+                }
+            }
+            println!(
+                "{name} | {order} | {total} | {} | {} | {:.2}%",
+                total - missed.len(),
+                missed.len(),
+                100.0 * (total - missed.len()) as f64 / total as f64,
+            );
+            std::fs::create_dir_all("benchmarks/.corpus").unwrap();
+            std::fs::write(
+                format!(
+                    "benchmarks/.corpus/generated-{}-{}.tsv",
+                    name.to_lowercase(),
+                    if tone_last { "tone-last" } else { "tone-inline" }
+                ),
+                missed.join("\n"),
+            )
+            .unwrap();
         }
     }
 }

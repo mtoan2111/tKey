@@ -614,3 +614,22 @@ fn long_words_survive_key_buffer_compaction() {
         assert!(e.plain_space());
     }
 }
+
+#[test]
+fn names_and_loanwords_outside_the_standard_rimes_take_tones() {
+    let e = Engine::default();
+    for (keys, word) in [
+        ("Bawcs Kajn", "Bắc Kạn"),
+        ("Koon Koosc", "Kôn Kốc"),
+        ("Ddawks Lawks", "Đắk Lắk"),
+        ("Ddawsk Lawsk", "Đắk Lắk"),
+        ("booosc mooosc sooosc", "boóc moóc soóc"),
+        ("vooojc tooofng xooong", "voọc toòng xoong"),
+        ("loaos ngoaos khoaof", "loáo ngoáo khoào"),
+        ("quychs quyus", "quých quýu"),
+    ] {
+        assert_eq!(String::from_utf16(&e.preview(keys)).unwrap(), word);
+    }
+    // A stop takes sắc or nặng only, and other consonants still cannot carry k.
+    assert_eq!(String::from_utf16(&e.preview("Ddawkf awks")).unwrap(), "Đăkf ăks");
+}
