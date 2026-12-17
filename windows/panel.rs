@@ -540,7 +540,7 @@ unsafe fn keys(dc: HDC, x: i32, y: i32, shortcut: &str) {
         }
         card(dc, rect(x, y, width, 24), c.edge, 7, c.card);
         card(dc, rect(x + 1, y + 1, width - 2, 21), c.field, 6, c.edge);
-        label(dc, rect(x, y, width, 24), key, 5, c.ink, DT_CENTER);
+        label(dc, rect(x, y, width, 24), key, 14, c.ink, DT_CENTER);
     }
 }
 unsafe fn paint(dc: HDC) {
@@ -552,8 +552,8 @@ unsafe fn paint(dc: HDC) {
     let rule = |y| fill(dc, rect(281, y, 806, 1), c.line);
     let line = |x, y, w, h, s: &str, f, color| label(dc, rect(x, y, w, h), s, f, color, DT_LEFT);
     let row = |y, title: &str, note: &str| {
-        line(300, y + 8, 425, 22, title, 1, c.ink);
-        line(300, y + 29, 515, 21, note, 5, c.muted);
+        line(300, y + 8, 425, 22, title, 8, c.ink);
+        line(300, y + 29, 515, 21, note, 9, c.muted);
     };
     let field = |id, x, y, w, h| {
         panel(
@@ -638,7 +638,7 @@ unsafe fn paint(dc: HDC) {
         WHITE,
         DT_CENTER,
     );
-    line(68, 657, 170, 22, mode(), 5, c.ink);
+    line(68, 657, 170, 22, mode(), 15, c.ink);
     line(
         68,
         678,
@@ -648,7 +648,7 @@ unsafe fn paint(dc: HDC) {
         9,
         c.muted,
     );
-    line(280, 8, 808, 39, PAGES[page].0, 2, c.ink);
+    line(280, 6, 808, 44, PAGES[page].0, 2, c.ink);
     line(280, 46, 808, 24, PAGES[page].1, 0, c.muted);
     match page {
         0 => {
@@ -668,7 +668,7 @@ unsafe fn paint(dc: HDC) {
                 if i > 0 {
                     label(dc, rect(x - 21, 218, 21, 24), "+", 0, WHITE, DT_CENTER);
                 }
-                label(dc, rect(x, 218, width, 24), key, 5, WHITE, DT_CENTER);
+                label(dc, rect(x, 218, width, 24), key, 14, WHITE, DT_CENTER);
                 end = x + width;
             }
             line(end + 12, 218, 180, 24, "để chuyển nhanh", 13, WHITE);
@@ -1139,8 +1139,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             } else {
                 let bg = if pressed { c.field } else { c.card };
                 fill(dc, r, bg);
-                line(19, 6, 650, 23, &name, 1, c.ink);
-                line(19, 29, 650, 21, note, 5, c.muted);
+                line(19, 6, 650, 23, &name, 8, c.ink);
+                line(19, 29, 650, 21, note, 9, c.muted);
                 line(
                     708,
                     0,
@@ -1191,12 +1191,12 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                     gradient(face, 135.0, [from, mix(from, to, 0.5), to]),
                 );
                 blit(dc, &canvas, 0, 0);
-                center(&name, 5, WHITE);
+                center(&name, 15, WHITE);
             } else {
                 canvas.fill(face, hex(if pressed { c.soft } else { c.card }), 1.0);
                 canvas.border(face, px(1) as f32, hex(c.edge), 1.0);
                 blit(dc, &canvas, 0, 0);
-                center(&name, 8, c.ink);
+                center(&name, 13, c.ink);
             }
         }
         SAMPLE_BUTTON => {
@@ -1230,10 +1230,10 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             fill(dc, r, c.card);
             if active {
                 card(dc, r, if pressed { track() } else { c.accent }, 6, c.card);
-                center(&name, 1, WHITE);
+                center(&name, 15, WHITE);
             } else {
                 card(dc, r, if pressed { c.soft } else { c.field }, 6, c.card);
-                center(&name, 0, c.ink);
+                center(&name, 13, c.ink);
             }
         }
     }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+use crate::dwrite;
 use crate::soft::{gradient, hero, mix, Canvas, Shape};
 use std::{
     cell::{Cell, RefCell},
@@ -34,6 +35,26 @@ const METHODS: [&str; 6] = [
     "VIQR",
     "VIQR*",
     "Tự định nghĩa",
+];
+const UI: &str = "Segoe UI";
+// The design's type scale: logical size, weight, face and tracking in em.
+const TYPE: [(i32, i32, &str, f32); 16] = [
+    (14, 400, UI, 0.0),
+    (16, 600, UI, 0.0),
+    (32, 600, UI, -0.02),
+    (20, 400, "Consolas", 0.0),
+    (18, 400, "Segoe MDL2 Assets", 0.0),
+    (14, 600, UI, 0.0),
+    (44, 700, UI, 0.0),
+    (20, 700, UI, 0.0),
+    (14, 400, UI, 0.0),
+    (12, 400, UI, 0.0),
+    (40, 600, UI, -0.02),
+    (30, 600, UI, -0.01),
+    (22, 700, UI, 0.0),
+    (13, 400, UI, 0.0),
+    (12, 600, UI, 0.0),
+    (13, 600, UI, 0.0),
 ];
 const ENCODINGS: [&str; 5] = ["Unicode", "Unicode tổ hợp", "TCVN3", "VNI Windows", "VIQR"];
 thread_local! {
@@ -99,7 +120,7 @@ thread_local! {
     static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};
     static PREFS:Cell<Prefs>=Cell::new(Prefs::default());
     static DPI:Cell<i32>=const{Cell::new(96)};
-    static FONTS:Cell<[HFONT;15]>=const{Cell::new([null_mut();15])};
+    static FONTS:Cell<[HFONT;16]>=const{Cell::new([null_mut();16])};
     static TASKBAR:Cell<u32>=const{Cell::new(0)};
 }
 fn wide(s: &str) -> Vec<u16> {
@@ -922,6 +943,22 @@ unsafe fn panel(dc: HDC, mut r: RECT, radius: i32, border: u32, bg: u32) {
     card(dc, r, palette().card, radius - 1, border);
 }
 unsafe fn label(dc: HDC, mut r: RECT, text: &str, font: usize, color: u32, align: u32) {
+    let (size, weight, face, tracking) = TYPE[font];
+    let style = dwrite::Style {
+        face,
+        size: px(size).max(10) as f32,
+        weight,
+        tracking,
+    };
+    let side = match align {
+        DT_CENTER => dwrite::Align::Center,
+        DT_RIGHT => dwrite::Align::Right,
+        _ => dwrite::Align::Left,
+    };
+    let bounds = [r.left, r.top, r.right, r.bottom];
+    if dwrite::draw(dc, bounds, text, &style, color, side) {
+        return;
+    }
     let old = SelectObject(dc, FONTS.get()[font]);
     SetBkMode(dc, TRANSPARENT as i32);
     SetTextColor(dc, color);
@@ -1204,43 +1241,24 @@ pub unsafe extern "system" fn WinMain(
             .min(fit.max(60)),
     );
     ReleaseDC(null_mut(), screen);
-    FONTS.set(
-        [
-            (15, 600, w!("Segoe UI")),
-            (16, 700, w!("Segoe UI")),
-            (28, 700, w!("Segoe UI")),
-            (20, 600, w!("Segoe UI")),
-            (18, 400, w!("Segoe MDL2 Assets")),
-            (14, 600, w!("Segoe UI")),
-            (34, 700, w!("Segoe UI")),
-            (20, 700, w!("Segoe UI")),
-            (14, 400, w!("Segoe UI")),
-            (12, 400, w!("Segoe UI")),
-            (40, 600, w!("Segoe UI")),
-            (30, 600, w!("Segoe UI")),
-            (22, 700, w!("Segoe UI")),
-            (13, 400, w!("Segoe UI")),
-            (12, 600, w!("Segoe UI")),
-        ]
-        .map(|(size, bold, face)| {
-            CreateFontW(
-                -px(size).max(10),
-                0,
-                0,
-                0,
-                bold,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET.into(),
-                0,
-                0,
-                CLEARTYPE_QUALITY.into(),
-                0,
-                face,
-            )
-        }),
-    );
+    FONTS.set(TYPE.map(|(size, weight, face, _)| {
+        CreateFontW(
+            -px(size).max(10),
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET.into(),
+            0,
+            0,
+            CLEARTYPE_QUALITY.into(),
+            0,
+            wide(face).as_ptr(),
+        )
+    }));
     let mut wc: WNDCLASSW = zeroed();
     wc.hInstance = instance;
     wc.lpszClassName = CLASS;
