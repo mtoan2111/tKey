@@ -368,9 +368,9 @@ unsafe fn action(id: usize) {
         }
         MODE => return select_mode(!p.enabled),
         METHOD_ROW..=LAST_METHOD_ROW => p.method = id - METHOD_ROW,
-        OUTPUT | SOURCE | DEST => {
+        ENCODING_ROW..=LAST_ENCODING_ROW => p.encoding = id - ENCODING_ROW,
+        SOURCE | DEST => {
             let (labels, current) = match id {
-                OUTPUT => (&ENCODINGS[..], p.encoding),
                 SOURCE => (&ENCODINGS[..], FROM.get()),
                 _ => (&ENCODINGS[..], TO.get()),
             };
@@ -379,7 +379,6 @@ unsafe fn action(id: usize) {
             };
             p = PREFS.get();
             match id {
-                OUTPUT => p.encoding = i,
                 SOURCE => FROM.set(i),
                 _ => TO.set(i),
             }
@@ -996,7 +995,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 if SAMPLE.replace(false) {
                     SetWindowTextW(child(SAMPLE_BUTTON), w!("Dùng ví dụ"));
                 }
-                InvalidateRect(hwnd, &rect(690, 396, 390, 90), 0);
+                InvalidateRect(hwnd, &rect(690, 396, 390, 125), 0);
                 InvalidateRect(child(SAMPLE_BUTTON), null(), 0);
                 return 0;
             }

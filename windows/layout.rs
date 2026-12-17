@@ -95,11 +95,15 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (1, RESTORE, "Tự khôi phục phím gốc", 656, 188, 432, 60),
     (1, IMPORT, "Nhập…", 824, 470, 116, 32),
     (1, EXPORT, "Xuất…", 952, 470, 116, 32),
-    (2, OUTPUT, "Bảng mã đầu ra", 824, 99, 244, 34),
-    (2, SOURCE, "Từ", 341, 202, 244, 34),
-    (2, DEST, "Sang", 690, 202, 244, 34),
-    (2, CLIP, "Chuyển clipboard", 712, 266, 183, 34),
-    (2, CONVERT, "Chuyển tệp…", 908, 266, 160, 34),
+    (2, ENCODING_ROW, "Unicode", 280, 122, 360, 48),
+    (2, ENCODING_ROW + 1, "Unicode tổ hợp", 280, 176, 360, 48),
+    (2, ENCODING_ROW + 2, "TCVN3", 280, 230, 360, 48),
+    (2, ENCODING_ROW + 3, "VNI Windows", 280, 284, 360, 48),
+    (2, LAST_ENCODING_ROW, "VIQR", 280, 338, 360, 48),
+    (2, SOURCE, "Từ", 680, 158, 384, 38),
+    (2, DEST, "Sang", 680, 224, 384, 38),
+    (2, CLIP, "Chuyển clipboard", 680, 326, 186, 36),
+    (2, CONVERT, "Chuyển tệp…", 878, 326, 186, 36),
     (
         3,
         SOUND,
@@ -186,11 +190,11 @@ fn visible(page: usize, section: usize, id: usize) -> bool {
         || (page == 6 && matches!(id, HIDE | QUIT))
 }
 
-// The try-it box is shared with the encoding page, which keeps its own spot.
+// The try-it box is shared with the encoding page, where it sits lower.
+const ENCODING_SAMPLE_DROP: i32 = 34;
 fn bounds(page: usize, id: usize, table: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
     match (page, id) {
-        (2, EDIT) => (317, 409, 324, 28),
-        (2, SAMPLE_BUTTON) => (947, 342, 121, 30),
+        (2, EDIT | SAMPLE_BUTTON) => (table.0, table.1 + ENCODING_SAMPLE_DROP, table.2, table.3),
         _ => table,
     }
 }
@@ -233,7 +237,9 @@ const EN_MACRO: usize = 148;
 const PUNCT: usize = 149;
 const IMPORT: usize = 150;
 const EXPORT: usize = 151;
-const OUTPUT: usize = 152;
+// One radio row per output encoding, in ENCODINGS order.
+const ENCODING_ROW: usize = 190;
+const LAST_ENCODING_ROW: usize = ENCODING_ROW + 4;
 const SOURCE: usize = 153;
 const DEST: usize = 154;
 const CLIP: usize = 155;

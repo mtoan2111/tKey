@@ -351,6 +351,59 @@ fn method_example(method: usize) -> &'static str {
         _ => "Sơ đồ phím đã nhập",
     }
 }
+fn encoding_example(encoding: usize) -> &'static str {
+    match encoding {
+        0 => "Dùng được với hầu hết ứng dụng",
+        1 => "Dấu tách rời khỏi chữ cái",
+        2 => "Phông .VnTime, .VnArial cũ",
+        3 => "Phông VNI-Times, VNI-Helve",
+        _ => "ASCII: Tie^'ng Vie^.t",
+    }
+}
+fn sample_drop() -> i32 {
+    if PAGE.get() == 2 {
+        ENCODING_SAMPLE_DROP
+    } else {
+        0
+    }
+}
+// The try-it card and its input box, on the overview and encoding pages.
+unsafe fn sample_layers(canvas: &mut Canvas) {
+    let c = palette();
+    let y = 368 + sample_drop();
+    soft_card(
+        canvas,
+        shape(280, y, 808, 146, 18),
+        hex(c.card),
+        hex(c.line),
+    );
+    let input = shape(304, y + 64, 350, 44, 14);
+    canvas.fill(input, hex(c.field), 1.0);
+    canvas.border(
+        input,
+        px(1) as f32,
+        hex(if GetFocus() == child(EDIT) {
+            c.tint
+        } else {
+            c.line
+        }),
+        1.0,
+    );
+}
+// The encoding rows and the conversion card.
+fn encoding_backdrop(canvas: &mut Canvas) {
+    let c = palette();
+    for i in 0..ENCODINGS.len() {
+        let (x, y, w, h) = placed(ENCODING_ROW + i);
+        soft_card(canvas, shape(x, y, w, h, 16), hex(c.card), hex(c.line));
+    }
+    soft_card(
+        canvas,
+        shape(656, 122, 432, 264, 18),
+        hex(c.card),
+        hex(c.line),
+    );
+}
 // Outline of a switch or radio button that is off.
 fn idle() -> u32 {
     if IS_DARK.get() {
@@ -366,13 +419,20 @@ unsafe fn show_methods() {
         if custom { SW_SHOW } else { SW_HIDE },
     );
 }
-unsafe fn method_row(dc: HDC, r: RECT, id: usize, name: &str, pressed: bool) {
+unsafe fn radio_row(
+    dc: HDC,
+    r: RECT,
+    id: usize,
+    name: &str,
+    example: &str,
+    active: bool,
+    pressed: bool,
+    backdrop: fn(&mut Canvas),
+) {
     let c = palette();
-    let method = id - METHOD_ROW;
-    let active = PREFS.get().method == method;
     let (x, y, w, h) = placed(id);
     let mut canvas = Canvas::new(px(x), px(y), r.right, r.bottom, hex(c.bg));
-    method_backdrop(&mut canvas);
+    backdrop(&mut canvas);
     let face = shape(x, y, w, h, 16);
     if active {
         canvas.fill(face, hex(c.soft), 1.0);
@@ -393,7 +453,7 @@ unsafe fn method_row(dc: HDC, r: RECT, id: usize, name: &str, pressed: bool) {
     blit(dc, &canvas, 0, 0);
     let line = |x, y, w, h, s: &str, f, color| label(dc, rect(x, y, w, h), s, f, color, DT_LEFT);
     line(48, 5, w - 140, 20, name, if active { 5 } else { 8 }, c.ink);
-    line(48, 26, w - 140, 17, method_example(method), 9, c.muted);
+    line(48, 26, w - 140, 17, example, 9, c.muted);
     if active {
         label(
             dc,
@@ -538,28 +598,16 @@ unsafe fn paint(dc: HDC) {
         }
         soft_card(
             &mut canvas,
-            shape(280, 368, 808, 146, 18),
-            hex(c.card),
-            hex(c.line),
-        );
-        let input = shape(304, 432, 350, 44, 14);
-        canvas.fill(input, hex(c.field), 1.0);
-        canvas.border(
-            input,
-            px(1) as f32,
-            hex(if GetFocus() == child(EDIT) {
-                c.tint
-            } else {
-                c.line
-            }),
-            1.0,
-        );
-        soft_card(
-            &mut canvas,
             shape(280, 526, 808, 102, 18),
             hex(c.card),
             hex(c.line),
         );
+    }
+    if matches!(page, 0 | 2) {
+        sample_layers(&mut canvas);
+    }
+    if page == 2 {
+        encoding_backdrop(&mut canvas);
     }
     if page == 1 {
         method_backdrop(&mut canvas);
@@ -669,26 +717,16 @@ unsafe fn paint(dc: HDC) {
             }
         }
         2 => {
-            tile(86, 60);
-            row(
-                86,
-                "Bảng mã đầu ra",
-                "Unicode dựng sẵn phù hợp với hầu hết ứng dụng.",
-            );
-            tile(158, 156);
-            line(300, 162, 700, 34, "Chuyển mã văn bản", 1, c.ink);
-            line(300, 202, 39, 34, "Từ", 0, c.muted);
-            line(630, 202, 58, 34, "Sang", 0, c.muted);
-            line(
-                300,
-                257,
-                406,
-                24,
-                "Chuyển clipboard sẽ thay nội dung bằng văn bản thuần.",
-                5,
-                c.muted,
-            );
-            line(300, 281, 406, 24, "Tệp kết quả được lưu riêng.", 5, c.muted);
+            line(282, 82, 230, 32, "Bảng mã đầu ra", 5, c.ink);
+            line(658, 82, 300, 32, "Chuyển mã văn bản", 5, c.ink);
+            line(680, 136, 100, 20, "Từ", 9, c.muted);
+            line(680, 202, 100, 20, "Sang", 9, c.muted);
+            for (y, note) in [
+                (272, "Chuyển clipboard sẽ thay nội dung bằng văn bản thuần."),
+                (292, "Tệp kết quả được lưu riêng."),
+            ] {
+                line(680, y, 384, 20, note, 9, c.muted);
+            }
         }
         3 => {
             tile(86, 182);
@@ -877,51 +915,22 @@ unsafe fn paint(dc: HDC) {
         }
         _ => {}
     }
-    if page == 2 {
-        tile(330, 161);
-        line(304, 345, 450, 24, "Gõ thử", 1, c.ink);
+    if matches!(page, 0 | 2) {
+        let y = sample_drop();
+        line(304, 382 + y, 400, 22, "Gõ thử", 5, c.ink);
         line(
             304,
-            374,
-            340,
-            22,
-            &format!("Bạn gõ ({})", method()),
-            5,
-            c.muted,
-        );
-        line(714, 374, 338, 22, "Kết quả", 5, c.muted);
-        card(
-            dc,
-            rect(304, 399, 350, 46),
-            if GetFocus() == child(EDIT) {
-                c.tint
-            } else {
-                c.line
-            },
-            6,
-            c.card,
-        );
-        card(dc, rect(305, 400, 348, 44), c.field, 5, c.line);
-        line(674, 399, 36, 46, "\u{e72a}", 4, c.tint);
-        let result = sample_result();
-        line(714, 399, 350, 46, &result, 2, c.ink);
-        line(304, 451, 758, 26, sample_note(), 5, c.muted);
-    }
-    if page == 0 {
-        line(304, 382, 400, 22, "Gõ thử", 5, c.ink);
-        line(
-            304,
-            408,
+            408 + y,
             340,
             20,
             &format!("Bạn gõ ({})", method()),
             9,
             c.muted,
         );
-        line(700, 408, 338, 20, "Kết quả", 9, c.muted);
-        line(664, 432, 30, 44, "\u{e72a}", 4, c.tint);
-        line(700, 431, 370, 46, &sample_result(), 11, c.tint);
-        line(304, 484, 758, 20, sample_note(), 9, c.muted);
+        line(700, 408 + y, 338, 20, "Kết quả", 9, c.muted);
+        line(664, 432 + y, 30, 44, "\u{e72a}", 4, c.tint);
+        line(700, 431 + y, 370, 46, &sample_result(), 11, c.tint);
+        line(304, 484 + y, 758, 20, sample_note(), 9, c.muted);
     }
 }
 
@@ -1046,16 +1055,37 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             line(76, 38, 154, 24, &desc, 1, c.ink);
             line(232, 28, 22, 24, "\u{e76c}", 4, c.muted);
         }
-        METHOD_ROW..=LAST_METHOD_ROW => method_row(dc, r, id, &name, pressed),
-        OUTPUT | SOURCE | DEST => {
-            let selected = match id {
-                OUTPUT => ENCODINGS[p.encoding],
-                SOURCE => ENCODINGS[FROM.get()],
-                _ => ENCODINGS[TO.get()],
-            };
-            panel(dc, r, 6, if pressed { c.tint } else { c.edge }, c.card);
-            line(12, 0, 190, 34, selected, 0, c.ink);
-            line(212, 0, 28, 34, "\u{e70d}", 4, c.ink);
+        METHOD_ROW..=LAST_METHOD_ROW => {
+            let i = id - METHOD_ROW;
+            let example = method_example(i);
+            let active = p.method == i;
+            radio_row(dc, r, id, &name, example, active, pressed, method_backdrop);
+        }
+        ENCODING_ROW..=LAST_ENCODING_ROW => {
+            let i = id - ENCODING_ROW;
+            let example = encoding_example(i);
+            let active = p.encoding == i;
+            radio_row(
+                dc,
+                r,
+                id,
+                &name,
+                example,
+                active,
+                pressed,
+                encoding_backdrop,
+            );
+        }
+        SOURCE | DEST => {
+            let selected = ENCODINGS[if id == SOURCE { FROM.get() } else { TO.get() }];
+            let mut canvas = Canvas::new(0, 0, r.right, r.bottom, hex(c.card));
+            let face = Shape::new(0, 0, r.right, r.bottom, px(12));
+            canvas.fill(face, hex(c.field), 1.0);
+            let edge = if pressed { c.tint } else { c.edge };
+            canvas.border(face, px(1) as f32, hex(edge), 1.0);
+            blit(dc, &canvas, 0, 0);
+            line(14, 0, 330, 38, selected, 8, c.ink);
+            line(350, 0, 24, 38, "\u{e70d}", 4, c.muted);
         }
         SOUND | SPELL | RESTORE | REMEMBER | EXTENDED | CASE | EN_MACRO | PUNCT | FREE | MODERN
         | EXPAND | CAPITALIZE | AUTOCORRECT | ADMIN | LOGIN | LOCATION | AUTO_CHECK | PRELOAD => {
@@ -1139,16 +1169,16 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 );
             }
         }
-        HIDE | QUIT | ADD | MAP | IMPORT | EXPORT | REMOVE => {
-            // The shorthand buttons sit on a card, the others on the window.
-            let under = if matches!(id, ADD | IMPORT | EXPORT | REMOVE) {
+        HIDE | QUIT | ADD | MAP | IMPORT | EXPORT | REMOVE | CLIP | CONVERT => {
+            // Some of these sit on a card, the others on the window.
+            let under = if matches!(id, ADD | IMPORT | EXPORT | REMOVE | CLIP | CONVERT) {
                 c.card
             } else {
                 c.bg
             };
             let mut canvas = Canvas::new(0, 0, r.right, r.bottom, hex(under));
             let face = Shape::new(0, 0, r.right, r.bottom, px(12));
-            if matches!(id, HIDE | ADD) {
+            if matches!(id, HIDE | ADD | CLIP) {
                 let (from, to) = (hex(c.accent), hex(c.acc2));
                 let (from, to) = if pressed {
                     (hex(track()), hex(track()))
