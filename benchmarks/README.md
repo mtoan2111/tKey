@@ -43,7 +43,7 @@ Bộ lọc "âm tiết chuẩn" viết riêng theo bảng âm đầu và vần n
 
 Những chỗ tKey chưa gõ được (cài đặt mặc định):
 
-- `k` đứng trước `a, o, ô, ơ, u`: `Kạn` (Bắc Kạn), `Kon`, `Kốc`.
+- `k` đứng trước `a, o, ô, ơ, u` không nhận dấu: `Kạn` (Bắc Kạn), `Kôn`, `Kốc`.
 - Vần `oo` có dấu hoặc có âm cuối đi kèm dấu: `boóc`, `moóc`, `soóc`, `voọc`, `toòng`.
 - Gõ dấu ở cuối: `loáo`, `ngoáo`, `quých`, `quýu`.
 - Tên địa danh ngoài bảng vần chuẩn (không tính trong tập trên): `Đắk`, `Lắk` chỉ đúng khi gõ dấu ngay sau `ă` (`Ddawsk`), gõ `Ddawks` ra `Đăks`.
