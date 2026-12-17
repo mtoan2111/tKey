@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use super::*;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering::*},
-    mpsc, OnceLock,
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering::*},
+        mpsc, Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     System::Com::*,
@@ -21,6 +24,9 @@ const ADDRESS: usize = 2;
 // Late responses from UI Automation cannot overwrite a newer focus.
 static FIELD: AtomicUsize = AtomicUsize::new(UNKNOWN);
 static NOTIFY: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+// Shared by the hook thread and the UI Automation thread. Never hold the lock
+// across a system call.
+static NAMES: Mutex<crate::names::NameCache> = Mutex::new(crate::names::NameCache::new());
 thread_local! {
     static PREVIOUS:Cell<HWND>=const {Cell::new(null_mut())};
     static SHORTCUT:Cell<bool>=const {Cell::new(false)};
@@ -33,6 +39,11 @@ thread_local! {
 pub(super) unsafe fn executable(hwnd: HWND) -> Option<String> {
     let mut pid = 0;
     GetWindowThreadProcessId(hwnd, &mut pid);
+    let window = hwnd as usize;
+    let cached = NAMES.lock().unwrap_or_else(|e| e.into_inner()).get(window, pid);
+    if cached.is_some() {
+        return cached;
+    }
     let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
     if handle.is_null() {
         return None;
@@ -45,7 +56,14 @@ pub(super) unsafe fn executable(hwnd: HWND) -> Option<String> {
         return None;
     }
     let path = String::from_utf16_lossy(&buf[..n as usize]);
-    Some(path.rsplit('\\').next()?.to_lowercase())
+    let name = path.rsplit('\\').next()?.to_lowercase();
+    if pid != 0 {
+        NAMES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .put(window, pid, &name);
+    }
+    Some(name)
 }
 
 fn browser(name: &str) -> bool {
