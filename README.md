@@ -62,7 +62,7 @@ Trong cửa sổ tKey, nhấn **⌘ F** trên Mac hoặc **Ctrl + F** trên Wind
 2. Nhập `tp` vào ô **Viết tắt** và `Thành phố` vào ô **Nội dung thay thế** rồi bấm **Thêm** hoặc **Lưu**.
 3. Gõ `tp` rồi nhấn Space để nhập **Thành phố**.
 
-Trong **Nâng cao**, bạn có thể bật gõ tắt ở chế độ Anh, phân biệt chữ hoa và chữ thường hoặc cho phép gõ tắt trước dấu câu.
+Gõ tắt chạy ở cả chế độ V và E. Trong **Nâng cao**, bạn có thể tắt gõ tắt ở chế độ Anh, phân biệt chữ hoa và chữ thường hoặc cho phép gõ tắt trước dấu câu.
 
 ### Tự sửa chính tả
 

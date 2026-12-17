@@ -64,7 +64,7 @@ final class Settings: ObservableObject {
   @Published var rules: [String: String] = [:] { didSet { apply() } }
   @Published var restore = false { didSet { apply() } }
   @Published var spelling = true { didSet { apply() } }
-  @Published var englishMacros = false { didSet { apply() } }
+  @Published var englishMacros = true { didSet { apply() } }
   @Published var exact = false { didSet { apply() } }
   @Published var punctuation = false { didSet { apply() } }
   @Published var extended = false { didSet { apply() } }
@@ -109,7 +109,9 @@ final class Settings: ObservableObject {
   init(prefs: UserDefaults = .standard) {
     self.prefs = prefs
     updater = Updater(prefs)
-    prefs.register(defaults: ["enabled": true, "free": true, "sound": true, "spelling": true])
+    prefs.register(defaults: [
+      "enabled": true, "free": true, "sound": true, "spelling": true, "englishShortcuts": true,
+    ])
     enabled = prefs.bool(forKey: "enabled")
     fallback = enabled
     keymap = prefs.string(forKey: "keymap") ?? ""
@@ -126,7 +128,7 @@ final class Settings: ObservableObject {
     rules = prefs.dictionary(forKey: "rules") as? [String: String] ?? [:]
     restore = prefs.bool(forKey: "restore")
     exact = prefs.bool(forKey: "exact")
-    englishMacros = prefs.bool(forKey: "englishMacros")
+    englishMacros = prefs.bool(forKey: "englishShortcuts")
     punctuation = prefs.bool(forKey: "punctuation")
     extended = prefs.bool(forKey: "extended")
     modern = prefs.bool(forKey: "modern")
@@ -227,7 +229,7 @@ final class Settings: ObservableObject {
     for (key, value) in [
       "capitalize": capitalize, "autocorrect": autocorrect,
       "enabled": fallback, "sound": sound, "remember": remember, "restore": restore,
-      "spelling": spelling, "englishMacros": englishMacros, "exact": exact,
+      "spelling": spelling, "englishShortcuts": englishMacros, "exact": exact,
       "punctuation": punctuation, "extended": extended, "modern": modern, "literal": literal,
       "free": free,
       "expand": expand,
