@@ -78,7 +78,7 @@ Vào **Theo ứng dụng**, bấm **Thêm ứng dụng** rồi chọn chế đ�
 - **Tiếng Việt** hoặc **Tiếng Anh**: tKey chuyển sang chế độ đó mỗi khi bạn vào ứng dụng. Phím tắt vẫn đổi được, cho đến khi bạn rời ứng dụng.
 - **Theo tKey**: dùng chế độ chung, giống mọi ứng dụng không có trong danh sách.
 
-Ứng dụng mới thêm được đặt ngược với chế độ chung hiện tại. Trên Windows, bấm chế độ trên từng dòng hoặc chọn dòng rồi dùng phím ← → hay Space; tKey nhận diện theo tên tệp `.exe`.
+Ứng dụng mới thêm được đặt ngược với chế độ chung hiện tại. Bấm **×** cạnh một ứng dụng để gỡ. Trên Windows, bạn cũng có thể chọn dòng rồi dùng phím ← → hay Space để đổi chế độ, Delete để gỡ; tKey nhận diện theo tên tệp `.exe`.
 
 Nếu muốn tKey nhớ lần chọn **V** hoặc **E** gần nhất ở những ứng dụng không đặt sẵn, bật **Ghi nhớ Việt / Anh theo ứng dụng** rồi dùng phím tắt để chọn chế độ trong từng ứng dụng.
 

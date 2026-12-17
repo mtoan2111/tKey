@@ -10,7 +10,6 @@ const VI: usize = 122;
 const EN: usize = 123;
 const SAMPLE_BUTTON: usize = 124;
 const APP_LIST: usize = 127;
-const REMOVE_APP: usize = 128;
 const AUTO: usize = 129;
 const LIGHT: usize = 130;
 const DARK: usize = 131;
@@ -127,7 +126,6 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (4, EXCLUSIONS, "+  Thêm ứng dụng", 914, 138, 154, 36),
     (4, APP_LIST, "Danh sách ứng dụng", 281, 186, 806, 318),
     (4, FORGET, "Quên lựa chọn", 300, 522, 186, 36),
-    (4, REMOVE_APP, "Gỡ ứng dụng đã chọn", 860, 522, 208, 36),
     (
         4,
         REMEMBER,

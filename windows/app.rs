@@ -512,15 +512,6 @@ unsafe fn action(id: usize) {
             SetFocus(child(EDIT));
             return;
         }
-        REMOVE_APP => {
-            let index = SendMessageW(child(APP_LIST), LB_GETCURSEL, 0, 0) as usize;
-            let mut apps = PRESETS.with_borrow(Clone::clone);
-            if let Some(name) = apps.keys().nth(index).cloned() {
-                apps.remove(&name);
-                save_presets(apps);
-            }
-            return;
-        }
         LICENSES | FOLDER => {
             if let Ok(path) = std::env::current_exe() {
                 if let Some(folder) = path.parent() {
@@ -806,6 +797,17 @@ unsafe fn save_presets(apps: BTreeMap<String, Option<bool>>) {
     input::refresh_target();
     sync_apps();
     redraw();
+}
+unsafe fn remove_app(index: usize) {
+    let mut apps = PRESETS.with_borrow(Clone::clone);
+    let Some(name) = apps.keys().nth(index).cloned() else {
+        return;
+    };
+    apps.remove(&name);
+    let list = child(APP_LIST);
+    let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+    save_presets(apps);
+    SendMessageW(list, LB_SETTOPINDEX, top as usize, 0);
 }
 unsafe fn set_preset(index: usize, mode: Option<bool>) {
     let mut apps = PRESETS.with_borrow(Clone::clone);

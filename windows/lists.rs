@@ -50,6 +50,9 @@ const APP_MODES: [(Option<bool>, &str); 3] = [
     (None, "Theo tKey"),
 ];
 const CHOICE_WIDTH: i32 = 88;
+// The × after the choices, and the space before it.
+const REMOVE_SIZE: i32 = 30;
+const REMOVE_GAP: i32 = 10;
 
 fn mode_name(mode: Option<bool>) -> &'static str {
     APP_MODES
@@ -59,19 +62,32 @@ fn mode_name(mode: Option<bool>) -> &'static str {
 }
 // Where the choices start, in logical pixels from the left of a row.
 fn choices_left(width: i32) -> i32 {
-    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - 3 * CHOICE_WIDTH
+    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - REMOVE_SIZE - REMOVE_GAP - 3 * CHOICE_WIDTH
 }
-// The row and choice under a point of the application list.
-unsafe fn choice_at(list: HWND, x: i32, y: i32) -> Option<(usize, usize)> {
+enum Hit {
+    Choice(usize),
+    Remove,
+}
+// The row of the application list under a point, and what is there.
+unsafe fn row_hit(list: HWND, x: i32, y: i32) -> Option<(usize, Hit)> {
     let mut area: RECT = zeroed();
     GetClientRect(list, &mut area);
     let along = x - px(choices_left(area.right));
     let (count, _, top) = list_extent(list);
     let row = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
     let index = top + y / row;
-    let choice = along / px(CHOICE_WIDTH).max(1);
-    (along >= 0 && choice < 3 && y >= 0 && index < count)
-        .then_some((index as usize, choice as usize))
+    if along < 0 || y < 0 || index >= count {
+        return None;
+    }
+    let remove = px(3 * CHOICE_WIDTH + REMOVE_GAP);
+    let hit = if along < px(3 * CHOICE_WIDTH) {
+        Hit::Choice((along / px(CHOICE_WIDTH).max(1)).min(2) as usize)
+    } else if (remove..remove + px(REMOVE_SIZE)).contains(&along) {
+        Hit::Remove
+    } else {
+        return None;
+    };
+    Some((index as usize, hit))
 }
 // The choice of the selected row, moved by `step` from where it stands.
 unsafe fn step_choice(list: HWND, step: usize) {
@@ -169,13 +185,36 @@ unsafe extern "system" fn list_proc(
                 drag_thumb(hwnd, y);
                 return 0;
             }
-            if let Some((index, choice)) = choice_at(hwnd, x, y).filter(|_| id == APP_LIST) {
-                SetFocus(hwnd);
-                SendMessageW(hwnd, LB_SETCURSEL, index, 0);
-                InvalidateRect(hwnd, null(), 1);
-                set_preset(index, APP_MODES[choice].0);
+            if let Some((index, hit)) = row_hit(hwnd, x, y).filter(|_| id == APP_LIST) {
+                match hit {
+                    Hit::Choice(choice) => {
+                        SetFocus(hwnd);
+                        SendMessageW(hwnd, LB_SETCURSEL, index, 0);
+                        InvalidateRect(hwnd, null(), 1);
+                        set_preset(index, APP_MODES[choice].0);
+                    }
+                    // A double click must not also remove the row that moves up.
+                    Hit::Remove if message == WM_LBUTTONDOWN => remove_app(index),
+                    Hit::Remove => {}
+                }
                 return 0;
             }
+        }
+        // The keyboard and screen reader way to the ×.
+        WM_KEYDOWN if id == APP_LIST && wp as u16 == VK_DELETE => {
+            let selected = SendMessageW(hwnd, LB_GETCURSEL, 0, 0);
+            if selected >= 0 {
+                remove_app(selected as usize);
+                let (count, _, _) = list_extent(hwnd);
+                if count == 0 {
+                    SetFocus(child(EXCLUSIONS));
+                } else {
+                    let next = (selected as i32).min(count - 1);
+                    SendMessageW(hwnd, LB_SETCURSEL, next as usize, 0);
+                    InvalidateRect(hwnd, null(), 1);
+                }
+            }
+            return 0;
         }
         WM_KEYDOWN if id == APP_LIST && matches!(wp as u16, VK_SPACE | VK_RIGHT | VK_LEFT) => {
             step_choice(hwnd, if wp as u16 == VK_LEFT { 2 } else { 1 });
@@ -352,6 +391,17 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
                 DT_CENTER,
             );
         }
+        let cross = left_edge + 3 * CHOICE_WIDTH + REMOVE_GAP;
+        write(
+            cross,
+            11,
+            REMOVE_SIZE,
+            REMOVE_SIZE,
+            "×",
+            5,
+            c.muted,
+            DT_CENTER,
+        );
         let name = file
             .rsplit_once('.')
             .filter(|(_, extension)| extension.eq_ignore_ascii_case("exe"))

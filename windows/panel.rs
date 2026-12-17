@@ -224,7 +224,7 @@ unsafe fn sync_apps() {
 }
 unsafe fn show_apps() {
     let show = PAGE.get() == 4 && PRESETS.with_borrow(|apps| !apps.is_empty());
-    for id in [APP_LIST, REMOVE_APP] {
+    for id in [APP_LIST] {
         ShowWindow(child(id), if show { SW_SHOW } else { SW_HIDE });
     }
 }
@@ -595,7 +595,7 @@ unsafe fn control_surfaces(canvas: &mut Canvas, page: usize) {
             ADD | CLIP | EXCLUSIONS | SAVE_RULE | CHECK_UPDATE => {
                 accent_tile(canvas, pill, (8, 18, -8));
             }
-            MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | REMOVE_APP | MACRO_LINK
+            MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | MACRO_LINK
             | LICENSES | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE | SOURCE | DEST | HOTKEY => {
                 chip(canvas, pill, g.edge);
             }
@@ -1317,7 +1317,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             present(item, &mut canvas, face(R_PILL));
             center(&name, 15, WHITE);
         }
-        MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | REMOVE_APP | MACRO_LINK | LICENSES
+        MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | MACRO_LINK | LICENSES
         | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE => {
             if pressed {
                 canvas.fill(face(R_PILL), g.soft.0, g.soft.1);
