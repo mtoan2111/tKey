@@ -76,20 +76,25 @@ const PAGES: [(&str, &str, &str, &str); 8] = [
 ];
 // page, control, accessible name, bounds
 const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
-    (ALL, SEARCH, "Tìm cài đặt", 52, 60, 178, 23),
-    (0, VI, "V · Tiếng Việt", 799, 131, 126, 56),
-    (0, EN, "E · English", 929, 131, 126, 56),
-    (0, METHOD_LINK, "Kiểu gõ", 280, 244, 261, 74),
-    (0, CODE_LINK, "Bảng mã", 553, 244, 262, 74),
-    (0, APPS_LINK, "Ứng dụng loại trừ", 827, 244, 261, 74),
-    (0, SAMPLE_BUTTON, "Xoá", 947, 342, 121, 30),
-    (0, EDIT, "Nhập phím ở đây", 317, 409, 324, 28),
-    (1, METHOD, "Kiểu gõ", 630, 99, 244, 34),
-    (1, MAP, "Nạp sơ đồ…", 887, 99, 180, 34),
-    (1, SPELL, "Kiểm tra âm tiết", 281, 154, 806, 58),
-    (1, RESTORE, "Tự khôi phục phím gốc", 281, 214, 806, 58),
-    (1, IMPORT, "Nhập…", 824, 478, 116, 32),
-    (1, EXPORT, "Xuất…", 952, 478, 116, 32),
+    (ALL, SEARCH, "Tìm cài đặt", 48, 60, 184, 22),
+    (0, VI, "V · Tiếng Việt", 799, 138, 124, 68),
+    (0, EN, "E · English", 927, 138, 124, 68),
+    (0, METHOD_LINK, "Kiểu gõ", 280, 276, 261, 80),
+    (0, CODE_LINK, "Bảng mã", 553, 276, 262, 80),
+    (0, APPS_LINK, "Ứng dụng loại trừ", 827, 276, 261, 80),
+    (0, SAMPLE_BUTTON, "Xoá", 947, 378, 121, 30),
+    (0, EDIT, "Nhập phím ở đây", 318, 440, 324, 29),
+    (1, METHOD_ROW, "Telex", 280, 122, 360, 48),
+    (1, METHOD_ROW + 1, "VNI", 280, 176, 360, 48),
+    (1, METHOD_ROW + 2, "Simple Telex", 280, 230, 360, 48),
+    (1, METHOD_ROW + 3, "VIQR", 280, 284, 360, 48),
+    (1, METHOD_ROW + 4, "VIQR*", 280, 338, 360, 48),
+    (1, LAST_METHOD_ROW, "Tự định nghĩa", 280, 392, 360, 48),
+    (1, MAP, "Nạp sơ đồ…", 524, 82, 116, 32),
+    (1, SPELL, "Kiểm tra âm tiết", 656, 126, 432, 60),
+    (1, RESTORE, "Tự khôi phục phím gốc", 656, 188, 432, 60),
+    (1, IMPORT, "Nhập…", 824, 470, 116, 32),
+    (1, EXPORT, "Xuất…", 952, 470, 116, 32),
     (2, OUTPUT, "Bảng mã đầu ra", 824, 99, 244, 34),
     (2, SOURCE, "Từ", 341, 202, 244, 34),
     (2, DEST, "Sang", 690, 202, 244, 34),
@@ -118,14 +123,14 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (5, CASE, "Phân biệt hoa thường", 281, 366, 806, 58),
     (5, EN_MACRO, "Gõ tắt trong chế độ Anh", 281, 426, 806, 58),
     (5, PUNCT, "Gõ tắt trước dấu câu", 281, 486, 806, 58),
-    (1, MODERN, "Đặt dấu kiểu mới", 281, 276, 806, 58),
-    (1, FREE, "Đặt dấu tự do", 281, 336, 806, 58),
-    (1, EXPAND, "Gõ tắt", 281, 396, 806, 58),
-    (1, ABBR, "Viết tắt", 310, 525, 112, 23),
-    (1, VALUE, "Nội dung thay thế", 452, 525, 501, 23),
-    (1, ADD, "Lưu", 978, 517, 90, 36),
-    (1, LIST, "Danh sách gõ tắt", 300, 569, 663, 100),
-    (1, REMOVE, "Xoá", 978, 569, 90, 36),
+    (1, MODERN, "Đặt dấu kiểu mới", 656, 250, 432, 60),
+    (1, FREE, "Đặt dấu tự do", 656, 312, 432, 60),
+    (1, EXPAND, "Gõ tắt", 656, 374, 432, 60),
+    (1, ABBR, "Viết tắt", 310, 521, 112, 23),
+    (1, VALUE, "Nội dung thay thế", 452, 521, 501, 23),
+    (1, ADD, "Lưu", 978, 514, 90, 36),
+    (1, LIST, "Danh sách gõ tắt", 300, 562, 663, 140),
+    (1, REMOVE, "Xoá", 978, 562, 90, 36),
     (3, HOTKEY, "Chuyển Việt / Anh", 824, 99, 244, 34),
     (4, BLOCK, "Loại trừ", 750, 99, 144, 34),
     (4, ALLOW, "Chỉ bật tại đây", 896, 99, 172, 34),
@@ -170,8 +175,8 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (6, PRELOAD, "Tải sẵn bản mới", 281, 493, 806, 58),
     (6, LICENSES, "Xem", 930, 251, 138, 34),
     (6, FOLDER, "Mở thư mục", 930, 311, 138, 34),
-    (0, HIDE, "Thu gọn", 905, 628, 98, 32),
-    (0, QUIT, "Thoát", 1005, 628, 83, 32),
+    (0, HIDE, "Thu gọn", 972, 656, 116, 36),
+    (0, QUIT, "Thoát", 866, 656, 94, 36),
 ];
 
 fn visible(page: usize, section: usize, id: usize) -> bool {
@@ -179,6 +184,15 @@ fn visible(page: usize, section: usize, id: usize) -> bool {
         || section == ALL
         || (page == 2 && matches!(id, EDIT | SAMPLE_BUTTON))
         || (page == 6 && matches!(id, HIDE | QUIT))
+}
+
+// The try-it box is shared with the encoding page, which keeps its own spot.
+fn bounds(page: usize, id: usize, table: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    match (page, id) {
+        (2, EDIT) => (317, 409, 324, 28),
+        (2, SAMPLE_BUTTON) => (947, 342, 121, 30),
+        _ => table,
+    }
 }
 
 fn fold(s: &str) -> String {
@@ -205,7 +219,9 @@ fn fold(s: &str) -> String {
 }
 
 const MODE: usize = 101;
-const METHOD: usize = 140;
+// One radio row per typing method, in METHODS order.
+const METHOD_ROW: usize = 180;
+const LAST_METHOD_ROW: usize = METHOD_ROW + 5;
 const MAP: usize = 141;
 const SPELL: usize = 142;
 const RESTORE: usize = 143;
@@ -292,6 +308,7 @@ mod layout_tests {
                     if !visible(page, section, id) {
                         continue;
                     }
+                    let (x, y, w, h) = bounds(page, id, (x, y, w, h));
                     let (x1, y1, x2, y2) = (px(x), px(y), px(x + w), px(y + h));
                     assert!(x1 >= 0 && y1 >= 0 && x2 <= px(WIDTH) && y2 <= px(HEIGHT));
                     for &(other, left, top, right, bottom) in &boxes {

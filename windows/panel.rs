@@ -14,6 +14,8 @@ struct Palette {
     ink: u32,
     muted: u32,
     accent: u32,
+    // Where the accent gradient ends.
+    acc2: u32,
     tint: u32,
     soft: u32,
     selected: u32,
@@ -29,6 +31,7 @@ fn palette() -> Palette {
         ink: color(0x180e13, 0xfff7fa),
         muted: color(0x513b45, 0xdecfd6),
         accent: color(0x8a1c40, 0xb3305c),
+        acc2: color(0xb8315f, 0xd2527d),
         tint: color(0x8a1c40, 0xf2a3bb),
         soft: color(0xf4e1e8, 0x47202f),
         selected: color(0xe9d8de, 0x3a2831),
@@ -66,7 +69,7 @@ unsafe fn setup_panel() {
             w!("BUTTON"),
             page.0,
             BS_OWNERDRAW as u32,
-            rect(12, 100 + i as i32 * 42, 232, 40),
+            rect(12, 104 + i as i32 * 48, 232, 44),
         );
     }
     for &(page, id, name, x, y, width, height) in CONTROLS {
@@ -171,7 +174,9 @@ unsafe fn go(page: usize) {
             );
         }
     }
+    place_sample();
     show_pairs();
+    show_methods();
     show_apps();
     focus_page();
     redraw();
@@ -179,7 +184,7 @@ unsafe fn go(page: usize) {
 unsafe fn filter_nav() -> Option<usize> {
     let query = fold(text(SEARCH).trim());
     let mut first = None;
-    let mut y = 100;
+    let mut y = 104;
     for i in [0, 1, 2, 3, 4, 7, 5, 6] {
         let (name, sub, _, tags) = PAGES[i];
         let button = child(NAV + i);
@@ -191,15 +196,15 @@ unsafe fn filter_nav() -> Option<usize> {
                 px(12),
                 px(y),
                 px(232),
-                px(40),
+                px(44),
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            y += 42;
+            y += 48;
         } else {
             ShowWindow(button, SW_HIDE);
         }
     }
-    InvalidateRect(WINDOW.get(), &rect(0, 96, 252, 330), 0);
+    InvalidateRect(WINDOW.get(), &rect(0, 100, 256, 390), 0);
     first
 }
 unsafe fn panel_key(vk: u16) -> bool {
@@ -245,32 +250,237 @@ fn method() -> &'static str {
 fn track() -> u32 {
     rgb(if IS_DARK.get() { 0xc55378 } else { 0x9f4160 })
 }
-unsafe fn keys(dc: HDC, mut x: i32, y: i32, shortcut: &str, inverse: bool) {
+// Palette values are COLORREF. The soft canvas wants DIB order.
+fn hex(color: u32) -> u32 {
+    rgb(color)
+}
+fn shape(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Shape {
+    Shape::new(px(x), px(y), px(x + w), px(y + h), px(radius))
+}
+fn placed(id: usize) -> (i32, i32, i32, i32) {
+    CONTROLS
+        .iter()
+        .find(|entry| entry.1 == id)
+        .map_or((0, 0, 0, 0), |&(_, _, _, x, y, w, h)| {
+            bounds(PAGE.get(), id, (x, y, w, h))
+        })
+}
+unsafe fn blit(dc: HDC, canvas: &Canvas, x: i32, y: i32) {
+    let mut info: BITMAPINFO = zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = canvas.width;
+    info.bmiHeader.biHeight = -canvas.height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    SetDIBitsToDevice(
+        dc,
+        x,
+        y,
+        canvas.width as u32,
+        canvas.height as u32,
+        0,
+        0,
+        0,
+        canvas.height as u32,
+        canvas.pixels.as_ptr().cast(),
+        &info,
+        DIB_RGB_COLORS,
+    );
+}
+fn soft_card(canvas: &mut Canvas, shape: Shape, face: u32, border: u32) {
+    let (color, alpha) = if IS_DARK.get() {
+        (0x000000, 0.35)
+    } else {
+        (0x5a0a28, 0.13)
+    };
+    canvas.shadow(shape, px(6) as f32, px(18) as f32, color, alpha);
+    canvas.fill(shape, face, 1.0);
+    canvas.border(shape, px(1) as f32, border, 1.0);
+}
+// The gradient square behind an icon or the V / E letter.
+fn accent_tile(canvas: &mut Canvas, shape: Shape) {
     let c = palette();
-    let color = if inverse { WHITE } else { c.ink };
-    let bg = if inverse { c.accent } else { c.card };
-    for (i, key) in shortcut.split(" + ").enumerate() {
+    let (from, to) = (hex(c.accent), hex(c.acc2));
+    canvas.shadow(shape, px(5) as f32, px(10) as f32, from, 0.35);
+    canvas.paint(
+        shape,
+        1.0,
+        gradient(shape, 135.0, [from, mix(from, to, 0.5), to]),
+    );
+}
+// The overview banner and the glass tray holding the two mode buttons. The
+// buttons repaint the same pixels behind their own rounded corners.
+fn overview_hero(canvas: &mut Canvas) {
+    let hero_shape = shape(280, 80, 808, 184, 26);
+    canvas.paint(hero_shape, 1.0, hero(hero_shape, px(96) as f32 / 96.0));
+    let tray = shape(794, 133, 262, 78, 20);
+    canvas.fill(tray, 0xffffff, 0.14);
+    canvas.border(tray, px(1) as f32, 0xffffff, 0.3);
+}
+// The banner and the three summary cards. A summary button composes the same
+// layers, so the shadows continue across its rounded corners.
+fn overview_top(canvas: &mut Canvas) {
+    let c = palette();
+    let banner = shape(280, 80, 808, 184, 26);
+    canvas.shadow(banner, px(14) as f32, px(30) as f32, 0x6e0f32, 0.35);
+    overview_hero(canvas);
+    for id in [METHOD_LINK, CODE_LINK, APPS_LINK] {
+        let (x, y, w, h) = placed(id);
+        soft_card(canvas, shape(x, y, w, h, 18), hex(c.card), hex(c.line));
+    }
+}
+// The method rows, the options card and the shorthand card. Every control on
+// them composes the same layers behind itself.
+fn method_backdrop(canvas: &mut Canvas) {
+    let c = palette();
+    for i in 0..method_count() {
+        let (x, y, w, h) = placed(METHOD_ROW + i);
+        soft_card(canvas, shape(x, y, w, h, 16), hex(c.card), hex(c.line));
+    }
+    for (x, y, w, h) in [(656, 122, 432, 318), (280, 456, 808, 256)] {
+        soft_card(canvas, shape(x, y, w, h, 18), hex(c.card), hex(c.line));
+    }
+}
+fn method_example(method: usize) -> &'static str {
+    match method {
+        0 => "aa → â  ·  w → ư",
+        1 => "a6 → â  ·  u7 → ư",
+        2 => "Giữ w, [ và ]  ·  uw → ư",
+        3 => "a^ → â  ·  o+ → ơ",
+        4 => "a^ → â  ·  o* → ơ",
+        _ => "Sơ đồ phím đã nhập",
+    }
+}
+// Outline of a switch or radio button that is off.
+fn idle() -> u32 {
+    if IS_DARK.get() {
+        0x7c6670
+    } else {
+        0x9c8590
+    }
+}
+unsafe fn show_methods() {
+    let custom = PAGE.get() == 1 && method_count() > 5;
+    ShowWindow(
+        child(LAST_METHOD_ROW),
+        if custom { SW_SHOW } else { SW_HIDE },
+    );
+}
+unsafe fn method_row(dc: HDC, r: RECT, id: usize, name: &str, pressed: bool) {
+    let c = palette();
+    let method = id - METHOD_ROW;
+    let active = PREFS.get().method == method;
+    let (x, y, w, h) = placed(id);
+    let mut canvas = Canvas::new(px(x), px(y), r.right, r.bottom, hex(c.bg));
+    method_backdrop(&mut canvas);
+    let face = shape(x, y, w, h, 16);
+    if active {
+        canvas.fill(face, hex(c.soft), 1.0);
+        canvas.border(face, px(2) as f32, hex(c.accent), 1.0);
+    } else if pressed {
+        canvas.fill(face, hex(c.field), 1.0);
+        canvas.border(face, px(1) as f32, hex(c.tint), 1.0);
+    }
+    canvas.border(
+        shape(x + 16, y + 14, 20, 20, 10),
+        px(2) as f32,
+        if active { hex(c.accent) } else { idle() },
+        1.0,
+    );
+    if active {
+        canvas.fill(shape(x + 21, y + 19, 10, 10, 5), hex(c.accent), 1.0);
+    }
+    blit(dc, &canvas, 0, 0);
+    let line = |x, y, w, h, s: &str, f, color| label(dc, rect(x, y, w, h), s, f, color, DT_LEFT);
+    line(48, 5, w - 140, 20, name, if active { 5 } else { 8 }, c.ink);
+    line(48, 26, w - 140, 17, method_example(method), 9, c.muted);
+    if active {
+        label(
+            dc,
+            rect(w - 94, 0, 78, h),
+            "Đang dùng",
+            14,
+            c.tint,
+            DT_RIGHT,
+        );
+    }
+}
+// A labelled switch inside the options card.
+unsafe fn soft_switch(dc: HDC, r: RECT, id: usize, note: &str, active: bool, pressed: bool) {
+    let c = palette();
+    let (x, y, w, h) = placed(id);
+    let mut canvas = Canvas::new(px(x), px(y), r.right, r.bottom, hex(c.bg));
+    method_backdrop(&mut canvas);
+    if pressed {
+        canvas.fill(shape(x + 6, y + 2, w - 12, h - 4, 12), hex(c.field), 1.0);
+    }
+    if id != SPELL {
+        canvas.fill(shape(x + 18, y, w - 36, 1, 0), hex(c.line), 1.0);
+    }
+    let track = shape(x + w - 66, y + 16, 48, 28, 14);
+    if active {
+        let (from, to) = (hex(c.accent), hex(c.acc2));
+        canvas.paint(
+            track,
+            1.0,
+            gradient(track, 135.0, [from, mix(from, to, 0.5), to]),
+        );
+    } else {
+        canvas.fill(track, idle(), 1.0);
+    }
+    let knob = shape(x + w - if active { 42 } else { 62 }, y + 20, 20, 20, 10);
+    canvas.shadow(knob, px(1) as f32, px(3) as f32, 0x000000, 0.3);
+    canvas.fill(knob, 0xffffff, 1.0);
+    blit(dc, &canvas, 0, 0);
+    let line = |x, y, w, h, s: &str, f, color| label(dc, rect(x, y, w, h), s, f, color, DT_LEFT);
+    line(18, 10, w - 124, 22, &text(id), 8, c.ink);
+    line(18, 32, w - 124, 18, note, 9, c.muted);
+    label(
+        dc,
+        rect(w - 102, 0, 28, h),
+        if active { "Bật" } else { "Tắt" },
+        9,
+        c.muted,
+        DT_RIGHT,
+    );
+}
+// Position and width of each key in "Ctrl + Shift + Space".
+fn keycaps(mut x: i32, shortcut: &str) -> Vec<(i32, i32, &str)> {
+    shortcut
+        .split(" + ")
+        .map(|key| {
+            let width = (key.len() as i32 * 8 + 18).max(30);
+            let cap = (x, width, key);
+            x += width + 21;
+            cap
+        })
+        .collect()
+}
+// The encoding page shows the same try-it box higher up.
+unsafe fn place_sample() {
+    for id in [EDIT, SAMPLE_BUTTON] {
+        let (x, y, w, h) = placed(id);
+        let r = rect(x, y, w, h);
+        SetWindowPos(
+            child(id),
+            null_mut(),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+unsafe fn keys(dc: HDC, x: i32, y: i32, shortcut: &str) {
+    let c = palette();
+    for (i, (x, width, key)) in keycaps(x, shortcut).into_iter().enumerate() {
         if i > 0 {
-            label(dc, rect(x, y, 21, 24), "+", 0, color, DT_CENTER);
-            x += 21;
+            label(dc, rect(x - 21, y, 21, 24), "+", 0, c.ink, DT_CENTER);
         }
-        let width = (key.len() as i32 * 8 + 18).max(30);
-        card(
-            dc,
-            rect(x, y, width, 24),
-            if inverse { rgb(0xd69aad) } else { c.edge },
-            5,
-            bg,
-        );
-        card(
-            dc,
-            rect(x + 1, y + 1, width - 2, 22),
-            if inverse { track() } else { c.field },
-            4,
-            c.edge,
-        );
-        label(dc, rect(x, y, width, 24), key, 5, color, DT_CENTER);
-        x += width;
+        card(dc, rect(x, y, width, 24), c.edge, 7, c.card);
+        card(dc, rect(x + 1, y + 1, width - 2, 21), c.field, 6, c.edge);
+        label(dc, rect(x, y, width, 24), key, 5, c.ink, DT_CENTER);
     }
 }
 unsafe fn paint(dc: HDC) {
@@ -298,62 +508,136 @@ unsafe fn paint(dc: HDC) {
             c.card,
         )
     };
-    fill(dc, rect(0, 0, WIDTH, HEIGHT), c.bg);
-    card(dc, rect(15, 13, 21, 21), c.accent, 5, c.bg);
-    label(dc, rect(15, 12, 21, 22), "V", 1, WHITE, DT_CENTER);
-    line(44, 11, 45, 24, "tKey", 1, c.ink);
-    line(90, 11, 120, 24, &format!("v{VERSION}"), 5, c.muted);
-    field(SEARCH, 12, 52, 232, 36);
-    line(25, 52, 24, 36, "\u{e721}", 4, c.muted);
-    if (0..PAGES.len()).all(|i| IsWindowVisible(child(NAV + i)) == 0) && !text(SEARCH).is_empty() {
-        line(26, 102, 206, 36, "Không tìm thấy cài đặt", 0, c.muted);
+    let mut canvas = Canvas::new(0, 0, px(WIDTH), px(HEIGHT), hex(c.bg));
+    accent_tile(&mut canvas, shape(20, 14, 24, 24, 8));
+    soft_card(
+        &mut canvas,
+        shape(12, 50, 232, 40, 12),
+        hex(c.card),
+        hex(if GetFocus() == child(SEARCH) {
+            c.tint
+        } else {
+            c.line
+        }),
+    );
+    soft_card(
+        &mut canvas,
+        shape(12, 648, 232, 60, 18),
+        hex(c.card),
+        hex(c.line),
+    );
+    accent_tile(&mut canvas, shape(24, 661, 34, 34, 11));
+    if page == 0 {
+        overview_top(&mut canvas);
+        canvas.fill(shape(312, 98, 136, 26, 13), 0xffffff, 0.16);
+        canvas.fill(shape(324, 108, 7, 7, 4), 0x7fe3a8, 1.0);
+        for (x, width, _) in keycaps(312, hot) {
+            let cap = shape(x, 218, width, 24, 7);
+            canvas.fill(cap, 0xffffff, 0.16);
+            canvas.border(cap, px(1) as f32, 0xffffff, 0.45);
+        }
+        soft_card(
+            &mut canvas,
+            shape(280, 368, 808, 146, 18),
+            hex(c.card),
+            hex(c.line),
+        );
+        let input = shape(304, 432, 350, 44, 14);
+        canvas.fill(input, hex(c.field), 1.0);
+        canvas.border(
+            input,
+            px(1) as f32,
+            hex(if GetFocus() == child(EDIT) {
+                c.tint
+            } else {
+                c.line
+            }),
+            1.0,
+        );
+        soft_card(
+            &mut canvas,
+            shape(280, 526, 808, 102, 18),
+            hex(c.card),
+            hex(c.line),
+        );
     }
-    panel(dc, rect(12, 646, 232, 62), 8, c.line, c.bg);
-    card(dc, rect(26, 660, 34, 34), c.accent, 8, c.card);
+    if page == 1 {
+        method_backdrop(&mut canvas);
+        for (id, x, w) in [(ABBR, 300, 132), (VALUE, 442, 521)] {
+            let input = shape(x, 514, w, 36, 12);
+            let edge = if GetFocus() == child(id) {
+                c.tint
+            } else {
+                c.line
+            };
+            canvas.fill(input, hex(c.card), 1.0);
+            canvas.border(input, px(1) as f32, hex(edge), 1.0);
+        }
+    }
+    blit(dc, &canvas, 0, 0);
+    label(dc, rect(20, 14, 24, 24), "V", 5, WHITE, DT_CENTER);
+    line(54, 14, 45, 24, "tKey", 1, c.ink);
+    line(100, 14, 120, 24, &format!("v{VERSION}"), 9, c.muted);
+    line(24, 50, 24, 40, "\u{e721}", 4, c.muted);
+    if (0..PAGES.len()).all(|i| IsWindowVisible(child(NAV + i)) == 0) && !text(SEARCH).is_empty() {
+        line(26, 106, 206, 36, "Không tìm thấy cài đặt", 0, c.muted);
+    }
     label(
         dc,
-        rect(26, 660, 34, 34),
+        rect(24, 661, 34, 34),
         if p.enabled { "V" } else { "E" },
         7,
         WHITE,
         DT_CENTER,
     );
-    line(72, 655, 166, 23, mode(), 1, c.ink);
+    line(68, 657, 170, 22, mode(), 5, c.ink);
     line(
-        72,
+        68,
         678,
-        166,
-        19,
+        170,
+        20,
         &format!("{} · {}", method(), ENCODINGS[p.encoding]),
-        5,
+        9,
         c.muted,
     );
     line(280, 8, 808, 39, PAGES[page].0, 2, c.ink);
     line(280, 46, 808, 24, PAGES[page].1, 0, c.muted);
     match page {
         0 => {
-            card(dc, rect(280, 86, 808, 146), c.accent, 8, c.bg);
-            line(308, 107, 450, 23, "Chế độ gõ hiện tại", 0, WHITE);
-            line(308, 130, 450, 43, mode(), 6, WHITE);
-            keys(dc, 308, 183, hot, true);
-            line(525, 183, 250, 24, "để chuyển nhanh", 0, WHITE);
-            card(dc, rect(794, 126, 266, 66), rgb(0xd69aad), 10, c.accent);
-            card(dc, rect(795, 127, 264, 64), track(), 9, c.accent);
-            tile(503, 114);
-            line(304, 517, 400, 24, "Phím tắt nhanh", 1, c.ink);
+            line(337, 98, 110, 26, "Đang hoạt động", 9, WHITE);
+            line(310, 130, 440, 50, mode(), 10, WHITE);
+            line(
+                312,
+                181,
+                440,
+                22,
+                &format!("{} · {}", method(), ENCODINGS[p.encoding]),
+                8,
+                WHITE,
+            );
+            let mut end = 312;
+            for (i, (x, width, key)) in keycaps(312, hot).into_iter().enumerate() {
+                if i > 0 {
+                    label(dc, rect(x - 21, 218, 21, 24), "+", 0, WHITE, DT_CENTER);
+                }
+                label(dc, rect(x, 218, width, 24), key, 5, WHITE, DT_CENTER);
+                end = x + width;
+            }
+            line(end + 12, 218, 180, 24, "để chuyển nhanh", 13, WHITE);
+            line(304, 540, 400, 22, "Phím tắt thường dùng", 5, c.ink);
             for (x, title, shortcut) in [
                 (304, "Chuyển Việt / Anh", hot),
                 (561, "Tìm cài đặt", "Ctrl + F"),
                 (819, "Thu gọn cửa sổ", "Esc"),
             ] {
-                line(x, 548, 245, 22, title, 5, c.muted);
-                keys(dc, x, 575, shortcut, false);
+                line(x, 566, 245, 20, title, 9, c.muted);
+                keys(dc, x, 590, shortcut);
             }
-            line(281, 628, 22, 32, "\u{e73e}", 4, c.tint);
+            line(281, 658, 22, 32, "\u{e73e}", 4, c.tint);
             line(
                 308,
-                628,
-                565,
+                658,
+                540,
                 32,
                 &format!(
                     "tKey đang chạy nền · Phiên bản {VERSION}{}",
@@ -363,44 +647,25 @@ unsafe fn paint(dc: HDC) {
                         ""
                     }
                 ),
-                5,
+                9,
                 c.muted,
             );
         }
         1 => {
-            tile(86, 60);
-            row(
-                86,
-                "Kiểu gõ",
-                match p.method {
-                    0 => "aa → â  ·  w → ư",
-                    1 => "a6 → â  ·  u7 → ư",
-                    2 => "Giữ w, [ và ]  ·  uw → ư",
-                    3 => "a^ → â  ·  o+ → ơ",
-                    4 => "a^ → â  ·  o* → ơ",
-                    _ => "Sơ đồ phím đã nhập",
-                },
-            );
-            tile(152, 304);
-            rule(212);
-            rule(273);
-            rule(334);
-            rule(395);
-            tile(468, 224);
+            line(282, 82, 230, 32, "Chọn kiểu gõ", 5, c.ink);
+            line(658, 82, 300, 32, "Tuỳ chọn", 5, c.ink);
             let count = PAIRS.with_borrow(Vec::len);
             line(
-                300,
-                480,
-                580,
-                30,
+                304,
+                470,
+                500,
+                32,
                 &format!("Danh sách gõ tắt ({count})"),
-                1,
+                5,
                 c.ink,
             );
-            field(ABBR, 300, 517, 132, 36);
-            field(VALUE, 442, 517, 521, 36);
             if count == 0 {
-                line(300, 561, 540, 28, "Chưa có từ gõ tắt", 0, c.muted);
+                line(304, 564, 540, 28, "Chưa có từ gõ tắt", 9, c.muted);
             }
         }
         2 => {
@@ -440,8 +705,8 @@ unsafe fn paint(dc: HDC) {
                 "Thu gọn cửa sổ",
                 "tKey tiếp tục chạy trong khay hệ thống",
             );
-            keys(dc, 967, 165, "Ctrl + F", false);
-            keys(dc, 1026, 226, "Esc", false);
+            keys(dc, 967, 165, "Ctrl + F");
+            keys(dc, 1026, 226, "Esc");
             tile(314, 122);
             rule(374);
             tile(448, 228);
@@ -458,7 +723,7 @@ unsafe fn paint(dc: HDC) {
             {
                 let y = 454 + i as i32 * 36;
                 line(300, y, 550, 34, title, 0, c.ink);
-                keys(dc, 941, y + 5, &format!("Shift + F{}", 5 + i), false);
+                keys(dc, 941, y + 5, &format!("Shift + F{}", 5 + i));
             }
             if HOTKEYS[p.hot].1 == MODIFIERS_ONLY {
                 line(282,275,802,28,"Nhấn Ctrl và Shift, rồi thả cả hai. Nếu có thêm phím khác, tKey sẽ giữ nguyên chế độ.",0,c.muted);
@@ -612,7 +877,7 @@ unsafe fn paint(dc: HDC) {
         }
         _ => {}
     }
-    if matches!(page, 0 | 2) {
+    if page == 2 {
         tile(330, 161);
         line(304, 345, 450, 24, "Gõ thử", 1, c.ink);
         line(
@@ -638,26 +903,42 @@ unsafe fn paint(dc: HDC) {
         );
         card(dc, rect(305, 400, 348, 44), c.field, 5, c.line);
         line(674, 399, 36, 46, "\u{e72a}", 4, c.tint);
-        let raw = text(EDIT);
-        let result = if p.enabled || p.autocorrect || p.capitalize || p.expand && p.english_macros {
-            crate::INPUT.with_borrow(|e| String::from_utf16_lossy(&e.preview(&raw)))
-        } else {
-            raw
-        };
+        let result = sample_result();
         line(714, 399, 350, 46, &result, 2, c.ink);
+        line(304, 451, 758, 26, sample_note(), 5, c.muted);
+    }
+    if page == 0 {
+        line(304, 382, 400, 22, "Gõ thử", 5, c.ink);
         line(
             304,
-            451,
-            758,
-            26,
-            if p.enabled {
-                "Bộ gõ đang bật. Chuỗi phím được đổi thành tiếng Việt có dấu."
-            } else {
-                "Chế độ English vẫn áp dụng các tuỳ chọn trong mục Chính tả."
-            },
-            5,
+            408,
+            340,
+            20,
+            &format!("Bạn gõ ({})", method()),
+            9,
             c.muted,
         );
+        line(700, 408, 338, 20, "Kết quả", 9, c.muted);
+        line(664, 432, 30, 44, "\u{e72a}", 4, c.tint);
+        line(700, 431, 370, 46, &sample_result(), 11, c.tint);
+        line(304, 484, 758, 20, sample_note(), 9, c.muted);
+    }
+}
+
+unsafe fn sample_result() -> String {
+    let p = PREFS.get();
+    let raw = text(EDIT);
+    if p.enabled || p.autocorrect || p.capitalize || p.expand && p.english_macros {
+        crate::INPUT.with_borrow(|e| String::from_utf16_lossy(&e.preview(&raw)))
+    } else {
+        raw
+    }
+}
+fn sample_note() -> &'static str {
+    if PREFS.get().enabled {
+        "Bộ gõ đang bật. Chuỗi phím được đổi thành tiếng Việt có dấu."
+    } else {
+        "Chế độ English vẫn áp dụng các tuỳ chọn trong mục Chính tả."
     }
 }
 
@@ -675,36 +956,42 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
         NAV..=LAST_NAV => {
             let i = id - NAV;
             let active = i == PAGE.get();
-            fill(dc, r, c.bg);
-            if active || pressed {
-                card(dc, r, if pressed { c.soft } else { c.selected }, 6, c.bg);
-                if active {
-                    card(dc, rect(0, 12, 3, 17), c.accent, 1, c.selected);
-                }
+            let mut canvas = Canvas::new(0, 0, r.right, r.bottom, hex(c.bg));
+            let face = shape(2, 1, 228, 40, 14);
+            if active {
+                canvas.shadow(face, px(2) as f32, px(5) as f32, 0x5a0a28, 0.16);
+                canvas.fill(face, hex(c.card), 1.0);
             }
-            line(
-                12,
-                0,
-                25,
-                40,
+            if pressed {
+                canvas.fill(face, hex(c.selected), 1.0);
+            }
+            let tile = shape(8, 5, 32, 32, 10);
+            if active {
+                accent_tile(&mut canvas, tile);
+            } else {
+                canvas.fill(tile, hex(c.card), 1.0);
+            }
+            blit(dc, &canvas, 0, 0);
+            label(
+                dc,
+                rect(8, 5, 32, 32),
                 PAGES[i].2,
                 4,
-                if active { c.tint } else { c.ink },
+                if active { WHITE } else { c.muted },
+                DT_CENTER,
             );
-            line(44, 0, 185, 40, &name, usize::from(active), c.ink);
+            line(52, 0, 176, 42, &name, if active { 5 } else { 8 }, c.ink);
         }
         VI | EN => {
             let active = p.enabled == (id == VI);
-            fill(dc, r, track());
+            let (x, y, w, h) = placed(id);
+            let mut canvas = Canvas::new(px(x), px(y), r.right, r.bottom, hex(c.bg));
+            overview_hero(&mut canvas);
             if active || pressed {
-                card(
-                    dc,
-                    r,
-                    if pressed { rgb(0xf7dfe7) } else { WHITE },
-                    7,
-                    track(),
-                );
+                let face = if pressed { 0xf7dfe7 } else { 0xffffff };
+                canvas.fill(shape(x, y, w, h, 15), face, 1.0);
             }
+            blit(dc, &canvas, 0, 0);
             let color = if active || pressed {
                 rgb(0x7a1536)
             } else {
@@ -712,21 +999,21 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             };
             label(
                 dc,
-                rect(0, 4, 126, 27),
+                rect(0, 10, w, 28),
                 if id == VI { "V" } else { "E" },
-                7,
+                12,
                 color,
                 DT_CENTER,
             );
             label(
                 dc,
-                rect(0, 30, 126, 21),
+                rect(0, 39, w, 20),
                 if id == VI {
                     "Tiếng Việt"
                 } else {
                     "English"
                 },
-                5,
+                13,
                 color,
                 DT_CENTER,
             );
@@ -745,16 +1032,23 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                     format!("{} ứng dụng", EXCLUDED.with_borrow(Vec::len)),
                 ),
             };
-            fill(dc, r, c.bg);
-            panel(dc, r, 8, if pressed { c.tint } else { c.line }, c.bg);
-            card(dc, rect(16, 17, 40, 40), c.soft, 9, c.card);
-            label(dc, rect(16, 17, 40, 40), PAGES[i].2, 4, c.tint, DT_CENTER);
-            line(68, 13, 181, 22, title, 5, c.muted);
-            line(68, 34, 181, 24, &desc, 1, c.ink);
+            let (x, y, w, h) = placed(id);
+            let mut canvas = Canvas::new(px(x), px(y), r.right, r.bottom, hex(c.bg));
+            overview_top(&mut canvas);
+            if pressed {
+                let edge = shape(x, y, w, h, 18);
+                canvas.border(edge, px(1) as f32, hex(c.tint), 1.0);
+            }
+            accent_tile(&mut canvas, shape(x + 18, y + 18, 44, 44, 14));
+            blit(dc, &canvas, 0, 0);
+            label(dc, rect(18, 18, 44, 44), PAGES[i].2, 4, WHITE, DT_CENTER);
+            line(76, 17, 150, 20, title, 9, c.muted);
+            line(76, 38, 154, 24, &desc, 1, c.ink);
+            line(232, 28, 22, 24, "\u{e76c}", 4, c.muted);
         }
-        METHOD | OUTPUT | SOURCE | DEST => {
+        METHOD_ROW..=LAST_METHOD_ROW => method_row(dc, r, id, &name, pressed),
+        OUTPUT | SOURCE | DEST => {
             let selected = match id {
-                METHOD => method(),
                 OUTPUT => ENCODINGS[p.encoding],
                 SOURCE => ENCODINGS[FROM.get()],
                 _ => ENCODINGS[TO.get()],
@@ -810,58 +1104,85 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                     },
                 ),
             };
-            let bg = if pressed { c.field } else { c.card };
-            fill(dc, r, bg);
-            line(19, 6, 650, 23, &name, 1, c.ink);
-            line(19, 29, 650, 21, note, 5, c.muted);
-            line(
-                708,
-                0,
-                35,
-                58,
-                if active { "Bật" } else { "Tắt" },
-                5,
-                c.muted,
-            );
-            card(
-                dc,
-                rect(742, 18, 44, 22),
-                if active { c.accent } else { c.muted },
-                11,
-                bg,
-            );
-            if !active {
-                card(dc, rect(743, 19, 42, 20), bg, 10, c.muted);
-            }
-            card(
-                dc,
-                rect(if active { 768 } else { 746 }, 22, 14, 14),
-                if active { WHITE } else { c.muted },
-                7,
-                if active { c.accent } else { bg },
-            );
-        }
-        HIDE | QUIT | SAMPLE_BUTTON => {
-            fill(dc, r, if id == SAMPLE_BUTTON { c.card } else { c.bg });
-            if pressed {
-                fill(dc, r, c.soft);
-            }
-            if id == SAMPLE_BUTTON {
-                label(
-                    dc,
-                    r,
-                    if SAMPLE.get() {
-                        "Xoá"
-                    } else {
-                        "Dùng ví dụ"
-                    },
-                    5,
-                    c.tint,
-                    DT_RIGHT,
-                );
+            if matches!(id, SPELL | RESTORE | MODERN | FREE | EXPAND) {
+                soft_switch(dc, r, id, note, active, pressed);
             } else {
-                center(&name, 0, c.muted);
+                let bg = if pressed { c.field } else { c.card };
+                fill(dc, r, bg);
+                line(19, 6, 650, 23, &name, 1, c.ink);
+                line(19, 29, 650, 21, note, 5, c.muted);
+                line(
+                    708,
+                    0,
+                    35,
+                    58,
+                    if active { "Bật" } else { "Tắt" },
+                    5,
+                    c.muted,
+                );
+                card(
+                    dc,
+                    rect(742, 18, 44, 22),
+                    if active { c.accent } else { c.muted },
+                    11,
+                    bg,
+                );
+                if !active {
+                    card(dc, rect(743, 19, 42, 20), bg, 10, c.muted);
+                }
+                card(
+                    dc,
+                    rect(if active { 768 } else { 746 }, 22, 14, 14),
+                    if active { WHITE } else { c.muted },
+                    7,
+                    if active { c.accent } else { bg },
+                );
             }
+        }
+        HIDE | QUIT | ADD | MAP | IMPORT | EXPORT | REMOVE => {
+            // The shorthand buttons sit on a card, the others on the window.
+            let under = if matches!(id, ADD | IMPORT | EXPORT | REMOVE) {
+                c.card
+            } else {
+                c.bg
+            };
+            let mut canvas = Canvas::new(0, 0, r.right, r.bottom, hex(under));
+            let face = Shape::new(0, 0, r.right, r.bottom, px(12));
+            if matches!(id, HIDE | ADD) {
+                let (from, to) = (hex(c.accent), hex(c.acc2));
+                let (from, to) = if pressed {
+                    (hex(track()), hex(track()))
+                } else {
+                    (from, to)
+                };
+                canvas.paint(
+                    face,
+                    1.0,
+                    gradient(face, 135.0, [from, mix(from, to, 0.5), to]),
+                );
+                blit(dc, &canvas, 0, 0);
+                center(&name, 5, WHITE);
+            } else {
+                canvas.fill(face, hex(if pressed { c.soft } else { c.card }), 1.0);
+                canvas.border(face, px(1) as f32, hex(c.edge), 1.0);
+                blit(dc, &canvas, 0, 0);
+                center(&name, 8, c.ink);
+            }
+        }
+        SAMPLE_BUTTON => {
+            fill(dc, r, if pressed { c.soft } else { c.card });
+            label(
+                dc,
+                r,
+                if SAMPLE.get() {
+                    "Xoá"
+                } else {
+                    "Dùng ví dụ"
+                },
+                5,
+                c.tint,
+                DT_RIGHT,
+            );
         }
         HOTKEY => {
             fill(dc, r, c.card);
@@ -871,7 +1192,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
         }
         _ => {
             let active = match id {
-                ADD | SAVE_RULE | EXCLUSIONS | CHECK_UPDATE => true,
+                SAVE_RULE | EXCLUSIONS | CHECK_UPDATE => true,
                 ALLOW | BLOCK => p.allow_only == (id == ALLOW),
                 AUTO | LIGHT | DARK => id - AUTO == THEME.get(),
                 _ => false,

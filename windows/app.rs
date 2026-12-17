@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+use crate::soft::{gradient, hero, mix, Canvas, Shape};
 use std::{
     cell::{Cell, RefCell},
     mem::{size_of, zeroed},
@@ -98,7 +99,7 @@ thread_local! {
     static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};
     static PREFS:Cell<Prefs>=Cell::new(Prefs::default());
     static DPI:Cell<i32>=const{Cell::new(96)};
-    static FONTS:Cell<[HFONT;8]>=const{Cell::new([null_mut();8])};
+    static FONTS:Cell<[HFONT;15]>=const{Cell::new([null_mut();15])};
     static TASKBAR:Cell<u32>=const{Cell::new(0)};
 }
 fn wide(s: &str) -> Vec<u16> {
@@ -316,6 +317,7 @@ unsafe fn apply(p: Prefs) {
         );
     }
     tray(NIM_MODIFY);
+    show_methods();
     RedrawWindow(
         WINDOW.get(),
         null(),
@@ -365,9 +367,9 @@ unsafe fn action(id: usize) {
             return;
         }
         MODE => return select_mode(!p.enabled),
-        METHOD | OUTPUT | SOURCE | DEST => {
+        METHOD_ROW..=LAST_METHOD_ROW => p.method = id - METHOD_ROW,
+        OUTPUT | SOURCE | DEST => {
             let (labels, current) = match id {
-                METHOD => (&METHODS[..method_count()], p.method),
                 OUTPUT => (&ENCODINGS[..], p.encoding),
                 SOURCE => (&ENCODINGS[..], FROM.get()),
                 _ => (&ENCODINGS[..], TO.get()),
@@ -377,7 +379,6 @@ unsafe fn action(id: usize) {
             };
             p = PREFS.get();
             match id {
-                METHOD => p.method = i,
                 OUTPUT => p.encoding = i,
                 SOURCE => FROM.set(i),
                 _ => TO.set(i),
@@ -995,7 +996,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 if SAMPLE.replace(false) {
                     SetWindowTextW(child(SAMPLE_BUTTON), w!("Dùng ví dụ"));
                 }
-                InvalidateRect(hwnd, &rect(710, 396, 360, 53), 0);
+                InvalidateRect(hwnd, &rect(690, 396, 390, 90), 0);
                 InvalidateRect(child(SAMPLE_BUTTON), null(), 0);
                 return 0;
             }
@@ -1214,6 +1215,13 @@ pub unsafe extern "system" fn WinMain(
             (14, 600, w!("Segoe UI")),
             (34, 700, w!("Segoe UI")),
             (20, 700, w!("Segoe UI")),
+            (14, 400, w!("Segoe UI")),
+            (12, 400, w!("Segoe UI")),
+            (40, 600, w!("Segoe UI")),
+            (30, 600, w!("Segoe UI")),
+            (22, 700, w!("Segoe UI")),
+            (13, 400, w!("Segoe UI")),
+            (12, 600, w!("Segoe UI")),
         ]
         .map(|(size, bold, face)| {
             CreateFontW(
