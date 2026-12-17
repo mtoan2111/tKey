@@ -981,7 +981,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             draw(&*(lp as *const DRAWITEMSTRUCT));
             return 1;
         }
-        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+        // The lists draw the card behind themselves.
+        WM_CTLCOLORLISTBOX => {
+            SetBkMode(wp as HDC, TRANSPARENT as i32);
+            return GetStockObject(NULL_BRUSH) as isize;
+        }
+        WM_CTLCOLOREDIT => {
             let bg = field_color(GetDlgCtrlID(lp as HWND) as usize);
             SetTextColor(wp as HDC, palette().ink);
             SetBkColor(wp as HDC, bg);
@@ -1384,3 +1389,4 @@ pub unsafe extern "system" fn WinMain(
 
 include!("layout.rs");
 include!("panel.rs");
+include!("lists.rs");

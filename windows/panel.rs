@@ -115,15 +115,6 @@ unsafe fn update_theme() {
         );
     }
     IS_DARK.set(THEME.get() == 2 || light == 0);
-    // Keeps the list scrollbars from staying white on the dark theme.
-    let style = if IS_DARK.get() {
-        w!("DarkMode_Explorer")
-    } else {
-        w!("Explorer")
-    };
-    for id in [LIST, APP_LIST, RULE_LIST] {
-        windows_sys::Win32::UI::Controls::SetWindowTheme(child(id), style, null());
-    }
     redraw();
 }
 
@@ -151,28 +142,7 @@ unsafe fn setup_panel() {
                     0,
                 );
             }
-            LIST | RULE_LIST | APP_LIST => {
-                control(
-                    id,
-                    w!("LISTBOX"),
-                    "",
-                    (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32 | WS_VSCROLL,
-                    bounds,
-                );
-                let row = SendMessageW(child(id), LB_GETITEMHEIGHT, 0, 0) as i32;
-                if row > 0 {
-                    let rows = (bounds.bottom - bounds.top) / row;
-                    SetWindowPos(
-                        child(id),
-                        null_mut(),
-                        0,
-                        0,
-                        bounds.right - bounds.left,
-                        rows * row,
-                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
-                }
-            }
+            LIST | RULE_LIST | APP_LIST => setup_list(id, bounds),
             _ => control(id, w!("BUTTON"), name, BS_OWNERDRAW as u32, bounds),
         }
         if page == ALL {
@@ -380,6 +350,9 @@ unsafe fn window_rect(handle: HWND) -> RECT {
     r
 }
 unsafe fn blit(dc: HDC, canvas: &Canvas) {
+    blit_at(dc, 0, 0, canvas);
+}
+unsafe fn blit_at(dc: HDC, x: i32, y: i32, canvas: &Canvas) {
     let mut info: BITMAPINFO = zeroed();
     info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
     info.bmiHeader.biWidth = canvas.width;
@@ -388,8 +361,8 @@ unsafe fn blit(dc: HDC, canvas: &Canvas) {
     info.bmiHeader.biBitCount = 32;
     SetDIBitsToDevice(
         dc,
-        0,
-        0,
+        x,
+        y,
         canvas.width as u32,
         canvas.height as u32,
         0,
@@ -688,7 +661,7 @@ unsafe fn compose() -> Canvas {
             input_box(canvas, ABBR, 300, 585, 132, 36);
             input_box(canvas, VALUE, 442, 585, 521, 36);
             if PAIRS.with_borrow(|pairs| !pairs.is_empty()) {
-                input_box(canvas, LIST, 294, 629, 675, 126);
+                hairline(canvas, 300, 632, 649);
             }
         }
         2 => card_at(canvas, 692, 155, 396, 299),
@@ -705,9 +678,6 @@ unsafe fn compose() -> Canvas {
             tray_box(canvas, 686, 142, 382);
             card_at(canvas, 280, 215, 808, 357);
             hairline(canvas, 281, 275, 806);
-            if EXCLUDED.with_borrow(|apps| !apps.is_empty()) {
-                input_box(canvas, APP_LIST, 291, 280, 786, 232);
-            }
             card_at(canvas, 280, 584, 808, 57);
         }
         5 => {
@@ -735,7 +705,7 @@ unsafe fn compose() -> Canvas {
             input_box(canvas, TYPO, 300, 320, 290, 36);
             input_box(canvas, FIX, 605, 320, 358, 36);
             input_box(canvas, RULE_SEARCH, 300, 396, 663, 36);
-            input_box(canvas, RULE_LIST, 294, 440, 675, 310);
+            hairline(canvas, 300, 443, 649);
         }
         _ => {}
     }
@@ -1141,6 +1111,9 @@ unsafe fn present(item: &DRAWITEMSTRUCT, canvas: &mut Canvas, face: Shape) {
 }
 
 unsafe fn draw(item: &DRAWITEMSTRUCT) {
+    if item.CtlType == windows_sys::Win32::UI::Controls::ODT_LISTBOX {
+        return draw_row(item);
+    }
     let id = item.CtlID as usize;
     let dc = item.hDC;
     let r = item.rcItem;

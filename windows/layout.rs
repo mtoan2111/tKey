@@ -129,7 +129,7 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (4, BLOCK, "Tắt ở các ứng dụng này", 691, 147, 175, 34),
     (4, ALLOW, "Chỉ bật ở các ứng dụng này", 868, 147, 194, 34),
     (4, EXCLUSIONS, "+  Thêm ứng dụng", 914, 228, 154, 36),
-    (4, APP_LIST, "Danh sách ứng dụng", 297, 284, 774, 222),
+    (4, APP_LIST, "Danh sách ứng dụng", 281, 276, 806, 212),
     (4, FORGET, "Quên lựa chọn", 300, 522, 186, 36),
     (4, REMOVE_APP, "Gỡ ứng dụng đã chọn", 860, 522, 208, 36),
     (
