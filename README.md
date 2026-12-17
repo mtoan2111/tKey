@@ -1,8 +1,8 @@
-# tKey 0.3.1 · macOS và Windows
+# tKey 0.3.2 · macOS và Windows
 
 Bộ gõ tiếng Việt dùng lõi Rust kế thừa quy tắc ghép âm của X-UniKey 1.0.4 của Phạm Kim Long. tKey mặc định dùng Telex, Unicode dựng sẵn và cho phép gõ tiếng Việt trên thanh địa chỉ.
 
-**[Tải tKey từ GitHub Releases](https://github.com/mtoan2111/tKey/releases/latest)** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.1/tKey-0.3.1-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.1/tKey-0.3.1-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.1/tKey-0.3.1-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.1/tKey-0.3.1-Windows-x86.zip)
+**[Tải tKey từ GitHub Releases](https://github.com/mtoan2111/tKey/releases/latest)** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.2/tKey-0.3.2-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.2/tKey-0.3.2-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.2/tKey-0.3.2-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.2/tKey-0.3.2-Windows-x86.zip)
 
 ## Cập nhật
 
@@ -12,7 +12,7 @@ Từ bản 0.2.12, mở **Giới thiệu → Kiểm tra ngay**. Bản cũ hơn c
 
 ## Dùng trên macOS
 
-1. Thoát tKey nếu đang chạy, mở `tKey-0.3.1-macOS.pkg` và làm theo hướng dẫn. Mở **~/Applications/tKey.app** sau khi cài đặt. Bộ cài đã được Apple công chứng, dùng cho cả Intel và Apple Silicon từ macOS 13. Nếu tự dựng bằng `scripts/macos.py`, giải nén `dist/tKey-macOS.zip` rồi kéo **tKey.app** vào Applications. Bản tự dựng mặc định dùng chữ ký cục bộ.
+1. Thoát tKey nếu đang chạy, mở `tKey-0.3.2-macOS.pkg` và làm theo hướng dẫn. Mở **~/Applications/tKey.app** sau khi cài đặt. Bộ cài đã được Apple công chứng, dùng cho cả Intel và Apple Silicon từ macOS 13. Nếu tự dựng bằng `scripts/macos.py`, giải nén `dist/tKey-macOS.zip` rồi kéo **tKey.app** vào Applications. Bản tự dựng mặc định dùng chữ ký cục bộ.
 2. Chọn nguồn nhập **ABC** hoặc **U.S.**. Tắt bộ gõ tiếng Việt khác, kể cả Telex tích hợp của macOS. Nếu hai bộ gõ cùng chạy, macOS vẫn có thể gạch chân chữ đang soạn và xử lý phím hai lần.
 3. Thử gõ ngay trong ô **Gõ thử**. Để dùng ở ứng dụng khác, nhấn **Mở Trợ năng** và bật tKey trong **Privacy & Security → Accessibility**. Nếu vẫn thấy “Chỉ gõ thử trong tKey”, thoát hẳn rồi mở lại. Khi thay bản ký cục bộ, có thể cần chọn lại đúng tệp trong Trợ năng.
 4. Nhấn **Thu gọn** để giữ tKey trên thanh menu. Bấm **V** hoặc **E** để mở lại cài đặt. Chọn **Thoát tKey** để dừng hẳn.
@@ -29,6 +29,8 @@ Giữ một bản chính ở vị trí cố định, chẳng hạn `~/Applicatio
 Xem [hướng dẫn Trợ năng của Apple](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac). Nếu tự dựng bản cập nhật với chứng thư ký mã, đặt biến môi trường `TKEY_SIGN_IDENTITY` thành tên danh tính ký mã của bạn để dùng nhất quán qua các lần dựng.
 
 ## Dùng trên Windows
+
+Nếu bản 0.3.1 hiện các ô Chính tả chồng lên trang khác, hãy thoát tKey ở khay hệ thống rồi tải bản 0.3.2 trở lên từ liên kết đầu trang. Cài đặt và quy tắc riêng vẫn còn sau khi thay tệp.
 
 Chọn gói Windows phù hợp với máy, giải nén và mở **tKey.exe**. Chọn x64 trên hầu hết máy Intel và AMD, ARM64 cho Windows trên ARM hoặc x86 cho Windows 32 bit. Chọn bàn phím **ENG US** và tắt các bộ gõ tiếng Việt khác. Bản này chạy trực tiếp. Ứng dụng chạy với quyền cao hơn tKey có thể từ chối thao tác chèn chữ.
 
@@ -128,6 +130,8 @@ Từ phiên bản 0.3.1, mục **Chính tả** có hai công tắc độc lập.
 - **Tự sửa chính tả** đối chiếu một hoặc hai từ đã gõ với [danh sách lỗi phổ biến](core/corrections.tsv) trên máy. Ví dụ, `teh` thành `the`, `chỉnh sữa` thành `chỉnh sửa`, còn `uống sữa` vẫn giữ nguyên. tKey sửa khi bạn nhấn Space hoặc gõ một trong các dấu `, ; ! ?`. Sau dấu chấm, tKey đợi Space để tránh sửa tên miền. Tính năng này chỉ áp dụng quy tắc đã khớp, chưa kiểm tra ngữ pháp hoặc suy đoán nghĩa cả câu.
 - **Hoàn tác** bằng cách nhấn Backspace ngay sau khi tKey tự sửa. Ví dụ, gõ `teh` rồi Space sẽ được `the `. Nhấn Backspace một lần để lấy lại `teh`. Nhấn Space lại sẽ giữ nguyên từ vừa hoàn tác.
 - **Quy tắc riêng** nhận một hoặc hai từ, mỗi từ tối đa 32 chữ cái, cách nhau bằng một dấu cách. Nhập `ko` và `không` rồi chọn **Thêm** hoặc **Lưu**. Nội dung thay thế dài tối đa 64 ký tự, có thể dùng chữ cái, khoảng trắng, dấu nháy đơn và gạch nối. Lưu quy tắc sẽ bật tự sửa. Chọn **Sửa** trên Mac hoặc chọn dòng tương ứng trên Windows để chỉnh sửa, sau đó **Lưu**. Chọn **Xoá** để gỡ quy tắc. Tắt tự sửa vẫn giữ lại danh sách.
+- **Nhập liên tiếp** từ bản 0.3.2 bằng cách gõ từ gốc, nhấn Tab hoặc Enter, nhập từ thay thế rồi nhấn Enter. tKey lưu quy tắc và đưa con trỏ về ô đầu tiên để nhập cặp mới.
+- **Từ điển có sẵn** cho phép tìm theo từ gốc hoặc từ thay thế. Trên Mac, nhấn **Sửa** cạnh một mục. Trên Windows, chọn dòng trong danh sách. Đổi nội dung ở ô **Thay bằng** rồi lưu. Chọn **Tắt** để bỏ qua một mục và **Khôi phục** để dùng lại quy tắc gốc. Muốn đổi cả từ gốc, hãy tắt mục đó và tạo quy tắc riêng. Chỉnh sửa của bạn được lưu riêng trên máy và vẫn còn sau khi cập nhật.
 - Khi có nhiều quy tắc cùng khớp, tKey ưu tiên gõ tắt đang bật, rồi đến quy tắc riêng, sau cùng là danh sách có sẵn. Trong cùng danh sách, cụm hai từ được ưu tiên. Quy tắc riêng được lưu cục bộ. Phần tự sửa chỉ theo dõi tối đa hai từ ngắn và một lần hoàn tác trong bộ nhớ.
 
 ### Ứng dụng loại trừ
@@ -203,7 +207,7 @@ python3 scripts/package.py
 
 ```sh
 swiftc scripts/sign-update.swift -o build/tKey-sign
-version=0.3.1
+version=0.3.2
 ./build/tKey-sign "dist/$version/tKey-$version-macOS.pkg" dist/"$version"/tKey-"$version"-Windows-{x64,x86,arm64}.zip
 ```
 

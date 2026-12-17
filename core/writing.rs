@@ -3,7 +3,7 @@ use crate::engine::Edit;
 use std::{collections::HashMap, sync::LazyLock};
 
 const LIMIT: usize = 32;
-const DATA: &str = include_str!("corrections.tsv");
+pub const DATA: &str = include_str!("corrections.tsv");
 static COMMON: LazyLock<HashMap<&str, &str>> =
     LazyLock::new(|| DATA.lines().filter_map(|s| s.split_once('\t')).collect());
 
@@ -38,6 +38,15 @@ pub struct Writing {
 }
 
 impl Writing {
+    pub fn disable(&mut self, key: &str) -> bool {
+        let lower = key.to_lowercase();
+        if !COMMON.contains_key(lower.as_str()) {
+            return false;
+        }
+        // An empty local override masks the built-in entry, never the typed text.
+        self.rules.insert(lower, String::new());
+        true
+    }
     pub fn configure(&mut self, enabled: bool) {
         self.enabled = enabled;
         if enabled {
@@ -130,6 +139,9 @@ impl Writing {
                 }) else {
                     continue;
                 };
+                if value.is_empty() {
+                    return None;
+                }
                 let fixed = if original == lower {
                     value.to_owned()
                 } else if original == original.to_uppercase() {

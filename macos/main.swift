@@ -43,6 +43,13 @@ final class Settings: ObservableObject {
   @Published var keymap = "" { didSet { apply() } }
   @Published var capitalize = false { didSet { apply() } }
   @Published var autocorrect = false { didSet { apply() } }
+  static let dictionary: [String: String] = Dictionary(
+    uniqueKeysWithValues:
+      String(cString: tk_dictionary()).split(separator: "\n").compactMap { line in
+        let pair = line.split(separator: "\t", maxSplits: 1)
+        guard pair.count == 2 else { return nil }
+        return (String(pair[0]), String(pair[1]))
+      })
   @Published var rules: [String: String] = [:] { didSet { apply() } }
   @Published var restore = false { didSet { apply() } }
   @Published var spelling = true { didSet { apply() } }
@@ -203,7 +210,9 @@ final class Settings: ObservableObject {
     if capitalize { flags |= 32 }
     if autocorrect { flags |= 64 }
     _ = tk_features(method, encoding, flags, keymap)
-    for (key, value) in rules { _ = tk_rule(key, value, true) }
+    for (key, value) in rules {
+      if value.isEmpty { _ = tk_disable_rule(key) } else { _ = tk_rule(key, value, true) }
+    }
     for k in pairs.keys.sorted() { _ = tk_add(k, pairs[k]!) }
     refresh()
   }
@@ -243,6 +252,7 @@ final class Settings: ObservableObject {
 final class Editor: NSTextView {
   var enabled = true
   var onReturn: (() -> Void)?
+  var onTab: ((Bool) -> Void)?
   var emptyChanged: (Bool) -> Void = { _ in }
   override func didChangeText() {
     super.didChangeText()
@@ -257,6 +267,10 @@ final class Editor: NSTextView {
     return super.resignFirstResponder()
   }
   override func keyDown(with event: NSEvent) {
+    if let onTab, event.keyCode == 48 {
+      onTab(event.modifierFlags.contains(.shift))
+      return
+    }
     if let onReturn, event.keyCode == 36 || event.keyCode == 76 {
       onReturn()
       return
@@ -307,6 +321,8 @@ struct ExpansionEditor: NSViewRepresentable {
   @Binding var text: String
   var enabled: Bool
   var label = "Nội dung thay thế"
+  var register: ((Editor) -> Void)?
+  var tab: ((Bool) -> Void)?
   var save: () -> Void
   func makeNSView(context: Context) -> Editor {
     let v = Editor()
@@ -325,6 +341,8 @@ struct ExpansionEditor: NSViewRepresentable {
   }
   func updateNSView(_ v: Editor, context: Context) {
     v.enabled = enabled
+    register?(v)
+    v.onTab = tab
     v.onReturn = save
     if v.string != text {
       v.string = text

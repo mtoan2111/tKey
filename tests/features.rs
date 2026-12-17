@@ -271,3 +271,19 @@ fn spelling_boundaries() {
     assert!(e.add("teh", "macro"));
     assert_eq!(run(&e, "teh "), "macro ");
 }
+
+#[test]
+fn builtin_overrides_and_disabling() {
+    let mut e = engine(0, 0, 68);
+    assert!(!e.disable_rule("unknown"));
+    assert!(!e.add_rule("teh", ""));
+    assert!(e.disable_rule("Teh"));
+    assert!(e.disable_rule("chỉnh sữa"));
+    assert_eq!(
+        run(&e, "teh Teh. chỉnh sữa thier "),
+        "teh Teh. chỉnh sữa their "
+    );
+    assert!(e.add_rule("teh", "tech"));
+    assert_eq!(run(&e, "teh Teh! teh \x08 "), "tech Tech! teh ");
+    assert_eq!(run(&engine(0, 0, 68), "teh "), "the ");
+}

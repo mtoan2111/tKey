@@ -481,6 +481,9 @@ impl Engine {
         self.writing.configure(flags & 64 != 0);
         true
     }
+    pub fn disable_rule(&mut self, key: &str) -> bool {
+        self.writing.disable(key)
+    }
     pub fn add_rule(&mut self, key: &str, value: &str) -> bool {
         if !crate::writing::valid(key, value) {
             return false;

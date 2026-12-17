@@ -35,7 +35,7 @@ enum SectionID: Int, CaseIterable {
       "unicode dựng sẵn tổ hợp tcvn3 vni windows viqr chuyển mã clipboard tệp",
       "ctrl shift alt option chuyển chế độ âm thanh",
       "ghi nhớ danh sách chỉ bật chương trình loại trừ",
-      "viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace",
+      "từ điển viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace",
       "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập trợ năng",
       "tkey phiên bản giấy phép thoát cập nhật github",
     ]
@@ -100,6 +100,17 @@ private struct Switch: ToggleStyle {
   }
 }
 
+private final class RuleFields {
+  weak var first: Editor?
+  weak var second: Editor?
+  func focus(_ firstField: Bool) {
+    guard let field = firstField ? first : second else { return }
+    field.window?.makeFirstResponder(field)
+    field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
+    tk_reset()
+  }
+}
+
 struct Panel: View {
   @ObservedObject var s: Settings
   var version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -154,6 +165,9 @@ struct Panel: View {
           }.padding(.leading, 24).padding(.trailing, 32).padding(.top, 14).padding(.bottom, 22)
             .frame(maxWidth: .infinity, alignment: .leading)
         }.onChange(of: s.page) { _ in scroll.scrollTo("top", anchor: .topLeading) }
+          .onChange(of: editingRule) { key in
+            if key != nil { scroll.scrollTo("ruleForm", anchor: .top) }
+          }
       }
     }.font(.system(size: 14)).foregroundColor(p.ink).background(p.bg)
       .tint(p.accent).toggleStyle(Switch(p: p))
@@ -856,22 +870,49 @@ struct Panel: View {
       }.tile(p).onAppear(perform: readApps)
     }
   }
+  @State private var fields = RuleFields()
   @State private var typo = ""
   @State private var replacement = ""
   @State private var ruleError = ""
   @State private var editingRule: String?
-
+  @State private var ruleQuery = ""
+  @State private var dictionaryPage = 0
+  private var personalKeys: [String] {
+    s.rules.keys.filter { Settings.dictionary[$0] == nil }.sorted()
+  }
   private func clearRule() {
     typo = ""
     replacement = ""
     ruleError = ""
     editingRule = nil
+    fields.focus(true)
+  }
+  private func editRule(_ key: String) {
+    editingRule = key
+    typo = key
+    let local = s.rules[key] ?? ""
+    replacement = local.isEmpty ? Settings.dictionary[key] ?? "" : local
+    ruleError = ""
+    DispatchQueue.main.async {
+      fields.focus(false)
+      fields.second?.selectAll(nil)
+    }
   }
   private func saveRule() {
-    let key = typo.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping
-      .lowercased()
-    let fixed = replacement.trimmingCharacters(in: .whitespaces)
+    let key = typo.trimmingCharacters(in: .whitespacesAndNewlines)
+      .precomposedStringWithCanonicalMapping.lowercased()
+    let fixed = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
       .precomposedStringWithCanonicalMapping
+    if key.isEmpty {
+      ruleError = "Hãy nhập từ cần sửa vào ô Khi gõ."
+      fields.focus(true)
+      return
+    }
+    if fixed.isEmpty {
+      ruleError = "Hãy nhập nội dung vào ô Thay bằng."
+      fields.focus(false)
+      return
+    }
     guard !key.contains("\0"), !fixed.contains("\0"), tk_rule(key, fixed, false) else {
       ruleError =
         "Nhập một hoặc hai từ, mỗi từ tối đa 32 chữ cái. Nội dung thay thế phải khác và dài tối đa 64 ký tự."
@@ -879,26 +920,103 @@ struct Panel: View {
     }
     var updated = s.rules
     if let old = editingRule, old != key {
-      guard updated[key] == nil else {
+      guard Settings.dictionary[old] == nil else {
+        ruleError = "Để đổi từ gốc, hãy tắt mục có sẵn và thêm quy tắc mới."
+        return
+      }
+      guard updated[key] == nil && Settings.dictionary[key] == nil else {
         ruleError = "Đã có quy tắc cho từ này."
         return
       }
       updated.removeValue(forKey: old)
     }
-    updated[key] = fixed
+    updated[key] = Settings.dictionary[key] == fixed ? nil : fixed
     s.rules = updated
     s.autocorrect = true
     clearRule()
   }
-  private func ruleField(_ name: String, _ binding: Binding<String>) -> some View {
+  private func ruleField(_ name: String, _ binding: Binding<String>, first: Bool) -> some View {
     ZStack(alignment: .leading) {
-      ExpansionEditor(text: binding, enabled: s.enabled, label: name, save: saveRule).frame(
-        height: 19)
+      ExpansionEditor(
+        text: binding, enabled: s.enabled, label: name,
+        register: { v in
+          if first { fields.first = v } else { fields.second = v }
+        },
+        tab: { back in
+          if first && !back {
+            fields.focus(false)
+          } else if !first && back {
+            fields.focus(true)
+          } else if first {
+            fields.first?.window?.selectPreviousKeyView(nil)
+          } else {
+            fields.second?.window?.selectNextKeyView(nil)
+          }
+        }, save: { if first { fields.focus(false) } else { saveRule() } }
+      ).frame(height: 19)
       if binding.wrappedValue.isEmpty {
         Text(name).foregroundColor(p.muted).allowsHitTesting(false)
       }
     }.padding(.horizontal, 10).frame(height: 34).clipped()
       .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(p.edge))
+      .onChange(of: binding.wrappedValue) { _ in ruleError = "" }
+  }
+  private func dictionaryRow(_ k: String) -> some View {
+    let original = Settings.dictionary[k] ?? ""
+    let local = s.rules[k]
+    let disabled = local == ""
+    return HStack(spacing: 12) {
+      Text(k).fontWeight(.semibold).foregroundColor(p.tint).frame(
+        maxWidth: .infinity, alignment: .leading)
+      Image(systemName: "arrow.right").foregroundColor(p.muted)
+      Text(disabled ? original : local ?? original).strikethrough(disabled).frame(
+        maxWidth: .infinity, alignment: .leading)
+      if local != nil {
+        Button("Khôi phục") {
+          s.rules.removeValue(forKey: k)
+          if editingRule == k { clearRule() }
+        }
+      }
+      Button("Sửa") { editRule(k) }
+      Button(disabled ? "Đã tắt" : "Tắt") {
+        s.rules[k] = ""
+        if editingRule == k { clearRule() }
+      }.disabled(disabled)
+    }
+  }
+  private var dictionary: some View {
+    let q = ruleQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let keys = Settings.dictionary.keys.filter { k in
+      q.isEmpty || k.localizedStandardContains(q)
+        || (Settings.dictionary[k] ?? "").localizedStandardContains(q)
+        || (s.rules[k] ?? "").localizedStandardContains(q)
+    }.sorted()
+    let last = max(0, (keys.count - 1) / 8)
+    let current = min(dictionaryPage, last)
+    return VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Từ điển có sẵn (\(keys.count))").fontWeight(.semibold)
+        Spacer()
+        TextField("Tìm từ gốc hoặc từ thay thế", text: $ruleQuery).textFieldStyle(.roundedBorder)
+          .frame(width: 240)
+          .onChange(of: ruleQuery) { _ in dictionaryPage = 0 }
+      }
+      Text("Sửa hoặc tắt từng mục trên máy này. Chọn Khôi phục để dùng lại bản gốc.").font(.caption)
+        .foregroundColor(p.muted)
+      if keys.isEmpty { Text("Không tìm thấy từ phù hợp.").foregroundColor(p.muted) }
+      ForEach(Array(keys.dropFirst(current * 8).prefix(8)), id: \.self) { k in
+        divider
+        dictionaryRow(k)
+      }
+      if last > 0 {
+        HStack {
+          Spacer()
+          Button("Trước") { dictionaryPage = current - 1 }.disabled(current == 0)
+          Text("\(current+1) / \(last+1)").monospacedDigit()
+          Button("Sau") { dictionaryPage = current + 1 }.disabled(current == last)
+        }
+      }
+    }.padding(20).tile(p)
   }
   private var writing: some View {
     Group {
@@ -915,22 +1033,25 @@ struct Panel: View {
         }
       }.tile(p)
       VStack(alignment: .leading, spacing: 14) {
-        Text("Quy tắc riêng (\(s.rules.count))").fontWeight(.semibold)
+        Text(editingRule.map { "Đang sửa “\($0)”" } ?? "Quy tắc riêng (\(personalKeys.count))")
+          .fontWeight(.semibold).id("ruleForm")
         Text("Nhập một hoặc hai từ. Quy tắc riêng được ưu tiên và lưu trên máy này.")
           .foregroundColor(p.muted)
         HStack(spacing: 10) {
-          ruleField("Khi gõ, ví dụ ko", $typo)
+          ruleField("Khi gõ, ví dụ ko", $typo, first: true)
           Image(systemName: "arrow.right").foregroundColor(p.tint)
-          ruleField("Thay bằng, ví dụ không", $replacement)
+          ruleField("Thay bằng, ví dụ không", $replacement, first: false)
           if editingRule != nil { Button("Huỷ", action: clearRule) }
           Button(
-            editingRule != nil || s.rules[typo.lowercased()] != nil ? "Lưu" : "Thêm",
+            editingRule != nil || s.rules[typo.lowercased()] != nil
+              || Settings.dictionary[typo.lowercased()] != nil ? "Lưu" : "Thêm",
             action: saveRule
           ).buttonStyle(PrimaryButton(color: p.accent))
         }
         if !ruleError.isEmpty { Text(ruleError).foregroundColor(p.tint).font(.caption) }
-        Text("Lưu quy tắc sẽ bật tự sửa chính tả.").font(.caption).foregroundColor(p.muted)
-        ForEach(s.rules.keys.sorted(), id: \.self) { k in
+        Text("Tab để chuyển ô, Enter để lưu và bật tự sửa chính tả.").font(.caption)
+          .foregroundColor(p.muted)
+        ForEach(personalKeys, id: \.self) { k in
           divider
           HStack(spacing: 14) {
             Text(k).fontWeight(.semibold).foregroundColor(p.tint).frame(
@@ -938,10 +1059,7 @@ struct Panel: View {
             Image(systemName: "arrow.right").foregroundColor(p.muted)
             Text(s.rules[k] ?? "").frame(maxWidth: .infinity, alignment: .leading)
             Button("Sửa") {
-              clearRule()
-              editingRule = k
-              typo = k
-              replacement = s.rules[k] ?? ""
+              editRule(k)
             }
             Button("Xoá") {
               s.rules.removeValue(forKey: k)
@@ -950,6 +1068,7 @@ struct Panel: View {
           }
         }
       }.padding(20).tile(p)
+      dictionary
     }
   }
 

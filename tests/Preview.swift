@@ -145,6 +145,19 @@ func preview() {
   var output = [UInt16](repeating: 0, count: 64)
   let count = tk_preview("ok. ko ", &output, output.count)
   precondition(String(decoding: output.prefix(count), as: UTF16.self) == "ok. Không ")
+  precondition(Settings.dictionary["teh"] == "the")
+  settings.rules["teh"] = ""
+  let muted = Settings(prefs: prefs)
+  precondition(muted.rules["teh"] == "")
+  func corrected(_ input: String) -> String {
+    let n = tk_preview(input, &output, output.count)
+    return String(decoding: output.prefix(n), as: UTF16.self)
+  }
+  precondition(corrected("teh ") == "teh ")
+  settings.rules["teh"] = "test"
+  precondition(corrected("teh ") == "test ")
+  settings.rules.removeValue(forKey: "teh")
+  precondition(corrected("teh ") == "the ")
   settings.status = .ready
   let screens = SectionID.allCases.map { ($0, true, "page-\($0.rawValue)", 1) }
   for (page, enabled, file, theme) in screens + [
@@ -156,7 +169,7 @@ func preview() {
     settings.enabled = enabled
     settings.hot = 0
     let host = NSHostingView(
-      rootView: Panel(s: settings, version: "0.3.1").frame(width: 1120, height: 740))
+      rootView: Panel(s: settings, version: "0.3.2").frame(width: 1120, height: 740))
     let size = host.fittingSize
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,
@@ -164,6 +177,7 @@ func preview() {
     window.contentView = host
     host.frame.size = size
     host.layoutSubtreeIfNeeded()
+    if page == .writing { consecutiveRules(window, settings) }
     let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
     host.cacheDisplay(in: host.bounds, to: rep)
     try! rep.representation(using: .png, properties: [:])!.write(
@@ -332,4 +346,42 @@ private func panelTest() {
     }
   }
   print("Search completion tests passed")
+}
+private func consecutiveRules(_ window: NSWindow, _ s: Settings) {
+  func editors(_ view: NSView) -> [Editor] {
+    if let editor = view as? Editor { return [editor] }
+    return view.subviews.flatMap(editors)
+  }
+  func tick() {
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.035))
+    window.contentView?.layoutSubtreeIfNeeded()
+  }
+  func type(_ raw: String) {
+    for char in raw {
+      let code: UInt16 = char == "\r" ? 36 : (char == "\t" ? 48 : 0)
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: String(char),
+        charactersIgnoringModifiers: String(char), isARepeat: false, keyCode: code)!
+      (window.firstResponder as? Editor)?.keyDown(with: event)
+      tick()
+    }
+  }
+  tick()
+  let fields = editors(window.contentView!)
+  precondition(fields.count == 2)
+  let first = fields[0]
+  let second = fields[1]
+  window.makeFirstResponder(first)
+  let old = s.rules
+  type("bt\tbieets\r")
+  precondition(s.rules["bt"] == "biết" && window.firstResponder === first)
+  type("dc\rddwowcj\r")
+  precondition(s.rules["dc"] == "được" && window.firstResponder === first)
+  precondition(s.rules["bt"] == "biết" && first.string.isEmpty && second.string.isEmpty)
+  type("ko\tkhoong\r")
+  precondition(s.rules["ko"] == "không")
+  s.rules = old
+  tick()
+  print("Repeated rule entry and keyboard focus passed")
 }

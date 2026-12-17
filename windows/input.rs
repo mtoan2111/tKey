@@ -284,7 +284,11 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     }
     // Allow Vietnamese composition in rule fields without rewriting the rule itself.
     if active == WINDOW.get() {
-        if !prefs.enabled || ![VALUE, TYPO, FIX].iter().any(|&id| GetFocus() == child(id)) {
+        if !prefs.enabled
+            || ![VALUE, TYPO, FIX, RULE_SEARCH]
+                .iter()
+                .any(|&id| GetFocus() == child(id))
+        {
             crate::tk_reset();
             return false;
         }

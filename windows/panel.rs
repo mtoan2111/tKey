@@ -1,32 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// All coordinates are logical pixels. Layout and drawing share the same DPI transform.
-const WIDTH: i32 = 1120;
-const HEIGHT: i32 = 724;
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const SEARCH: usize = 121;
-const VI: usize = 122;
-const EN: usize = 123;
-const SAMPLE_BUTTON: usize = 124;
-const BLOCK: usize = 125;
-const ALLOW: usize = 126;
-const APP_LIST: usize = 127;
-const REMOVE_APP: usize = 128;
-const AUTO: usize = 129;
-const LIGHT: usize = 130;
-const DARK: usize = 131;
-const LICENSES: usize = 132;
-const FOLDER: usize = 133;
-const CHECK_UPDATE: usize = 134;
-const AUTO_CHECK: usize = 135;
-const PRELOAD: usize = 136;
-const NAV: usize = 200;
-const LAST_NAV: usize = NAV + 7;
-const METHOD_LINK: usize = 210;
-const CODE_LINK: usize = 211;
-const APPS_LINK: usize = 212;
-const MACRO_LINK: usize = 213;
-const ALL: usize = 7;
-
 thread_local! {
     static THEME:Cell<usize>=const{Cell::new(0)};
     static IS_DARK:Cell<bool>=const{Cell::new(false)};
@@ -54,8 +26,8 @@ fn palette() -> Palette {
         field: color(0xfaf3f5, 0x33232a),
         line: color(0xe7d9de, 0x42303a),
         edge: color(0xc9b3bc, 0x6b5560),
-        ink: color(0x1d1217, 0xf6ecf0),
-        muted: color(0x665059, 0xc4b0b9),
+        ink: color(0x180e13, 0xfff7fa),
+        muted: color(0x513b45, 0xdecfd6),
         accent: color(0x8a1c40, 0xb3305c),
         tint: color(0x8a1c40, 0xf2a3bb),
         soft: color(0xf4e1e8, 0x47202f),
@@ -87,140 +59,6 @@ unsafe fn update_theme() {
     redraw();
 }
 
-const PAGES: [(&str, &str, &str, &str); 8] = [
-    (
-        "Tổng quan",
-        "Trạng thái bộ gõ và các thiết lập thường dùng",
-        "\u{e80f}",
-        "gõ thử trạng thái Việt English",
-    ),
-    (
-        "Kiểu gõ",
-        "Chọn cách bạn nhập dấu tiếng Việt",
-        "\u{e765}",
-        "Telex VNI Simple VIQR đặt dấu tự do khôi phục chính tả gõ tắt viết tắt",
-    ),
-    (
-        "Bảng mã",
-        "Bảng mã đầu ra và ký tự tiếng Việt",
-        "\u{e943}",
-        "Unicode dựng sẵn tổ hợp VNI Windows TCVN3 VIQR chuyển mã clipboard tệp",
-    ),
-    (
-        "Phím tắt",
-        "Điều khiển bộ gõ mà không cần rời bàn phím",
-        "\u{e8d2}",
-        "ctrl shift alt chuyển chế độ âm thanh",
-    ),
-    (
-        "Ứng dụng loại trừ",
-        "Quyết định bộ gõ hoạt động ở đâu",
-        "\u{e7f4}",
-        "ghi nhớ danh sách chỉ bật chương trình loại trừ exe",
-    ),
-    (
-        "Nâng cao",
-        "Giao diện, khởi động và tương thích",
-        "\u{e713}",
-        "quyền quản trị admin administrator uac game trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu",
-    ),
-    (
-        "Giới thiệu",
-        "Thông tin phiên bản và giấy phép",
-        "\u{e946}",
-        "tKey phiên bản giấy phép thoát cập nhật github",
-    ),
-    ("Chính tả", "Viết hoa và sửa lỗi khi gõ tiếng Việt hoặc tiếng Anh", "\u{e8d2}", "viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace"),
-];
-// page, control, accessible name, bounds
-const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
-    (ALL, SEARCH, "Tìm cài đặt", 52, 60, 178, 23),
-    (0, VI, "V · Tiếng Việt", 799, 131, 126, 56),
-    (0, EN, "E · English", 929, 131, 126, 56),
-    (0, METHOD_LINK, "Kiểu gõ", 280, 244, 261, 74),
-    (0, CODE_LINK, "Bảng mã", 553, 244, 262, 74),
-    (0, APPS_LINK, "Ứng dụng loại trừ", 827, 244, 261, 74),
-    (0, SAMPLE_BUTTON, "Xoá", 947, 342, 121, 30),
-    (0, EDIT, "Nhập phím ở đây", 317, 409, 324, 28),
-    (1, METHOD, "Kiểu gõ", 630, 99, 244, 34),
-    (1, MAP, "Nạp sơ đồ…", 887, 99, 180, 34),
-    (1, SPELL, "Kiểm tra âm tiết", 281, 154, 806, 58),
-    (1, RESTORE, "Tự khôi phục phím gốc", 281, 214, 806, 58),
-    (1, IMPORT, "Nhập…", 824, 478, 116, 32),
-    (1, EXPORT, "Xuất…", 952, 478, 116, 32),
-    (2, OUTPUT, "Bảng mã đầu ra", 824, 99, 244, 34),
-    (2, SOURCE, "Từ", 341, 202, 244, 34),
-    (2, DEST, "Sang", 690, 202, 244, 34),
-    (2, CLIP, "Chuyển clipboard", 712, 266, 183, 34),
-    (2, CONVERT, "Chuyển tệp…", 908, 266, 160, 34),
-    (
-        3,
-        SOUND,
-        "Âm thanh khi chuyển Việt / Anh",
-        281,
-        316,
-        806,
-        58,
-    ),
-    (3, EXTENDED, "Phím tắt mở rộng", 281, 376, 806, 58),
-    (
-        4,
-        REMEMBER,
-        "Ghi nhớ Việt / Anh theo ứng dụng",
-        281,
-        640,
-        806,
-        58,
-    ),
-    (4, FORGET, "Quên lựa chọn", 300, 544, 186, 36),
-    (5, CASE, "Phân biệt hoa thường", 281, 366, 806, 58),
-    (5, EN_MACRO, "Gõ tắt trong chế độ Anh", 281, 426, 806, 58),
-    (5, PUNCT, "Gõ tắt trước dấu câu", 281, 486, 806, 58),
-    (1, MODERN, "Đặt dấu kiểu mới", 281, 276, 806, 58),
-    (1, FREE, "Đặt dấu tự do", 281, 336, 806, 58),
-    (1, EXPAND, "Gõ tắt", 281, 396, 806, 58),
-    (1, ABBR, "Viết tắt", 310, 525, 112, 23),
-    (1, VALUE, "Nội dung thay thế", 452, 525, 501, 23),
-    (1, ADD, "Lưu", 978, 517, 90, 36),
-    (1, LIST, "Danh sách gõ tắt", 300, 569, 663, 100),
-    (1, REMOVE, "Xoá", 978, 569, 90, 36),
-    (3, HOTKEY, "Chuyển Việt / Anh", 824, 99, 244, 34),
-    (4, BLOCK, "Loại trừ", 750, 99, 144, 34),
-    (4, ALLOW, "Chỉ bật tại đây", 896, 99, 172, 34),
-    (4, EXCLUSIONS, "+  Thêm ứng dụng", 884, 177, 184, 36),
-    (4, APP_LIST, "Danh sách ứng dụng", 301, 240, 764, 284),
-    (4, REMOVE_APP, "Gỡ ứng dụng đã chọn", 860, 544, 208, 36),
-    (5, AUTO, "Theo máy", 744, 99, 116, 34),
-    (5, LIGHT, "Sáng", 862, 99, 102, 34),
-    (5, DARK, "Tối", 966, 99, 102, 34),
-    (7, CAPITALIZE, "Viết hoa sau dấu chấm", 281, 88, 806, 58),
-    (7, AUTOCORRECT, "Tự sửa chính tả", 281, 148, 806, 58),
-    (7, TYPO, "Khi gõ, ví dụ ko", 310, 311, 270, 23),
-    (7, FIX, "Thay bằng, ví dụ không", 615, 311, 338, 23),
-    (7, SAVE_RULE, "Lưu", 978, 303, 90, 36),
-    (7, RULE_LIST, "Quy tắc riêng", 300, 390, 663, 260),
-    (7, DELETE_RULE, "Xoá", 978, 444, 90, 36),
-    (7, NEW_RULE, "Tạo mới", 978, 390, 90, 36),
-    (5, ADMIN, "Chạy với quyền quản trị", 281, 560, 806, 58),
-    (5, LOGIN, "Khởi động cùng Windows", 281, 160, 806, 58),
-    (
-        5,
-        LOCATION,
-        "Tiếng Việt trên thanh địa chỉ",
-        281,
-        220,
-        806,
-        58,
-    ),
-    (5, MACRO_LINK, "Mở Kiểu gõ", 918, 306, 150, 34),
-    (6, CHECK_UPDATE, "Kiểm tra ngay", 898, 385, 170, 34),
-    (6, AUTO_CHECK, "Tự kiểm tra mỗi ngày", 281, 433, 806, 58),
-    (6, PRELOAD, "Tải sẵn bản mới", 281, 493, 806, 58),
-    (6, LICENSES, "Xem", 930, 251, 138, 34),
-    (6, FOLDER, "Mở thư mục", 930, 311, 138, 34),
-    (0, HIDE, "Thu gọn", 905, 628, 98, 32),
-    (0, QUIT, "Thoát", 1005, 628, 83, 32),
-];
 unsafe fn setup_panel() {
     for (i, page) in PAGES.iter().enumerate() {
         control(
@@ -234,7 +72,7 @@ unsafe fn setup_panel() {
     for &(page, id, name, x, y, width, height) in CONTROLS {
         let bounds = rect(x, y, width, height);
         match id {
-            SEARCH | EDIT | ABBR | VALUE | TYPO | FIX => {
+            SEARCH | EDIT | ABBR | VALUE | TYPO | FIX | RULE_SEARCH => {
                 control(id, w!("EDIT"), "", ES_AUTOHSCROLL as u32, bounds);
                 SendMessageW(child(id), EM_SETCUEBANNER, 1, wide(name).as_ptr() as isize);
                 SendMessageW(
@@ -317,12 +155,6 @@ unsafe fn focus_page() {
         SetFocus(child(NAV + PAGE.get()));
     }
 }
-fn visible(page: usize, section: usize, id: usize) -> bool {
-    page == section
-        || section == ALL
-        || (page == 2 && matches!(id, EDIT | SAMPLE_BUTTON))
-        || (page == 6 && matches!(id, HIDE | QUIT))
-}
 unsafe fn go(page: usize) {
     PAGE.set(page);
     SetWindowTextW(child(SEARCH), w!(""));
@@ -343,28 +175,6 @@ unsafe fn go(page: usize) {
     show_apps();
     focus_page();
     redraw();
-}
-fn fold(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .filter(|ch| !('\u{300}'..='\u{36f}').contains(ch))
-        .map(|ch| {
-            for group in [
-                "aàáạảãâầấậẩẫăằắặẳẵ",
-                "eèéẹẻẽêềếệểễ",
-                "iìíịỉĩ",
-                "oòóọỏõôồốộổỗơờớợởỡ",
-                "uùúụủũưừứựửữ",
-                "yỳýỵỷỹ",
-                "dđ",
-            ] {
-                if group.contains(ch) {
-                    return group.as_bytes()[0] as char;
-                }
-            }
-            ch
-        })
-        .collect()
 }
 unsafe fn filter_nav() -> Option<usize> {
     let query = fold(text(SEARCH).trim());
@@ -407,6 +217,9 @@ unsafe fn panel_key(vk: u16) -> bool {
             if let Some(i) = filter_nav() {
                 go(i);
             }
+        }
+        VK_RETURN if GetFocus() == child(TYPO) => {
+            SetFocus(child(FIX));
         }
         VK_RETURN if GetFocus() == child(FIX) => action(SAVE_RULE),
         VK_RETURN if GetFocus() == child(VALUE) => action(ADD),
@@ -711,13 +524,13 @@ unsafe fn paint(dc: HDC) {
             tile(86, 122);
             rule(146);
             tile(220, 456);
-            let count = RULES.with_borrow(Vec::len);
+            let count = crate::writing::DATA.lines().count();
             line(
                 300,
                 232,
                 760,
                 30,
-                &format!("Quy tắc riêng ({count})"),
+                &format!("Quy tắc riêng và từ điển ({count} mục có sẵn)"),
                 1,
                 c.ink,
             );
@@ -730,6 +543,7 @@ unsafe fn paint(dc: HDC) {
                 0,
                 c.muted,
             );
+            field(RULE_SEARCH, 300, 385, 663, 36);
             field(TYPO, 300, 303, 290, 36);
             field(FIX, 605, 303, 358, 36);
             line(
@@ -737,7 +551,7 @@ unsafe fn paint(dc: HDC) {
                 347,
                 760,
                 26,
-                "Chọn một dòng để sửa. Lưu quy tắc sẽ bật tự sửa chính tả.",
+                "Chọn một dòng để sửa. Enter để lưu và bật tự sửa. Khôi phục để dùng lại mục gốc.",
                 5,
                 c.muted,
             );
@@ -1076,45 +890,5 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
         let mut inner = r;
         InflateRect(&mut inner, -px(3), -px(3));
         DrawFocusRect(dc, &inner);
-    }
-}
-
-#[cfg(test)]
-mod layout_tests {
-    use super::*;
-
-    #[test]
-    fn search_ignores_diacritics() {
-        assert_eq!(fold("Đặt dấu kiểu mới"), "dat dau kieu moi");
-        assert_eq!(fold("U\u{31b}\u{301}ng dụng loại trừ"), "ung dung loai tru");
-    }
-
-    #[test]
-    fn controls_fit_each_page() {
-        for dpi in [72, 88, 96, 120, 144, 168, 192, 240] {
-            DPI.set(dpi);
-            for page in 0..PAGES.len() {
-                let mut boxes = Vec::new();
-                for &(section, id, _, x, y, w, h) in CONTROLS {
-                    if !visible(page, section, id) {
-                        continue;
-                    }
-                    let r = rect(x, y, w, h);
-                    assert!(
-                        r.left >= 0 && r.top >= 0 && r.right <= px(WIDTH) && r.bottom <= px(HEIGHT)
-                    );
-                    for &(other, left, top, right, bottom) in &boxes {
-                        assert!(
-                            r.left >= right
-                                || r.top >= bottom
-                                || r.right <= left
-                                || r.bottom <= top,
-                            "Page {page}, DPI {dpi}, controls {id} and {other} overlap"
-                        );
-                    }
-                    boxes.push((id, r.left, r.top, r.right, r.bottom));
-                }
-            }
-        }
     }
 }

@@ -51,40 +51,6 @@ const TOGGLE: u32 = WM_APP + 2;
 const UPDATE_TRAY: u32 = WM_APP + 3;
 const TRAY: u32 = WM_APP + 1;
 
-const MODE: usize = 101;
-const METHOD: usize = 140;
-const MAP: usize = 141;
-const SPELL: usize = 142;
-const RESTORE: usize = 143;
-const SOUND: usize = 144;
-const REMEMBER: usize = 145;
-const EXTENDED: usize = 146;
-const CASE: usize = 147;
-const EN_MACRO: usize = 148;
-const PUNCT: usize = 149;
-const IMPORT: usize = 150;
-const EXPORT: usize = 151;
-const OUTPUT: usize = 152;
-const SOURCE: usize = 153;
-const DEST: usize = 154;
-const CLIP: usize = 155;
-const CONVERT: usize = 156;
-const FORGET: usize = 157;
-const ADMIN: usize = 158;
-const CAPITALIZE: usize = 159;
-const AUTOCORRECT: usize = 160;
-const TYPO: usize = 161;
-const FIX: usize = 162;
-const SAVE_RULE: usize = 163;
-const RULE_LIST: usize = 164;
-const DELETE_RULE: usize = 165;
-const NEW_RULE: usize = 166;
-const LOCATION: usize = 104;
-const MODERN: usize = 105;
-const HIDE: usize = 106;
-const QUIT: usize = 107;
-const OPEN: usize = 108;
-const EDIT: usize = 109;
 const CLASS: *const u16 = w!("tKeyPanel");
 const KEY: *const u16 = w!("Software\\tKey");
 #[derive(Clone, Copy, Default)]
@@ -112,16 +78,6 @@ struct Prefs {
     preload: bool,
 }
 
-const LOGIN: usize = 111;
-const FREE: usize = 112;
-const EXPAND: usize = 113;
-const HOTKEY: usize = 114;
-const ABBR: usize = 115;
-const VALUE: usize = 116;
-const ADD: usize = 117;
-const LIST: usize = 118;
-const REMOVE: usize = 119;
-const EXCLUSIONS: usize = 120;
 const RUN: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const MODIFIERS_ONLY: u16 = 0;
 const HOTKEYS: [(&str, u16, bool, bool, bool); 7] = [
@@ -135,6 +91,7 @@ const HOTKEYS: [(&str, u16, bool, bool, bool); 7] = [
 ];
 thread_local! {
     static AUTOSTART:Cell<bool>=const{Cell::new(false)};
+    static ROWS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static RULES:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static PAIRS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static EXCLUDED:RefCell<Vec<String>>=const{RefCell::new(Vec::new())};
@@ -148,7 +105,7 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 fn px(n: i32) -> i32 {
-    (n * DPI.get() + 48) / 96
+    scale(n, DPI.get())
 }
 fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
     RECT {
@@ -313,7 +270,11 @@ unsafe fn apply(p: Prefs) {
     RULES.with_borrow(|rules| {
         crate::INPUT.with_borrow_mut(|e| {
             for (k, v) in rules {
-                e.add_rule(k, v);
+                if v.is_empty() {
+                    e.disable_rule(k);
+                } else {
+                    e.add_rule(k, v);
+                }
             }
         })
     });
@@ -427,31 +388,51 @@ unsafe fn action(id: usize) {
         CAPITALIZE => p.capitalize = !p.capitalize,
         AUTOCORRECT => p.autocorrect = !p.autocorrect,
         NEW_RULE => return clear_rule(),
-        DELETE_RULE | SAVE_RULE => {
+        DELETE_RULE | SAVE_RULE | RESET_RULE => {
             let mut rules = RULES.with_borrow(Clone::clone);
-            let i = SendMessageW(child(RULE_LIST), LB_GETCURSEL, 0, 0) as usize;
-            if id == DELETE_RULE {
-                if i >= rules.len() {
-                    return;
-                }
-                rules.remove(i);
-            } else {
+            let selected = selected_rule().map(|(key, _)| key);
+            if id == SAVE_RULE {
                 let key = text(TYPO).trim().to_lowercase();
                 let value = text(FIX).trim().to_owned();
+                if key.is_empty() {
+                    SetFocus(child(TYPO));
+                    return message("Hãy nhập từ cần sửa vào ô Khi gõ.");
+                }
+                if value.is_empty() {
+                    SetFocus(child(FIX));
+                    return message("Hãy nhập nội dung vào ô Thay bằng.");
+                }
                 if !crate::writing::valid(&key, &value) {
                     return message("Nhập một hoặc hai từ, mỗi từ tối đa 32 chữ cái. Nội dung thay thế phải khác và dài tối đa 64 ký tự.");
                 }
-                if i < rules.len() {
-                    rules.remove(i);
-                    if rules.iter().any(|(k, _)| k == &key) {
+                if let Some(old) = selected.filter(|k| *k != key) {
+                    if builtin(&old).is_some() {
+                        return message("Để đổi từ gốc, hãy tắt mục có sẵn và tạo quy tắc mới.");
+                    }
+                    if builtin(&key).is_some() || rules.iter().any(|(k, _)| k == &key) {
                         return message("Đã có quy tắc cho từ này.");
                     }
+                    rules.retain(|(k, _)| k != &old);
                 }
                 rules.retain(|(k, _)| k != &key);
-                rules.push((key, value));
-                rules.sort();
+                if builtin(&key) != Some(value.as_str()) {
+                    rules.push((key, value))
+                }
                 p.autocorrect = true;
+            } else {
+                let Some(key) = selected else {
+                    return message("Chọn một mục trong danh sách trước.");
+                };
+                let built = builtin(&key).is_some();
+                if id == RESET_RULE && !built {
+                    return message("Chỉ có thể khôi phục mục có sẵn.");
+                }
+                rules.retain(|(k, _)| k != &key);
+                if built && id == DELETE_RULE {
+                    rules.push((key, String::new()));
+                }
             }
+            rules.sort();
             let data = serde_json::to_string(&rules).unwrap();
             if !write_string(KEY, w!("CorrectionRules"), &data) {
                 return message("Không lưu được quy tắc chính tả.");
@@ -804,18 +785,53 @@ unsafe fn clear_rule() {
     SetWindowTextW(child(TYPO), w!(""));
     SetWindowTextW(child(FIX), w!(""));
     SetFocus(child(TYPO));
+    SetWindowTextW(child(DELETE_RULE), w!("Xoá / Tắt"));
+}
+fn builtin(key: &str) -> Option<&'static str> {
+    crate::writing::DATA
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(k, v)| (k == key).then_some(v))
+}
+unsafe fn selected_rule() -> Option<(String, String)> {
+    let i = SendMessageW(child(RULE_LIST), LB_GETCURSEL, 0, 0) as usize;
+    ROWS.with_borrow(|rows| rows.get(i).cloned())
 }
 unsafe fn sync_rules() {
     let list = child(RULE_LIST);
+    SendMessageW(list, WM_SETREDRAW, 0, 0);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
-    for (k, v) in RULES.with_borrow(Clone::clone) {
-        SendMessageW(
-            list,
-            LB_ADDSTRING,
-            0,
-            wide(&format!("{k}   →   {v}")).as_ptr() as isize,
-        );
+    let query = fold(text(RULE_SEARCH).trim());
+    let mut rows = Vec::new();
+    let mut add = |key: &str, value: &str, original: &str, kind: &str| {
+        let line = format!("{key}   →   {value}      ·   {kind}");
+        if query.is_empty() || fold(&line).contains(&query) || fold(original).contains(&query) {
+            SendMessageW(list, LB_ADDSTRING, 0, wide(&line).as_ptr() as isize);
+            rows.push((key.to_owned(), value.to_owned()));
+        }
+    };
+    let rules = RULES.with_borrow(Clone::clone);
+    for (k, v) in &rules {
+        if builtin(k).is_none() {
+            add(k, v, "", "Riêng");
+        }
     }
+    for (k, original) in crate::writing::DATA
+        .lines()
+        .filter_map(|s| s.split_once('\t'))
+    {
+        match rules.iter().find(|(key, _)| key == k) {
+            Some((_, v)) if v.is_empty() => add(k, original, original, "Đã tắt"),
+            Some((_, v)) => add(k, v, original, "Đã sửa"),
+            None => add(k, original, original, "Có sẵn"),
+        }
+    }
+    ROWS.replace(rows);
+    SendMessageW(list, WM_SETREDRAW, 1, 0);
+    if PAGE.get() != 7 {
+        ShowWindow(list, SW_HIDE);
+    }
+    InvalidateRect(list, null(), 1);
 }
 unsafe fn show_pairs() {
     let visible = PAGE.get() == 1 && PAIRS.with_borrow(|items| !items.is_empty());
@@ -964,6 +980,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         WM_COMMAND => {
             let id = wp & 65535;
             let event = (wp >> 16) as u32;
+            if id == RULE_SEARCH && event == EN_CHANGE {
+                sync_rules();
+                SetWindowTextW(child(TYPO), w!(""));
+                SetWindowTextW(child(FIX), w!(""));
+                SetWindowTextW(child(DELETE_RULE), w!("Xoá / Tắt"));
+                return 0;
+            }
             if id == SEARCH && event == EN_CHANGE {
                 filter_nav();
                 return 0;
@@ -976,15 +999,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 InvalidateRect(child(SAMPLE_BUTTON), null(), 0);
                 return 0;
             }
-            if (matches!(id, EDIT | ABBR | VALUE | TYPO | FIX | SEARCH)
+            if (matches!(id, EDIT | ABBR | VALUE | TYPO | FIX | RULE_SEARCH | SEARCH)
                 && matches!(event, EN_SETFOCUS | EN_KILLFOCUS))
                 || (id == LIST && matches!(event, LBN_SETFOCUS | LBN_KILLFOCUS))
             {
                 crate::tk_reset();
                 InvalidateRect(hwnd, null(), 0);
             } else if id == RULE_LIST && event == LBN_SELCHANGE {
-                let i = SendMessageW(child(RULE_LIST), LB_GETCURSEL, 0, 0) as usize;
-                if let Some((k, v)) = RULES.with_borrow(|rules| rules.get(i).cloned()) {
+                if let Some((k, v)) = selected_rule() {
+                    SetWindowTextW(
+                        child(DELETE_RULE),
+                        if builtin(&k).is_some() {
+                            w!("Tắt")
+                        } else {
+                            w!("Xoá")
+                        },
+                    );
                     SetWindowTextW(child(TYPO), wide(&k).as_ptr());
                     SetWindowTextW(child(FIX), wide(&v).as_ptr());
                 }
@@ -1102,7 +1132,7 @@ unsafe fn setup(p: Prefs) {
     setup_panel();
     let mut rules: Vec<(String, String)> =
         serde_json::from_str(&read_string(KEY, w!("CorrectionRules"))).unwrap_or_default();
-    rules.retain(|(k, v)| crate::writing::valid(k, v));
+    rules.retain(|(k, v)| crate::writing::valid(k, v) || v.is_empty() && builtin(k).is_some());
     RULES.replace(rules);
     sync_rules();
     let dict = read_string(KEY, w!("Pairs"));
@@ -1176,17 +1206,32 @@ pub unsafe extern "system" fn WinMain(
     ReleaseDC(null_mut(), screen);
     FONTS.set(
         [
-            (14, 400, w!("Segoe UI")),
             (15, 600, w!("Segoe UI")),
-            (28, 600, w!("Segoe UI")),
-            (20, 400, w!("Consolas")),
+            (16, 700, w!("Segoe UI")),
+            (28, 700, w!("Segoe UI")),
+            (20, 600, w!("Segoe UI")),
             (18, 400, w!("Segoe MDL2 Assets")),
-            (13, 400, w!("Segoe UI")),
-            (34, 600, w!("Segoe UI")),
+            (14, 600, w!("Segoe UI")),
+            (34, 700, w!("Segoe UI")),
             (20, 700, w!("Segoe UI")),
         ]
         .map(|(size, bold, face)| {
-            CreateFontW(-px(size), 0, 0, 0, bold, 0, 0, 0, 1, 0, 0, 5, 0, face)
+            CreateFontW(
+                -px(size).max(10),
+                0,
+                0,
+                0,
+                bold,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET.into(),
+                0,
+                0,
+                CLEARTYPE_QUALITY.into(),
+                0,
+                face,
+            )
         }),
     );
     let mut wc: WNDCLASSW = zeroed();
@@ -1301,4 +1346,5 @@ pub unsafe extern "system" fn WinMain(
     0
 }
 
+include!("layout.rs");
 include!("panel.rs");

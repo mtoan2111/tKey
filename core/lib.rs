@@ -2,8 +2,13 @@
 #[cfg(any(windows, test))]
 #[path = "../windows/admin_policy.rs"]
 mod admin_policy;
+// Run the Win32 panel's real control layout tests on every build host.
 pub mod codec;
 mod method;
+#[cfg(all(test, not(windows)))]
+#[allow(dead_code)]
+#[path = "../windows/layout.rs"]
+mod windows_layout;
 use engine::CAPACITY;
 mod engine;
 #[cfg(any(windows, target_os = "macos", test))]
@@ -210,6 +215,25 @@ pub unsafe extern "C" fn tk_add(key: *const c_char, value: *const c_char) -> boo
     INPUT.with_borrow_mut(|e| e.add(k, v))
 }
 
+/// Static UTF-8 TSV. The caller must not modify or release the returned data.
+#[no_mangle]
+pub extern "C" fn tk_dictionary() -> *const c_char {
+    static TABLE: std::sync::LazyLock<std::ffi::CString> =
+        std::sync::LazyLock::new(|| std::ffi::CString::new(writing::DATA).unwrap());
+    TABLE.as_ptr()
+}
+/// # Safety
+/// Key must be a NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn tk_disable_rule(key: *const c_char) -> bool {
+    if key.is_null() {
+        return false;
+    }
+    let Ok(k) = CStr::from_ptr(key).to_str() else {
+        return false;
+    };
+    INPUT.with_borrow_mut(|e| e.disable_rule(k))
+}
 /// # Safety
 /// Both strings must be NUL-terminated. Pass false to validate without installing.
 #[no_mangle]
