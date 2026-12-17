@@ -43,7 +43,6 @@ thread_local! {
     static BROWSER:Cell<bool>=const {Cell::new(false)};
     static EXTRA_KEYS:Cell<u16>=const{Cell::new(0)};
     static HOT:Cell<bool>=const {Cell::new(false)};
-    static BYPASS:Cell<bool>=const {Cell::new(false)};
 }
 
 pub(super) unsafe fn executable(hwnd: HWND) -> Option<String> {
@@ -94,22 +93,38 @@ fn browser(name: &str) -> bool {
     )
 }
 
-pub(super) fn excluded() -> bool {
-    BYPASS.get()
+// The taskbar and its overflow flyout, where the tray icon is reached from.
+unsafe fn taskbar(hwnd: HWND) -> bool {
+    let mut class = [0; 64];
+    let size = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
+    matches!(
+        String::from_utf16_lossy(&class[..size.max(0) as usize]).as_str(),
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+    )
 }
 
 unsafe fn classify(hwnd: HWND) {
+    let panel = hwnd == WINDOW.get();
+    // Reaching for the tray menu is not a change of application: a choice made
+    // there belongs to the one in use. The menu brings the hidden window forward.
+    if (panel && IsWindowVisible(hwnd) == 0) || taskbar(hwnd) {
+        return;
+    }
+    IN_PANEL.set(panel);
     let name = executable(hwnd).unwrap_or_default();
     BROWSER.set(browser(&name));
-    let skip = hwnd != WINDOW.get()
-        && (EXCLUDED.with_borrow(|apps| apps.contains(&name)) != PREFS.get().allow_only);
-    activate(if skip || hwnd == WINDOW.get() {
-        String::new()
-    } else {
-        name
-    });
-    if BYPASS.replace(skip) != skip {
-        PostMessageW(WINDOW.get(), UPDATE_TRAY, 0, 0);
+    if !panel {
+        return activate(name);
+    }
+    // tKey's window shows and changes the mode remembered for the app just
+    // left, so choosing it there reaches that app.
+    let keep = PREFS.get().remember
+        && TARGET.with_borrow(|target| !target.is_empty() && preset(target).is_none());
+    if !keep {
+        activate(String::new());
     }
 }
 
@@ -249,7 +264,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         classify(active);
         reset(false);
     }
-    if excluded() || active.is_null() {
+    if active.is_null() {
         return false;
     }
     if hot == MODIFIERS_ONLY && ctrl_shift(vk, up) {

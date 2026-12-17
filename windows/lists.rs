@@ -43,6 +43,49 @@ unsafe fn setup_list(id: usize, bounds: RECT) {
     SetWindowSubclass(list, Some(list_proc), id, 0);
 }
 
+// The three modes an application can be given, as drawn on its row.
+const APP_MODES: [(Option<bool>, &str); 3] = [
+    (Some(true), "Tiếng Việt"),
+    (Some(false), "Tiếng Anh"),
+    (None, "Theo tKey"),
+];
+const CHOICE_WIDTH: i32 = 88;
+
+fn mode_name(mode: Option<bool>) -> &'static str {
+    APP_MODES
+        .iter()
+        .find(|choice| choice.0 == mode)
+        .map_or("", |choice| choice.1)
+}
+// Where the choices start, in logical pixels from the left of a row.
+fn choices_left(width: i32) -> i32 {
+    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - 3 * CHOICE_WIDTH
+}
+// The row and choice under a point of the application list.
+unsafe fn choice_at(list: HWND, x: i32, y: i32) -> Option<(usize, usize)> {
+    let mut area: RECT = zeroed();
+    GetClientRect(list, &mut area);
+    let along = x - px(choices_left(area.right));
+    let (count, _, top) = list_extent(list);
+    let row = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
+    let index = top + y / row;
+    let choice = along / px(CHOICE_WIDTH).max(1);
+    (along >= 0 && choice < 3 && y >= 0 && index < count)
+        .then_some((index as usize, choice as usize))
+}
+// The choice of the selected row, moved by `step` from where it stands.
+unsafe fn step_choice(list: HWND, step: usize) {
+    let selected = SendMessageW(list, LB_GETCURSEL, 0, 0);
+    let Some(mode) = PRESETS.with_borrow(|apps| apps.values().nth(selected.max(0) as usize).copied())
+    else {
+        return;
+    };
+    if selected >= 0 {
+        let at = APP_MODES.iter().position(|c| c.0 == mode).unwrap_or(2);
+        set_preset(selected as usize, APP_MODES[(at + step) % 3].0);
+    }
+}
+
 // Rows in the list, rows that fit and the first one shown.
 unsafe fn list_extent(list: HWND) -> (i32, i32, i32) {
     let mut area: RECT = zeroed();
@@ -85,7 +128,7 @@ unsafe extern "system" fn list_proc(
     message: u32,
     wp: WPARAM,
     lp: LPARAM,
-    _: usize,
+    id: usize,
     _: usize,
 ) -> LRESULT {
     // The questions asked below come back through here; answer them at once.
@@ -126,7 +169,20 @@ unsafe extern "system" fn list_proc(
                 drag_thumb(hwnd, y);
                 return 0;
             }
+            if let Some((index, choice)) = choice_at(hwnd, x, y).filter(|_| id == APP_LIST) {
+                SetFocus(hwnd);
+                SendMessageW(hwnd, LB_SETCURSEL, index, 0);
+                InvalidateRect(hwnd, null(), 1);
+                set_preset(index, APP_MODES[choice].0);
+                return 0;
+            }
         }
+        WM_KEYDOWN if id == APP_LIST && matches!(wp as u16, VK_SPACE | VK_RIGHT | VK_LEFT) => {
+            step_choice(hwnd, if wp as u16 == VK_LEFT { 2 } else { 1 });
+            return 0;
+        }
+        // Space changes the mode; it does not start a name to look for.
+        WM_CHAR if id == APP_LIST && wp == ' ' as usize => return 0,
         WM_MOUSEMOVE if THUMB_DRAG.get() == hwnd => {
             drag_thumb(hwnd, y);
             return 0;
@@ -259,10 +315,47 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
         label(item.hDC, area, s, font, color, align);
     };
     if id == APP_LIST {
-        let name = text
+        let (file, mode) = text.rsplit_once('·').unwrap_or((&text, ""));
+        let (file, mode) = (file.trim(), mode.trim());
+        let left_edge = choices_left(width);
+        let (track, size) = (3 * CHOICE_WIDTH, (px(3 * CHOICE_WIDTH), px(30)));
+        let origin = (left + px(left_edge), top + px(11));
+        let mut choices =
+            with_backdrop(|whole| whole.crop(origin.0, origin.1, size.0, size.1));
+        if selected {
+            choices.fill(body, g.soft.0, g.soft.1);
+        }
+        let pill = part(origin.0, origin.1, px(track), size.1, size.1 / 2);
+        choices.fill(pill, 0xffffff, g.chip);
+        choices.border(pill, px(1) as f32, g.line.0, g.line.1);
+        if let Some(at) = APP_MODES.iter().position(|c| c.1 == mode) {
+            let chosen = part(
+                origin.0 + px(at as i32 * CHOICE_WIDTH + 3),
+                origin.1 + px(3),
+                px(CHOICE_WIDTH - 6),
+                size.1 - px(6),
+                (size.1 - px(6)) / 2,
+            );
+            choices.fill(chosen, g.chosen.0, g.chosen.1);
+        }
+        blit_at(item.hDC, r.left + px(left_edge), r.top + px(11), &choices);
+        for (i, choice) in APP_MODES.iter().enumerate() {
+            let on = choice.1 == mode;
+            write(
+                left_edge + i as i32 * CHOICE_WIDTH,
+                11,
+                CHOICE_WIDTH,
+                30,
+                choice.1,
+                if on { 14 } else { 9 },
+                if on { c.tint } else { c.muted },
+                DT_CENTER,
+            );
+        }
+        let name = file
             .rsplit_once('.')
             .filter(|(_, extension)| extension.eq_ignore_ascii_case("exe"))
-            .map_or(text.as_str(), |(stem, _)| stem);
+            .map_or(file, |(stem, _)| stem);
         let initials: String = name.chars().take(2).collect();
         write(
             20,
@@ -274,8 +367,8 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
             WHITE,
             DT_CENTER,
         );
-        write(68, 9, end - 68, 19, name, 5, c.ink, DT_LEFT);
-        write(68, 28, end - 68, 16, &text, 9, c.muted, DT_LEFT);
+        write(68, 9, left_edge - 80, 19, name, 5, c.ink, DT_LEFT);
+        write(68, 28, left_edge - 80, 16, file, 9, c.muted, DT_LEFT);
         return;
     }
     let line = text

@@ -283,6 +283,37 @@ impl Canvas {
     }
 }
 
+/// Turns an opaque picture into a premultiplied one for a window with per pixel
+/// alpha: whole inside `shape`, clear outside it but for a soft shadow that
+/// falls `drop` below and fades over `blur`.
+pub fn cut_out(
+    pixels: &mut [u32],
+    width: i32,
+    shape: Shape,
+    drop: f32,
+    blur: f32,
+    strength: f32,
+) {
+    let below = Shape {
+        top: shape.top + drop,
+        bottom: shape.bottom + drop,
+        ..shape
+    };
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        let (x, y) = (
+            (i as i32 % width) as f32 + 0.5,
+            (i as i32 / width) as f32 + 0.5,
+        );
+        let cover = shape.coverage(x, y);
+        let near = (1.0 - below.distance(x, y).max(0.0) / blur).clamp(0.0, 1.0);
+        let alpha = cover + (1.0 - cover) * strength * near * near;
+        let color = [16, 8, 0].iter().fold(0, |out, &shift| {
+            out | ((((*pixel >> shift) & 255) as f32 * cover + 0.5) as u32) << shift
+        });
+        *pixel = color | ((alpha * 255.0 + 0.5) as u32) << 24;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +370,25 @@ mod tests {
         canvas.drop_shadow(pane, 4.0, 8.0, 0.0, 0x000000, 1.0);
         assert_eq!(canvas.sample(20, 20), 0xffffff);
         assert_ne!(canvas.sample(20, 32), 0xffffff);
+    }
+
+    #[test]
+    fn cuts_a_window_out_with_clear_corners_and_a_shadow() {
+        let mut pixels = vec![0xffffff; 40 * 40];
+        cut_out(
+            &mut pixels,
+            40,
+            Shape::new(10, 10, 30, 30, 8),
+            2.0,
+            8.0,
+            0.5,
+        );
+        let at = |x: usize, y: usize| pixels[y * 40 + x];
+        assert_eq!(at(20, 20), 0xffffffff);
+        assert_eq!(at(0, 0), 0);
+        // Below the pane: no color, part of the alpha.
+        assert_eq!(at(20, 31) & 0xffffff, 0);
+        assert!((1..255).contains(&(at(20, 31) >> 24)));
     }
 
     #[test]

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use crate::dwrite;
-use crate::soft::{gradient, hero, mix, Canvas, Shape};
+use crate::soft::{cut_out, gradient, hero, mix, Canvas, Shape};
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
 };
@@ -100,7 +101,6 @@ struct Prefs {
     hot: usize,
     free: bool,
     expand: bool,
-    allow_only: bool,
     automatic: bool,
     preload: bool,
 }
@@ -121,7 +121,10 @@ thread_local! {
     static ROWS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static RULES:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static PAIRS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
-    static EXCLUDED:RefCell<Vec<String>>=const{RefCell::new(Vec::new())};
+    // Listed applications and the mode each was given; None follows tKey.
+    static PRESETS:RefCell<BTreeMap<String,Option<bool>>>=const{RefCell::new(BTreeMap::new())};
+    // tKey's own window is in front.
+    static IN_PANEL:Cell<bool>=const{Cell::new(false)};
     static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};
     static PREFS:Cell<Prefs>=Cell::new(Prefs::default());
     static DPI:Cell<i32>=const{Cell::new(96)};
@@ -166,8 +169,7 @@ unsafe fn tray(cmd: u32) {
     data.uID = 1;
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = TRAY;
-    let excluded = input::excluded();
-    let resource = if PREFS.get().enabled && !excluded {
+    let resource = if PREFS.get().enabled {
         2
     } else {
         3
@@ -180,9 +182,7 @@ unsafe fn tray(cmd: u32) {
         GetSystemMetrics(SM_CYSMICON),
         LR_SHARED,
     );
-    let tip = wide(if excluded {
-        "tKey • Ứng dụng loại trừ"
-    } else if PREFS.get().enabled {
+    let tip = wide(if PREFS.get().enabled {
         "tKey • Tiếng Việt"
     } else {
         "tKey • Gõ nguyên văn"
@@ -208,15 +208,24 @@ fn method_count() -> usize {
         6
     }
 }
+fn preset(name: &str) -> Option<bool> {
+    PRESETS.with_borrow(|apps| apps.get(name).copied().flatten())
+}
 unsafe fn activate(name: String) {
     let mut p = PREFS.get();
-    let next = if p.remember && !name.is_empty() {
-        STATES
-            .with_borrow(|m| m.get(&name).copied())
-            .unwrap_or(DEFAULT_MODE.get())
-    } else {
-        DEFAULT_MODE.get()
-    };
+    // Another window of the same application keeps a mode switched by hand.
+    if !name.is_empty() && TARGET.with_borrow(|target| *target == name) {
+        return;
+    }
+    let next = preset(&name).unwrap_or_else(|| {
+        if p.remember && !name.is_empty() {
+            STATES
+                .with_borrow(|m| m.get(&name).copied())
+                .unwrap_or(DEFAULT_MODE.get())
+        } else {
+            DEFAULT_MODE.get()
+        }
+    });
     TARGET.replace(name);
     if next != p.enabled {
         p.enabled = next;
@@ -231,13 +240,19 @@ unsafe fn activate(name: String) {
 unsafe fn select_mode(vi: bool) {
     let mut p = PREFS.get();
     let name = TARGET.with_borrow(Clone::clone);
-    if p.remember && !name.is_empty() && !input::excluded() {
+    if preset(&name).is_some() {
+        // In an application with its own mode, a switch lasts for this visit.
+    } else if p.remember && !name.is_empty() {
         STATES.with_borrow_mut(|states| {
             states.insert(name, vi);
         });
         let json = STATES.with_borrow(|states| serde_json::to_string(states).unwrap());
         if !write_string(KEY, w!("AppModes"), &json) {
             message("Không lưu được chế độ theo ứng dụng.")
+        }
+        // A choice made in tKey's own window is also the new default.
+        if IN_PANEL.get() {
+            DEFAULT_MODE.set(vi)
         }
     } else {
         DEFAULT_MODE.set(vi)
@@ -246,28 +261,11 @@ unsafe fn select_mode(vi: bool) {
     apply(p);
 }
 unsafe fn select_option(id: usize, labels: &[&str], current: usize) -> Option<usize> {
-    let menu = CreatePopupMenu();
-    for (i, name) in labels.iter().enumerate() {
-        AppendMenuW(
-            menu,
-            if current == i { MF_CHECKED } else { MF_STRING },
-            i + 1,
-            wide(name).as_ptr(),
-        );
-    }
-    let mut anchor: RECT = zeroed();
-    GetWindowRect(child(id), &mut anchor);
-    let choice = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTALIGN,
-        anchor.right,
-        anchor.bottom,
-        0,
-        WINDOW.get(),
-        null(),
-    ) as usize;
-    DestroyMenu(menu);
-    choice.checked_sub(1).filter(|&i| i < labels.len())
+    let entries: Vec<Entry> = labels
+        .iter()
+        .map(|name| Entry::Item(name.to_string()))
+        .collect();
+    dropdown(id, &entries, Some(current))
 }
 unsafe fn apply(p: Prefs) {
     let old = PREFS.replace(p);
@@ -289,7 +287,7 @@ unsafe fn apply(p: Prefs) {
     KEYMAP.with_borrow(|map| {
         crate::INPUT.with_borrow_mut(|e| e.configure(p.method, p.encoding, flags, map))
     });
-    if old.allow_only != p.allow_only || old.remember != p.remember {
+    if old.remember != p.remember {
         input::refresh_target()
     }
     write_string(KEY, w!("Method"), &p.method.to_string());
@@ -331,7 +329,6 @@ unsafe fn apply(p: Prefs) {
         ("Hot", p.hot as u32),
         ("Free", p.free as u32),
         ("Expand", p.expand as u32),
-        ("AllowOnly", p.allow_only as u32),
     ] {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -498,7 +495,6 @@ unsafe fn action(id: usize) {
         CODE_LINK => return go(2),
         APPS_LINK => return go(4),
         VI | EN => return select_mode(id == VI),
-        BLOCK | ALLOW => p.allow_only = id == ALLOW,
         AUTO..=DARK => {
             let theme = id - AUTO;
             if !write_string(KEY, w!("Theme"), &theme.to_string()) {
@@ -518,10 +514,10 @@ unsafe fn action(id: usize) {
         }
         REMOVE_APP => {
             let index = SendMessageW(child(APP_LIST), LB_GETCURSEL, 0, 0) as usize;
-            let mut names = EXCLUDED.with_borrow(Clone::clone);
-            if index < names.len() {
-                names.remove(index);
-                save_apps(names);
+            let mut apps = PRESETS.with_borrow(Clone::clone);
+            if let Some(name) = apps.keys().nth(index).cloned() {
+                apps.remove(&name);
+                save_presets(apps);
             }
             return;
         }
@@ -552,29 +548,13 @@ unsafe fn action(id: usize) {
         }
         EXCLUSIONS => return edit_exclusions(),
         HOTKEY => {
-            let menu = CreatePopupMenu();
-            for (i, hot) in HOTKEYS.iter().enumerate() {
-                let flags = if i == p.hot { MF_CHECKED } else { MF_STRING };
-                AppendMenuW(menu, flags, i + 1, wide(hot.0).as_ptr());
-            }
-            let mut anchor: RECT = zeroed();
-            GetWindowRect(child(HOTKEY), &mut anchor);
-            let choice = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTALIGN,
-                anchor.right,
-                anchor.bottom,
-                0,
-                hwnd,
-                null(),
-            ) as usize;
-            DestroyMenu(menu);
-            if !(1..=HOTKEYS.len()).contains(&choice) {
+            let names = HOTKEYS.map(|hot| hot.0);
+            let Some(choice) = select_option(HOTKEY, &names, p.hot) else {
                 return;
-            }
-            // The menu runs a nested message loop. Preserve any mode changes.
+            };
+            // The list runs a nested message loop. Preserve any mode changes.
             p = PREFS.get();
-            p.hot = choice - 1;
+            p.hot = choice;
             SetWindowTextW(child(HOTKEY), wide(HOTKEYS[p.hot].0).as_ptr());
         }
         LOGIN => toggle_login(),
@@ -709,7 +689,7 @@ unsafe fn choose_executable() -> Option<String> {
     let mut picker: OPENFILENAMEW = zeroed();
     picker.lStructSize = size_of::<OPENFILENAMEW>() as u32;
     picker.hwndOwner = WINDOW.get();
-    picker.lpstrTitle = w!("Chọn ứng dụng để gõ nguyên văn");
+    picker.lpstrTitle = w!("Chọn ứng dụng");
     picker.lpstrFilter = w!("Ứng dụng (*.exe)\0*.exe\0");
     picker.lpstrFile = path.as_mut_ptr();
     picker.nMaxFile = path.len() as u32;
@@ -738,72 +718,106 @@ unsafe extern "system" fn collect_apps(hwnd: HWND, data: LPARAM) -> BOOL {
 }
 
 unsafe fn edit_exclusions() {
-    let mut names = EXCLUDED.with_borrow(Clone::clone);
+    let mut apps = PRESETS.with_borrow(Clone::clone);
+    let names: Vec<String> = apps.keys().cloned().collect();
     let mut running = Vec::<String>::new();
     EnumWindows(Some(collect_apps), &mut running as *mut _ as LPARAM);
     running.sort();
     running.dedup();
-    running.retain(|app| !names.contains(app));
-    let menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, 1, w!("Chọn tệp .exe…"));
-    for (apps, title, offset) in [
-        (&names, "Trong danh sách · Chọn để gỡ", 2),
-        (&running, "Đang chạy · Chọn để thêm", 2 + names.len()),
+    running.retain(|app| !apps.contains_key(app));
+    let mut entries = vec![Entry::Item("Chọn tệp .exe…".to_owned())];
+    for (listed, title) in [
+        (&names, "Trong danh sách · Chọn để gỡ"),
+        (&running, "Đang chạy · Chọn để thêm"),
     ] {
-        if apps.is_empty() {
+        if listed.is_empty() {
             continue;
         }
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        AppendMenuW(menu, MF_GRAYED, 0, wide(title).as_ptr());
-        for (i, name) in apps.iter().enumerate() {
-            let text = wide(&name.replace('&', "&&"));
-            AppendMenuW(menu, MF_STRING, offset + i, text.as_ptr());
-        }
+        entries.push(Entry::Separator);
+        entries.push(Entry::Header(title));
+        entries.extend(listed.iter().map(|name| Entry::Item(name.clone())));
     }
-    let mut anchor: RECT = zeroed();
-    GetWindowRect(child(EXCLUSIONS), &mut anchor);
-    let choice = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTALIGN,
-        anchor.right,
-        anchor.bottom,
-        0,
-        WINDOW.get(),
-        null(),
-    ) as usize;
-    DestroyMenu(menu);
-    match choice {
-        0 => return,
-        1 => {
-            let Some(name) = choose_executable() else {
-                return;
-            };
-            if names.contains(&name) {
-                return;
-            }
-            names.push(name);
-        }
-        n if n - 2 < names.len() => {
-            names.remove(n - 2);
-        }
-        n => {
-            let Some(name) = running.get(n - 2 - names.len()) else {
-                return;
-            };
-            names.push(name.clone());
-        }
+    let Some(choice) = dropdown(EXCLUSIONS, &entries, None) else {
+        return;
+    };
+    let name = match &entries[choice] {
+        _ if choice == 0 => match choose_executable() {
+            Some(name) if !apps.contains_key(&name) => name,
+            _ => return,
+        },
+        Entry::Item(name) => name.clone(),
+        _ => return,
+    };
+    if apps.remove(&name).is_none() {
+        // An application is usually added to differ from the rest.
+        apps.insert(name, Some(!DEFAULT_MODE.get()));
     }
-    save_apps(names);
+    save_presets(apps);
 }
-unsafe fn save_apps(mut names: Vec<String>) {
-    names.sort();
-    if !write_string(KEY, w!("ExcludedApps"), &names.join("\n")) {
-        return message("Không lưu được danh sách ứng dụng loại trừ.");
+unsafe fn write_presets(apps: &BTreeMap<String, Option<bool>>) -> bool {
+    // Older versions read the plain list: give them the applications set to
+    // English, which they leave alone.
+    let english: Vec<&str> = apps
+        .iter()
+        .filter(|(_, mode)| **mode == Some(false))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let allow_only = 0u32;
+    RegSetKeyValueW(
+        HKEY_CURRENT_USER,
+        KEY,
+        w!("AllowOnly"),
+        REG_DWORD,
+        (&allow_only as *const u32).cast(),
+        4,
+    );
+    write_string(KEY, w!("ExcludedApps"), &english.join("\n"))
+        && write_string(KEY, w!("AppPresets"), &serde_json::to_string(apps).unwrap())
+}
+unsafe fn load_presets() {
+    if let Ok(apps) = serde_json::from_str(&read_string(KEY, w!("AppPresets"))) {
+        PRESETS.replace(apps);
+        return;
     }
-    EXCLUDED.replace(names);
+    // A list from before each application had its own mode: it was either the
+    // only place Vietnamese worked, or the places it did not.
+    let allow_only = load("AllowOnly", false);
+    let apps: BTreeMap<String, Option<bool>> = read_string(KEY, w!("ExcludedApps"))
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|name| (name.to_lowercase(), Some(allow_only)))
+        .collect();
+    if apps.is_empty() {
+        return;
+    }
+    if allow_only {
+        DEFAULT_MODE.set(false);
+    }
+    write_presets(&apps);
+    PRESETS.replace(apps);
+}
+unsafe fn save_presets(apps: BTreeMap<String, Option<bool>>) {
+    if !write_presets(&apps) {
+        return message("Không lưu được danh sách ứng dụng.");
+    }
+    PRESETS.replace(apps);
+    // The application returned to takes its setting afresh.
+    TARGET.replace(String::new());
     input::refresh_target();
     sync_apps();
     redraw();
+}
+unsafe fn set_preset(index: usize, mode: Option<bool>) {
+    let mut apps = PRESETS.with_borrow(Clone::clone);
+    match apps.values_mut().nth(index) {
+        Some(slot) if *slot != mode => *slot = mode,
+        _ => return,
+    }
+    let list = child(APP_LIST);
+    let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+    save_presets(apps);
+    SendMessageW(list, LB_SETCURSEL, index, 0);
+    SendMessageW(list, LB_SETTOPINDEX, top as usize, 0);
 }
 unsafe fn clear_rule() {
     SendMessageW(child(RULE_LIST), LB_SETCURSEL, usize::MAX, 0);
@@ -1177,7 +1191,7 @@ unsafe fn fit_client(hwnd: HWND, width: i32, height: i32) {
         flags,
     );
 }
-unsafe fn setup(p: Prefs) {
+unsafe fn setup(mut p: Prefs) {
     THEME.set(
         read_string(KEY, w!("Theme"))
             .parse::<usize>()
@@ -1199,12 +1213,11 @@ unsafe fn setup(p: Prefs) {
         }
     });
     sync_pairs(false);
-    EXCLUDED.replace(
-        read_string(KEY, w!("ExcludedApps"))
-            .lines()
-            .map(str::to_lowercase)
-            .collect(),
-    );
+    let default = DEFAULT_MODE.get();
+    load_presets();
+    if default != DEFAULT_MODE.get() {
+        p.enabled = DEFAULT_MODE.get();
+    }
     AUTOSTART.set(!read_string(RUN, w!("tKey")).is_empty());
     sync_apps();
     tray(NIM_ADD);
@@ -1352,7 +1365,6 @@ pub unsafe extern "system" fn WinMain(
         hot: (hot as usize).min(HOTKEYS.len() - 1),
         free: load("Free", true),
         expand: load("Expand", false),
-        allow_only: load("AllowOnly", false),
         automatic: load("UpdateCheck", true),
         preload: load("UpdateDownload", true),
     });
@@ -1400,3 +1412,4 @@ pub unsafe extern "system" fn WinMain(
 include!("layout.rs");
 include!("panel.rs");
 include!("lists.rs");
+include!("menu.rs");
