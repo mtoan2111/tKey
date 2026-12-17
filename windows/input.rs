@@ -305,7 +305,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if !(prefs.enabled
         || prefs.autocorrect
         || prefs.capitalize
-        || prefs.expand && prefs.english_macros)
+        || prefs.expand && prefs.english_macros && PAIRS.with_borrow(|pairs| !pairs.is_empty()))
     {
         crate::tk_reset();
         return false;

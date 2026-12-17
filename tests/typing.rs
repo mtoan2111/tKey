@@ -633,3 +633,13 @@ fn names_and_loanwords_outside_the_standard_rimes_take_tones() {
     // A stop takes sắc or nặng only, and other consonants still cannot carry k.
     assert_eq!(String::from_utf16(&e.preview("Ddawkf awks")).unwrap(), "Đăkf ăks");
 }
+
+#[test]
+fn shortcuts_expand_in_english_mode() {
+    let mut e = Engine::default();
+    assert!(e.configure(0, 0, 4, ""));
+    e.options(true, true);
+    assert!(e.add("bk", "bách khoa hà nội"));
+    let out = e.preview("as bk ");
+    assert_eq!(String::from_utf16(&out).unwrap(), "as bách khoa hà nội ");
+}
