@@ -235,6 +235,9 @@ unsafe fn focus_page() {
 unsafe fn go(page: usize) {
     // Hold painting while controls move, then show the finished page at once.
     let shown = IsWindowVisible(WINDOW.get()) != 0;
+    if page != PAGE.get() {
+        leave_page();
+    }
     if shown {
         SendMessageW(WINDOW.get(), WM_SETREDRAW, 0, 0);
     }
@@ -263,6 +266,8 @@ unsafe fn go(page: usize) {
     }
     focus_page();
     redraw();
+    UpdateWindow(WINDOW.get());
+    reveal_page();
 }
 unsafe fn filter_nav() -> Option<usize> {
     let query = fold(text(SEARCH).trim());

@@ -969,7 +969,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         }
         // The panel paints every pixel; erasing first would only flash.
         WM_ERASEBKGND => return 1,
+        WM_MOVE => arrive(),
         WM_SHOWWINDOW if wp == 0 => {
+            arrive();
             release_canvases();
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
@@ -1063,6 +1065,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             }
         }
         WM_TIMER if wp == MOTION => move_frame(),
+        WM_TIMER if wp == FADE => fade_frame(),
         WM_TIMER if wp == admin::POLL => admin::poll(),
         WM_TIMER if wp == updater::DAILY => updater::check(false),
         WM_TIMER if wp == updater::POLL => updater::poll(),
