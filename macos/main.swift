@@ -451,12 +451,13 @@ final class App: NSObject, NSApplicationDelegate {
     window = NSWindow(contentViewController: host)
     window.title = "tKey — Bộ gõ Việt / Anh"
     window.titlebarAppearsTransparent = true
-    window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+    window.titleVisibility = .hidden
+    window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
     host.sizingOptions = []
     window.contentMinSize = NSSize(width: 900, height: 540)
     let area = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1200, height: 850)
     window.setContentSize(
-      NSSize(width: min(1120, area.width - 32), height: min(740, area.height - 52)))
+      NSSize(width: min(1120, area.width - 32), height: min(780, area.height - 24)))
     window.isReleasedWhenClosed = false
     window.center()
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -495,7 +496,7 @@ final class App: NSObject, NSApplicationDelegate {
     window.backgroundColor = NSColor(name: nil) { appearance in
       NSColor(
         Color(
-          rgb: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0x1f1418 : 0xf5ecef))
+          rgb: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0x1f1018 : 0xf5dae3))
     }
     let excluded = settings.input.frontExcluded
     item.button?.title = settings.ready ? (settings.enabled && !excluded ? "V" : "E") : "tKey !"
