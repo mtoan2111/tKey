@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use crate::dwrite;
-use crate::soft::{cut_out, gradient, hero, mix, Canvas, Shape};
+use crate::soft::{cut_out, gradient, hero, mix, unroll, Canvas, Shape};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
+    time::{Duration, Instant},
 };
 use windows_sys::{
     core::w,
@@ -968,7 +969,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         }
         // The panel paints every pixel; erasing first would only flash.
         WM_ERASEBKGND => return 1,
+        WM_MOVE => arrive(),
         WM_SHOWWINDOW if wp == 0 => {
+            arrive();
             release_canvases();
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
@@ -1061,6 +1064,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 action(id);
             }
         }
+        WM_TIMER if wp == MOTION => move_frame(),
+        WM_TIMER if wp == FADE => fade_frame(),
         WM_TIMER if wp == admin::POLL => admin::poll(),
         WM_TIMER if wp == updater::DAILY => updater::check(false),
         WM_TIMER if wp == updater::POLL => updater::poll(),
@@ -1415,3 +1420,4 @@ include!("layout.rs");
 include!("panel.rs");
 include!("lists.rs");
 include!("menu.rs");
+include!("motion.rs");

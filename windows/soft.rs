@@ -283,6 +283,16 @@ impl Canvas {
     }
 }
 
+/// One frame of a list unrolling, `height` rows of it: the top of the whole
+/// picture, then `cap`, the rows that close it, so its lower edge and shadow
+/// stay whole. `full` and `cap` are whole rows of `width`.
+pub fn unroll(full: &[u32], cap: &[u32], frame: &mut [u32], width: i32, height: i32) {
+    let size = (width * height).max(0) as usize;
+    let top = size.saturating_sub(cap.len());
+    frame[..top].copy_from_slice(&full[..top]);
+    frame[top..size].copy_from_slice(&cap[cap.len() - (size - top)..]);
+}
+
 /// Turns an opaque picture into a premultiplied one for a window with per pixel
 /// alpha: whole inside `shape`, clear outside it but for a soft shadow that
 /// falls `drop` below and fades over `blur`.
@@ -370,6 +380,16 @@ mod tests {
         canvas.drop_shadow(pane, 4.0, 8.0, 0.0, 0x000000, 1.0);
         assert_eq!(canvas.sample(20, 20), 0xffffff);
         assert_ne!(canvas.sample(20, 32), 0xffffff);
+    }
+
+    #[test]
+    fn unrolls_the_top_and_keeps_the_closing_rows() {
+        let full = [1, 1, 2, 2, 3, 3, 4, 4];
+        let cap = [9, 9];
+        let mut frame = [0; 8];
+        unroll(&full, &cap, &mut frame, 2, 3);
+        assert_eq!(&frame[..6], &[1, 1, 2, 2, 9, 9]);
+        assert_eq!(&frame[6..], &[0, 0]);
     }
 
     #[test]
