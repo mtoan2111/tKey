@@ -14,6 +14,8 @@ final class Settings: ObservableObject {
   private var restoring = false
   private var fallback = true
   private var currentID: String?
+  private var inPanel = false
+  static let ownID = Bundle.main.bundleIdentifier ?? "vn.tkey.mac"
   private var states: [String: Bool] = [:]
   private var sounds: [NSSound?] = [false, true].map { vi in
     var n = 0
@@ -27,6 +29,8 @@ final class Settings: ObservableObject {
         if remember, let id = currentID, !input.excludes(id) {
           states[id] = enabled
           prefs.set(states, forKey: "appModes")
+          // A choice made in tKey's own window is also the new default.
+          if inPanel { fallback = enabled }
         } else {
           fallback = enabled
         }
@@ -136,7 +140,15 @@ final class Settings: ObservableObject {
     apply()
   }
   func activate(_ id: String?) {
-    let target = remember && id != Bundle.main.bundleIdentifier && !input.excludes(id) ? id : nil
+    // tKey's own window shows and changes the mode of the app just left.
+    // Falling back to the default here showed Vietnamese for an app that
+    // remembered English, and choosing it again did not reach that app.
+    inPanel = id == Self.ownID
+    if inPanel && remember {
+      refresh()
+      return
+    }
+    let target = remember && !input.excludes(id) ? id : nil
     if currentID != target {
       currentID = target
       let next = target.flatMap { states[$0] } ?? fallback
@@ -147,6 +159,12 @@ final class Settings: ObservableObject {
       }
     }
     refresh()
+  }
+  // Lets Vietnamese work in an app the list currently leaves out.
+  func include(_ id: String, _ name: String) {
+    if allowOnly { excluded[id] = name } else { excluded.removeValue(forKey: id) }
+    activate(id)
+    enabled = true
   }
   func forgetModes() {
     states.removeAll()
@@ -502,14 +520,30 @@ final class App: NSObject, NSApplicationDelegate {
     item.button?.title = settings.ready ? (settings.enabled && !excluded ? "V" : "E") : "tKey !"
     item.button?.toolTip =
       excluded ? "tKey • Ứng dụng loại trừ" : "tKey • " + hotkeys[settings.hot].name
-    item.menu?.items[1].title = settings.enabled ? "Tắt tiếng Việt" : "Bật tiếng Việt"
+    // In an app the list leaves out, switching modes changes nothing, so the
+    // entry offers to change the list instead.
+    item.menu?.items[1].title =
+      leftOut.map { "Bật tiếng Việt cho " + $0.name }
+      ?? (settings.enabled ? "Tắt tiếng Việt" : "Bật tiếng Việt")
+  }
+  private var leftOut: (id: String, name: String)? {
+    guard settings.input.frontExcluded,
+      let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier
+    else { return nil }
+    return (id, app.localizedName ?? id)
   }
   @objc func showPanel() {
     settings.updateLogin()
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
   }
-  @objc func toggle() { settings.enabled.toggle() }
+  @objc func toggle() {
+    if let app = leftOut {
+      settings.include(app.id, app.name)
+    } else {
+      settings.enabled.toggle()
+    }
+  }
   @objc func quit() { NSApp.terminate(nil) }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {

@@ -131,9 +131,26 @@ func preview() {
   precondition(!reread.enabled && !reread.sound)
   reread.activate("com.apple.TextEdit")
   precondition(reread.input.excludes("com.apple.TextEdit"))
+  // tKey's window keeps the mode of the app just left and changes it there.
+  settings.activate("test.editor")
+  settings.activate(Settings.ownID)
+  precondition(!settings.enabled)
+  settings.enabled = true
+  settings.activate("test.editor")
+  precondition(settings.enabled)
+  settings.activate("test.new")
+  precondition(settings.enabled)
   settings.forgetModes()
   settings.remember = false
   settings.enabled = true
+  settings.enabled = false
+  settings.include("com.apple.TextEdit", "TextEdit")
+  precondition(!settings.input.excludes("com.apple.TextEdit") && settings.enabled)
+  settings.allowOnly = true
+  settings.include("test.chat", "Chat")
+  precondition(!settings.input.excludes("test.chat"))
+  settings.allowOnly = false
+  settings.excluded = [:]
   print("Per-app mode, persistence and two sound samples passed")
   precondition(!settings.autocorrect && !settings.capitalize)
   settings.capitalize = true

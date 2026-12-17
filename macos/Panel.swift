@@ -203,7 +203,12 @@ private struct Switch: ToggleStyle {
   let p: Palette
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 12) {
-      Text(configuration.isOn ? "Bật" : "Tắt").font(.system(size: 12)).foregroundColor(p.muted)
+      // Both words hold the width, so the row does not shift when switching.
+      ZStack(alignment: .trailing) {
+        Text("Bật").hidden()
+        Text("Tắt").hidden()
+        Text(configuration.isOn ? "Bật" : "Tắt")
+      }.font(.system(size: 12)).foregroundColor(p.muted)
       if #available(macOS 26.0, *) {
         Toggle(isOn: configuration.$isOn) { configuration.label }
           .toggleStyle(.switch).labelsHidden().controlSize(.large).tint(p.accent)
@@ -839,6 +844,9 @@ struct Panel: View {
       Picker(title, selection: value) {
         ForEach(names.indices, id: \.self) { i in Text(names[i]).tag(i) }
       }.pickerStyle(.inline).labelsHidden()
+        // Menu entries are toggles too: without this the panel's switch style
+        // replaces every name with "Bật" or "Tắt".
+        .toggleStyle(.automatic)
     } label: {
       label()
     }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).accessibilityLabel(title)
