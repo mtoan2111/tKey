@@ -7,7 +7,7 @@ dist = root / 'dist'
 dist.mkdir(exist_ok=True)
 with ZipFile(dist / 'tKey-source.zip','w',ZIP_DEFLATED) as package:
     for name in ['Cargo.toml','Cargo.lock','LICENSE','README.md','NOTICE.md','.gitignore','core','macos','windows',
-                 'scripts','tests','x-unikey-1.0.4']:
+                 'docs','scripts','tests','x-unikey-1.0.4']:
         path = root / name
         for file in sorted(path.rglob('*')) if path.is_dir() else [path]:
             if file.is_file() and file.name != '.DS_Store' and not {'__pycache__','CVS'}.intersection(file.parts) and file.suffix not in {'.pem','.p12','.pfx','.key'} and not file.name.startswith('.env'):
