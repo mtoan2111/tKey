@@ -228,6 +228,10 @@ private struct Switch: ToggleStyle {
           .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
           .offset(x: configuration.isOn ? 10 : -10)
       }.frame(width: 48, height: 28).contentShape(Capsule())
+        .animation(
+          NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? nil : .easeOut(duration: 0.16),
+          value: configuration.isOn)
     }.buttonStyle(.plain).accessibilityRepresentation {
       Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
     }

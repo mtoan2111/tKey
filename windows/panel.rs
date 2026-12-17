@@ -239,6 +239,7 @@ unsafe fn go(page: usize) {
         SendMessageW(WINDOW.get(), WM_SETREDRAW, 0, 0);
     }
     PAGE.set(page);
+    still();
     SetWindowTextW(child(SEARCH), w!(""));
     filter_nav();
     for &(section, id, ..) in CONTROLS {
@@ -464,11 +465,14 @@ fn hairline(canvas: &mut Canvas, x: i32, y: i32, w: i32) {
     canvas.fill(shape(x, y, w, 1, 0), line.0, line.1);
 }
 fn accent_fill(canvas: &mut Canvas, shape: Shape) {
+    accent_blend(canvas, shape, 1.0);
+}
+fn accent_blend(canvas: &mut Canvas, shape: Shape, alpha: f32) {
     let c = palette();
     let (from, to) = (hex(c.accent), hex(c.acc2));
     canvas.paint(
         shape,
-        1.0,
+        alpha,
         gradient(shape, 135.0, [from, mix(from, to, 0.5), to]),
     );
 }
@@ -1282,12 +1286,12 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             // switch answers, and the keyboard ring goes around it.
             let top = (h - 28) / 2;
             let track = part(w - 68, top, 48, 28, R_PILL);
-            if active {
-                accent_fill(&mut canvas, track);
-            } else {
-                canvas.fill(track, hex(c.off), 1.0);
-            }
-            let knob = part(w - if active { 44 } else { 64 }, top + 4, 20, 20, R_PILL);
+            let along = switch_position(id, active);
+            canvas.fill(track, hex(c.off), 1.0);
+            accent_blend(&mut canvas, track, along);
+            let mut knob = part(w - 64, top + 4, 20, 20, R_PILL);
+            knob.left += px(20) as f32 * along;
+            knob.right += px(20) as f32 * along;
             cast(&mut canvas, knob, (1, 3, 0), (0x000000, 0.3));
             canvas.fill(knob, 0xffffff, 1.0);
             present(item, &mut canvas, part(w - 72, top - 4, 56, 36, R_PILL));

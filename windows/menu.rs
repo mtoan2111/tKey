@@ -90,6 +90,47 @@ struct Menu<'a> {
     dc: HDC,
     bitmap: HBITMAP,
     bits: *mut u32,
+    // While it unrolls: the frame on screen, the rows that close it, whether it
+    // grows upwards, when it began and how far its top is below its final place.
+    frame_dc: HDC,
+    frame_bitmap: HBITMAP,
+    frame_bits: *mut u32,
+    cap: Vec<u32>,
+    upward: bool,
+    start: Option<Instant>,
+    moving: bool,
+    lowered: Cell<i32>,
+}
+
+// A bitmap for a layered window, selected into its own device context.
+unsafe fn layer(width: i32, height: i32) -> Option<(HDC, HBITMAP, *mut u32)> {
+    let mut info: BITMAPINFO = zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    let dc = CreateCompatibleDC(null_mut());
+    let mut bits = null_mut();
+    let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if bitmap.is_null() {
+        DeleteDC(dc);
+        return None;
+    }
+    SelectObject(dc, bitmap);
+    Some((dc, bitmap, bits.cast()))
+}
+// The lower end of an empty pane, with its shadow.
+fn closing_rows(width: i32) -> Vec<u32> {
+    let c = glass();
+    let (wide_px, tall_px) = (px(width + 2 * MENU_SHADOW), px(2 * MENU_SHADOW + 48));
+    let base = if IS_DARK.get() { 0x37212b } else { 0xfcf0f4 };
+    let mut canvas = Canvas::new(0, 0, wide_px, tall_px, base);
+    let pane = shape(MENU_SHADOW, MENU_SHADOW, width, 48, 16);
+    canvas.border(pane, scaled(1), c.edge.0, c.edge.1);
+    let mut pixels = canvas.pixels;
+    cut_out(&mut pixels, wide_px, pane, scaled(6), scaled(14), 0.35);
+    pixels.split_off(pixels.len() - (wide_px * px(MENU_SHADOW + 16)) as usize)
 }
 
 impl<'a> Menu<'a> {
@@ -169,22 +210,19 @@ impl<'a> Menu<'a> {
         if window.is_null() {
             return None;
         }
-        let mut info: BITMAPINFO = zeroed();
-        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = wide_px;
-        info.bmiHeader.biHeight = -tall_px;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        let dc = CreateCompatibleDC(null_mut());
-        let mut bits = null_mut();
-        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if bitmap.is_null() {
-            DeleteDC(dc);
+        let full = layer(wide_px, tall_px);
+        let frame = layer(wide_px, tall_px);
+        let (Some((dc, bitmap, bits)), Some((frame_dc, frame_bitmap, frame_bits))) = (full, frame)
+        else {
+            for (dc, bitmap, _) in [full, frame].into_iter().flatten() {
+                DeleteDC(dc);
+                DeleteObject(bitmap);
+            }
             DestroyWindow(window);
             return None;
-        }
-        SelectObject(dc, bitmap);
+        };
         MENU_IMAGE.set(dc);
+        let moving = animations();
         let mut menu = Self {
             entries,
             checked,
@@ -196,7 +234,19 @@ impl<'a> Menu<'a> {
             window,
             dc,
             bitmap,
-            bits: bits.cast(),
+            bits,
+            frame_dc,
+            frame_bitmap,
+            frame_bits,
+            cap: if moving {
+                closing_rows(width)
+            } else {
+                Vec::new()
+            },
+            upward: y + px(MENU_SHADOW) < anchor.top,
+            start: None,
+            moving,
+            lowered: Cell::new(0),
         };
         menu.reveal();
         Some(menu)
@@ -334,22 +384,57 @@ impl<'a> Menu<'a> {
             scaled(14),
             0.35,
         );
+        self.present();
+    }
+
+    // Puts the picture on screen, or as much of it as has unrolled.
+    unsafe fn present(&self) {
+        let wide_px = px(self.width + 2 * MENU_SHADOW);
+        let tall_px = px(self.room + 2 * MENU_PAD + 2 * MENU_SHADOW);
+        let along = if self.moving {
+            ease(elapsed(self.start))
+        } else {
+            1.0
+        };
+        let closing = self.cap.len() as i32 / wide_px;
+        let height = ((tall_px as f32 * (0.4 + 0.6 * along)) as i32)
+            .max(2 * closing)
+            .min(tall_px);
+        let source = if height < tall_px {
+            let count = (wide_px * tall_px) as usize;
+            unroll(
+                std::slice::from_raw_parts(self.bits, count),
+                &self.cap,
+                std::slice::from_raw_parts_mut(self.frame_bits, count),
+                wide_px,
+                height,
+            );
+            self.frame_dc
+        } else {
+            self.dc
+        };
+        self.lowered
+            .set(if self.upward { tall_px - height } else { 0 });
+        let origin = POINT {
+            x: self.origin.x,
+            y: self.origin.y + self.lowered.get(),
+        };
         let size = SIZE {
             cx: wide_px,
-            cy: tall_px,
+            cy: height,
         };
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: (255.0 * along) as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         UpdateLayeredWindow(
             self.window,
             null_mut(),
-            &self.origin,
+            &origin,
             &size,
-            self.dc,
+            source,
             &POINT { x: 0, y: 0 },
             0,
             &blend,
@@ -363,6 +448,9 @@ impl<'a> Menu<'a> {
         SetCapture(self.window);
         // Wakes the loop to notice that another window took the focus.
         SetTimer(self.window, 1, 100, None);
+        if self.moving {
+            SetTimer(self.window, 2, FRAME_MS, None);
+        }
         let mut msg: MSG = zeroed();
         let chosen = loop {
             if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
@@ -384,7 +472,14 @@ impl<'a> Menu<'a> {
                     _ => {}
                 },
                 WM_KEYUP | WM_SYSKEYUP => {}
-                WM_MOUSEMOVE if own => self.hot = self.item_at(at.0, at.1),
+                WM_TIMER if own && msg.wParam == 2 => {
+                    self.start.get_or_insert_with(Instant::now);
+                    if elapsed(self.start) >= 1.0 {
+                        KillTimer(self.window, 2);
+                    }
+                    self.present();
+                }
+                WM_MOUSEMOVE if own => self.hot = self.item_at(at.0, at.1 + self.lowered.get()),
                 WM_MOUSEWHEEL => {
                     let up = (msg.wParam >> 16) as i16 > 0;
                     self.first = if up {
@@ -394,12 +489,12 @@ impl<'a> Menu<'a> {
                     };
                 }
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN if own => {
-                    if !self.contains(at.0, at.1) {
+                    if !self.contains(at.0, at.1 + self.lowered.get()) {
                         break None;
                     }
                 }
                 WM_LBUTTONUP if own => {
-                    if let Some(i) = self.item_at(at.0, at.1) {
+                    if let Some(i) = self.item_at(at.0, at.1 + self.lowered.get()) {
                         break Some(i);
                     }
                 }
@@ -421,6 +516,8 @@ impl<'a> Menu<'a> {
         DestroyWindow(self.window);
         DeleteDC(self.dc);
         DeleteObject(self.bitmap);
+        DeleteDC(self.frame_dc);
+        DeleteObject(self.frame_bitmap);
         chosen
     }
 }
