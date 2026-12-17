@@ -213,7 +213,7 @@ func preview() {
     settings.enabled = enabled
     settings.hot = 0
     let host = NSHostingView(
-      rootView: Panel(s: settings, version: "0.3.4").frame(width: 1120, height: 780))
+      rootView: Panel(s: settings, version: "0.3.5").frame(width: 1120, height: 780))
     let size = host.fittingSize
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,
