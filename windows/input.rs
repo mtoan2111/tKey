@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use super::*;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering::*},
-    mpsc, OnceLock,
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering::*},
+        mpsc, Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     System::Com::*,
@@ -21,7 +24,20 @@ const ADDRESS: usize = 2;
 // Late responses from UI Automation cannot overwrite a newer focus.
 static FIELD: AtomicUsize = AtomicUsize::new(UNKNOWN);
 static NOTIFY: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+// Shared by the hook thread and the UI Automation thread. Never hold the lock
+// across a system call.
+static NAMES: Mutex<crate::names::NameCache> = Mutex::new(crate::names::NameCache::new());
+// Windows drops a low-level hook without notice when its callback runs past
+// LowLevelHooksTimeout, and some resume paths lose it as well. A slow callback
+// or a resume asks the message loop to install both hooks again.
+const SLOW_HOOK: Duration = Duration::from_millis(100);
+const POWER_BROADCAST: u32 = 0x218;
+const RESUME_SUSPEND: usize = 7;
+const RESUME_AUTOMATIC: usize = 18;
+pub(super) const WATCHDOG: usize = 803;
+pub(super) const WATCHDOG_MS: u32 = 5000;
 thread_local! {
+    static REHOOK:Cell<bool>=const {Cell::new(false)};
     static PREVIOUS:Cell<HWND>=const {Cell::new(null_mut())};
     static SHORTCUT:Cell<bool>=const {Cell::new(false)};
     static BROWSER:Cell<bool>=const {Cell::new(false)};
@@ -33,6 +49,14 @@ thread_local! {
 pub(super) unsafe fn executable(hwnd: HWND) -> Option<String> {
     let mut pid = 0;
     GetWindowThreadProcessId(hwnd, &mut pid);
+    let window = hwnd as usize;
+    let cached = NAMES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(window, pid);
+    if cached.is_some() {
+        return cached;
+    }
     let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
     if handle.is_null() {
         return None;
@@ -45,7 +69,14 @@ pub(super) unsafe fn executable(hwnd: HWND) -> Option<String> {
         return None;
     }
     let path = String::from_utf16_lossy(&buf[..n as usize]);
-    Some(path.rsplit('\\').next()?.to_lowercase())
+    let name = path.rsplit('\\').next()?.to_lowercase();
+    if pid != 0 {
+        NAMES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .put(window, pid, &name);
+    }
+    Some(name)
 }
 
 fn browser(name: &str) -> bool {
@@ -399,16 +430,30 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     sent != 0
 }
 unsafe extern "system" fn key(code: i32, msg: usize, data: isize) -> isize {
-    if code == 0
-        && data != 0
-        && process(
+    if code == 0 && data != 0 {
+        let start = Instant::now();
+        let handled = process(
             &*(data as *const KBDLLHOOKSTRUCT),
             matches!(msg as u32, WM_KEYUP | WM_SYSKEYUP),
-        )
-    {
-        return 1;
+        );
+        if start.elapsed() >= SLOW_HOOK {
+            REHOOK.set(true);
+        }
+        if handled {
+            return 1;
+        }
     }
     CallNextHookEx(null_mut(), code, msg, data)
+}
+/// True when WM_POWERBROADCAST reports a resume, so the hooks should be renewed.
+pub(super) fn resumed(msg: u32, wp: usize) -> bool {
+    msg == POWER_BROADCAST && matches!(wp, RESUME_SUSPEND | RESUME_AUTOMATIC)
+}
+pub(super) fn request_rehook() {
+    REHOOK.set(true);
+}
+pub(super) fn take_rehook() -> bool {
+    REHOOK.replace(false)
 }
 pub struct Hooks(HHOOK, HHOOK, HWINEVENTHOOK);
 impl Hooks {
@@ -436,6 +481,18 @@ impl Hooks {
         }
         refresh_target();
         Some(hooks)
+    }
+}
+impl Hooks {
+    /// Replace the keyboard and mouse hooks. The old ones are removed first, so
+    /// one key is never handled twice. Returns false if either is missing.
+    pub unsafe fn renew(&mut self, module: HINSTANCE) -> bool {
+        UnhookWindowsHookEx(self.0);
+        UnhookWindowsHookEx(self.1);
+        self.0 = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), module, 0);
+        self.1 = SetWindowsHookExW(WH_MOUSE_LL, Some(click), module, 0);
+        reset(false);
+        !self.0.is_null() && !self.1.is_null()
     }
 }
 impl Drop for Hooks {
