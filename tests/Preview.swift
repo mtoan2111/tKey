@@ -100,18 +100,41 @@ func preview() {
       precondition(input.modifierShortcut(.flagsChanged, code: shift, flags: []) == !extra)
     }
   }
-  settings.excluded["com.apple.TextEdit"] = "TextEdit"
-  precondition(input.excludes("com.apple.TextEdit") && !input.excludes("com.apple.TextEdit.extra"))
-  precondition(!input.excludes(nil) && settings.enabled)
+  // Each listed app has its own mode; the others follow tKey.
+  precondition(settings.enabled)
+  settings.apps["com.apple.TextEdit"] = AppPreset(name: "TextEdit", vietnamese: false)
+  settings.activate("com.apple.TextEdit")
+  precondition(!settings.enabled && !input.vietnamese)
+  settings.activate("com.apple.TextEdit.extra")
+  precondition(settings.enabled)
+  // A switch inside a listed app lasts until it is left.
+  settings.activate("com.apple.TextEdit")
+  settings.enabled = true
+  settings.activate("test.other")
+  precondition(settings.enabled)
+  settings.activate("com.apple.TextEdit")
+  precondition(!settings.enabled)
   let restored = Settings(prefs: prefs)
-  precondition(restored.input.excludes("com.apple.TextEdit") && hotkeys[restored.hot].code == nil)
-  restored.excluded.removeAll()
-  precondition(!restored.input.excludes("com.apple.TextEdit") && restored.enabled)
-  print("Ctrl + Shift and application exclusion tests passed")
-  restored.allowOnly = true
-  precondition(restored.input.excludes("com.apple.TextEdit"))
-  restored.excluded["com.apple.TextEdit"] = "TextEdit"
-  precondition(!restored.input.excludes("com.apple.TextEdit"))
+  precondition(hotkeys[restored.hot].code == nil && restored.apps == settings.apps)
+  precondition(restored.enabled)
+  // Lists saved before each app had a mode keep their meaning.
+  prefs.removeObject(forKey: "appPresets")
+  prefs.set(["com.apple.TextEdit": "TextEdit"], forKey: "excludedApps")
+  prefs.set(true, forKey: "allowOnly")
+  let allowed = Settings(prefs: prefs)
+  precondition(allowed.apps["com.apple.TextEdit"]?.vietnamese == true && !allowed.enabled)
+  allowed.activate("com.apple.TextEdit")
+  precondition(allowed.enabled)
+  allowed.activate("test.other")
+  precondition(!allowed.enabled)
+  // An empty "only here" list no longer turns Vietnamese off everywhere.
+  prefs.removeObject(forKey: "appPresets")
+  prefs.set([String: String](), forKey: "excludedApps")
+  prefs.set(true, forKey: "allowOnly")
+  prefs.set(true, forKey: "enabled")
+  precondition(Settings(prefs: prefs).enabled)
+  settings.apps = ["com.apple.TextEdit": AppPreset(name: "TextEdit", vietnamese: false)]
+  print("Ctrl + Shift and per-app preset tests passed")
   precondition(SectionID.method.matches("go tat"))
   precondition(settings.sound)
   settings.sound = false
@@ -129,8 +152,10 @@ func preview() {
   let reread = Settings(prefs: prefs)
   reread.activate("test.editor")
   precondition(!reread.enabled && !reread.sound)
+  reread.activate("test.browser")
+  precondition(reread.enabled)
   reread.activate("com.apple.TextEdit")
-  precondition(reread.input.excludes("com.apple.TextEdit"))
+  precondition(!reread.enabled)
   // tKey's window keeps the mode of the app just left and changes it there.
   settings.activate("test.editor")
   settings.activate(Settings.ownID)
@@ -140,17 +165,14 @@ func preview() {
   precondition(settings.enabled)
   settings.activate("test.new")
   precondition(settings.enabled)
+  // tKey's window does not carry a listed app's mode to the others.
+  settings.activate("com.apple.TextEdit")
+  precondition(!settings.enabled)
+  settings.activate(Settings.ownID)
+  precondition(settings.enabled)
   settings.forgetModes()
   settings.remember = false
-  settings.enabled = true
-  settings.enabled = false
-  settings.include("com.apple.TextEdit", "TextEdit")
-  precondition(!settings.input.excludes("com.apple.TextEdit") && settings.enabled)
-  settings.allowOnly = true
-  settings.include("test.chat", "Chat")
-  precondition(!settings.input.excludes("test.chat"))
-  settings.allowOnly = false
-  settings.excluded = [:]
+  settings.apps = [:]
   print("Per-app mode, persistence and two sound samples passed")
   precondition(!settings.autocorrect && !settings.capitalize)
   settings.capitalize = true
@@ -176,6 +198,11 @@ func preview() {
   settings.rules.removeValue(forKey: "teh")
   precondition(corrected("teh ") == "the ")
   settings.status = .ready
+  settings.apps = [
+    "com.apple.TextEdit": AppPreset(name: "TextEdit", vietnamese: false),
+    "com.apple.Safari": AppPreset(name: "Safari", vietnamese: true),
+    "com.apple.Terminal": AppPreset(name: "Terminal", vietnamese: nil),
+  ]
   let screens = SectionID.allCases.map { ($0, true, "page-\($0.rawValue)", 1) }
   for (page, enabled, file, theme) in screens + [
     (.home, false, "settings-off", 1), (.home, true, "settings", 1), (.home, true, "dark", 2),

@@ -47,7 +47,7 @@ Từ bản Windows 0.3.1, vào **Nâng cao → Chạy với quyền quản trị
 
 ### Gõ trong game
 
-Mở ô chat, chọn V, thử `tieengs Vieetj` rồi xoá thử trước khi gửi. Chuyển về E khi điều khiển nhân vật để các phím như W, A, S, D được giữ nguyên. Nếu đã bật gõ tắt trong chế độ Anh hoặc các tuỳ chọn Chính tả, hãy tắt chúng khi chơi. Có thể bật ghi nhớ theo ứng dụng để game mở ở E. Nếu game không dùng ô nhập tương thích, thêm game vào danh sách loại trừ.
+Mở ô chat, chọn V, thử `tieengs Vieetj` rồi xoá thử trước khi gửi. Chuyển về E khi điều khiển nhân vật để các phím như W, A, S, D được giữ nguyên. Nếu đã bật gõ tắt trong chế độ Anh hoặc các tuỳ chọn Chính tả, hãy tắt chúng khi chơi. Có thể bật ghi nhớ theo ứng dụng để game mở ở E. Nếu game không dùng ô nhập tương thích, đặt game là **Tiếng Anh** ở **Theo ứng dụng**.
 
 Trên Windows, ưu tiên chạy cả hai ở quyền thường. [Windows giới hạn SendInput theo mức quyền](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput). Nếu game bắt buộc chạy bằng quyền quản trị, bật **Chạy với quyền quản trị** trong **Nâng cao**. Khi thoát game, tắt tuỳ chọn này. Quyền quản trị không bảo đảm game xử lý sự kiện Unicode. Một game chỉ dùng [Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) cho bàn phím có thể không nhận phần chữ thay thế. Trên macOS, ô chat cần được nhận diện là vùng soạn thảo qua Trợ năng.
 
@@ -124,7 +124,7 @@ Mã gõ tắt dùng 1–64 chữ cái ASCII, chữ số và dấu cách đơn gi
 
 ### Chính tả và quy tắc riêng
 
-Từ phiên bản 0.3.1, mục **Chính tả** có hai công tắc độc lập. Cả hai mặc định tắt và hoạt động trong chế độ V lẫn E. Các ứng dụng bị loại trừ, ô bảo mật và thanh địa chỉ được nhận diện đều bỏ qua hai tính năng này.
+Từ phiên bản 0.3.1, mục **Chính tả** có hai công tắc độc lập. Cả hai mặc định tắt và hoạt động trong chế độ V lẫn E. Ô bảo mật và thanh địa chỉ được nhận diện đều bỏ qua hai tính năng này.
 
 - **Viết hoa sau dấu chấm** viết hoa chữ đầu tiên sau dấu chấm và khoảng trắng. Gõ Telex `xin chaof. dduowngf` để được **xin chào. Đường**. tKey bỏ qua một số chữ viết tắt như `Dr.`, `TS.` và giữ nguyên dấu chấm trong `3.14`.
 - **Tự sửa chính tả** đối chiếu một hoặc hai từ đã gõ với [danh sách lỗi phổ biến](core/corrections.tsv) trên máy. Ví dụ, `teh` thành `the`, `chỉnh sữa` thành `chỉnh sửa`, còn `uống sữa` vẫn giữ nguyên. tKey sửa khi bạn nhấn Space hoặc gõ một trong các dấu `, ; ! ?`. Sau dấu chấm, tKey đợi Space để tránh sửa tên miền. Tính năng này chỉ áp dụng quy tắc đã khớp, chưa kiểm tra ngữ pháp hoặc suy đoán nghĩa cả câu.
@@ -134,16 +134,19 @@ Từ phiên bản 0.3.1, mục **Chính tả** có hai công tắc độc lập.
 - **Từ điển có sẵn** cho phép tìm theo từ gốc hoặc từ thay thế. Trên Mac, nhấn **Sửa** cạnh một mục. Trên Windows, chọn dòng trong danh sách. Đổi nội dung ở ô **Thay bằng** rồi lưu. Chọn **Tắt** để bỏ qua một mục và **Khôi phục** để dùng lại quy tắc gốc. Muốn đổi cả từ gốc, hãy tắt mục đó và tạo quy tắc riêng. Chỉnh sửa của bạn được lưu riêng trên máy và vẫn còn sau khi cập nhật.
 - Khi có nhiều quy tắc cùng khớp, tKey ưu tiên gõ tắt đang bật, rồi đến quy tắc riêng, sau cùng là danh sách có sẵn. Trong cùng danh sách, cụm hai từ được ưu tiên. Quy tắc riêng được lưu cục bộ. Phần tự sửa chỉ theo dõi tối đa hai từ ngắn và một lần hoàn tác trong bộ nhớ.
 
-### Ứng dụng loại trừ
+### Theo ứng dụng
 
-Bật **Ghi nhớ Việt / Anh theo ứng dụng** để tKey nhớ lần chuyển V/E bằng phím tắt trong từng ứng dụng. Chế độ trên màn hình chính là mặc định cho ứng dụng chưa có lựa chọn. Chọn **Quên lựa chọn** để xoá các chế độ đã lưu. Danh sách chỉ định được ưu tiên.
+Vào **Theo ứng dụng** để đặt sẵn chế độ cho từng ứng dụng. Thêm ứng dụng rồi chọn:
 
-Vào **Ứng dụng loại trừ** và chọn **Loại trừ** để chỉ định những ứng dụng luôn gõ nguyên văn. Ban đầu danh sách trống. tKey lưu danh sách trên máy, hiển thị **E** khi bạn chuyển sang ứng dụng đã chọn và bỏ qua cả gõ tắt lẫn phím tắt chuyển chế độ. Khi chuyển ra ngoài, tKey dùng lại chế độ Việt hoặc Anh trước đó.
+- **Tiếng Việt** hoặc **Tiếng Anh**: tKey chuyển sang chế độ đó mỗi khi bạn vào ứng dụng. Phím tắt vẫn đổi được, cho đến khi bạn rời ứng dụng.
+- **Theo tKey**: ứng dụng dùng chế độ chung, giống mọi ứng dụng không có trong danh sách.
+
+Ứng dụng mới thêm được đặt ngược với chế độ chung hiện tại. Bật **Ghi nhớ Việt / Anh theo ứng dụng** để tKey nhớ lần chuyển V/E trong những ứng dụng không đặt sẵn. Chế độ trên màn hình chính là mặc định cho ứng dụng chưa có lựa chọn. Chọn **Quên lựa chọn** để xoá các chế độ đã nhớ.
 
 - **macOS** — Bấm tên ứng dụng đang chạy hoặc **Thêm ứng dụng** để chọn một hay nhiều ứng dụng. Bấm **×** để gỡ. tKey nhận diện ứng dụng theo mã định danh gói.
-- **Windows** — Bấm **Thêm ứng dụng** rồi chọn ứng dụng đang chạy hoặc **Chọn tệp .exe…**. Để gỡ, chọn một dòng rồi bấm **Gỡ ứng dụng đã chọn**. Quy tắc áp dụng cho mọi ứng dụng có cùng tên tệp .exe, không phân biệt chữ hoa và chữ thường.
+- **Windows** — Bấm **Thêm ứng dụng** rồi chọn ứng dụng đang chạy hoặc **Chọn tệp .exe…**. Bấm chế độ trên từng dòng, hoặc chọn dòng rồi dùng phím ← → hay Space. Để gỡ, chọn một dòng rồi bấm **Gỡ ứng dụng đã chọn**. tKey nhận diện theo tên tệp .exe, không phân biệt chữ hoa và chữ thường.
 
-Chế độ **Chỉ bật tại đây** dùng lại danh sách và chỉ cho phép tKey hoạt động trong các ứng dụng đã chọn. Nếu danh sách trống, mọi ứng dụng khác đều gõ nguyên văn. Bạn vẫn có thể mở cài đặt tKey để đổi lại.
+Danh sách từ bản trước được chuyển sang tự động: ứng dụng bị loại trừ thành **Tiếng Anh**; danh sách "chỉ bật tại đây" thành **Tiếng Việt**, còn chế độ chung chuyển sang tiếng Anh.
 
 ## Clipboard và quyền riêng tư
 
