@@ -8,6 +8,9 @@ mod soft;
 #[cfg(windows)]
 #[path = "../windows/text.rs"]
 mod dwrite;
+#[cfg(any(windows, test))]
+#[path = "../windows/names.rs"]
+mod names;
 // Run the Win32 panel's real control layout tests on every build host.
 pub mod codec;
 mod method;

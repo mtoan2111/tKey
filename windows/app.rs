@@ -1048,6 +1048,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         WM_TIMER if wp == admin::POLL => admin::poll(),
         WM_TIMER if wp == updater::DAILY => updater::check(false),
         WM_TIMER if wp == updater::POLL => updater::poll(),
+        _ if input::resumed(msg, wp) => {
+            input::request_rehook();
+            return 1;
+        }
         TOGGLE => action(MODE),
         UPDATE_TRAY => {
             if wp == 1 && PREFS.get().sound {
@@ -1352,7 +1356,7 @@ pub unsafe extern "system" fn WinMain(
         automatic: load("UpdateCheck", true),
         preload: load("UpdateDownload", true),
     });
-    let Some(_hooks) = input::Hooks::install(instance) else {
+    let Some(mut hooks) = input::Hooks::install(instance) else {
         message("Không thể đăng ký bộ gõ. Hãy mở lại tKey.");
         DestroyWindow(hwnd);
         return 1;
@@ -1367,9 +1371,15 @@ pub unsafe extern "system" fn WinMain(
         admin::change(false, login);
     }
     SetTimer(hwnd, updater::DAILY, 1800000, None);
+    // Wakes the loop so a hook flagged as slow is renewed within seconds.
+    SetTimer(hwnd, input::WATCHDOG, input::WATCHDOG_MS, None);
     updater::check(false);
     let mut msg: MSG = zeroed();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+        if input::take_rehook() && !hooks.renew(instance) {
+            // Windows refused one hook. Try again at the next tick.
+            input::request_rehook();
+        }
         if msg.message == WM_KEYDOWN
             && GetForegroundWindow() == hwnd
             && panel_key(msg.wParam as u16)
