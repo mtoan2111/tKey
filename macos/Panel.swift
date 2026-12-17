@@ -287,23 +287,31 @@ struct Panel: View {
         sidebar
         ScrollViewReader { scroll in
           ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(s.page.title).font(.system(size: 32, weight: .semibold))
-                Text(s.page.subtitle).font(.system(size: 14)).foregroundColor(p.muted)
-              }.padding(.bottom, 8).id("top")
-              switch s.page {
-              case .home: overview
-              case .method: methods
-              case .encoding: encoding
-              case .shortcuts: shortcuts
-              case .apps: applications
-              case .writing: writing
-              case .advanced: advanced
-              case .about: AboutPage(s: s, updater: s.updater, p: p, version: version)
-              }
-            }.padding(.leading, 24).padding(.trailing, 32).padding(.bottom, 20)
-              .frame(maxWidth: .infinity, alignment: .leading)
+            // Both pages lie in the same place while one fades into the other.
+            ZStack(alignment: .topLeading) {
+              VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(s.page.title).font(.system(size: 32, weight: .semibold))
+                  Text(s.page.subtitle).font(.system(size: 14)).foregroundColor(p.muted)
+                }.padding(.bottom, 8)
+                switch s.page {
+                case .home: overview
+                case .method: methods
+                case .encoding: encoding
+                case .shortcuts: shortcuts
+                case .apps: applications
+                case .writing: writing
+                case .advanced: advanced
+                case .about: AboutPage(s: s, updater: s.updater, p: p, version: version)
+                }
+              }.padding(.leading, 24).padding(.trailing, 32).padding(.bottom, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id(s.page).transition(.opacity)
+            }.id("top")
+              .animation(
+                NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                  ? nil : .easeOut(duration: 0.16),
+                value: s.page)
           }.onChange(of: s.page) { _ in scroll.scrollTo("top", anchor: .topLeading) }
             .onChange(of: editingRule) { key in
               if key != nil { scroll.scrollTo("ruleForm", anchor: .top) }
