@@ -14,8 +14,8 @@ use windows_sys::{
         System::{LibraryLoader::GetModuleHandleW, Registry::*},
         UI::{
             Controls::{
-                Dialogs::*, DRAWITEMSTRUCT, EM_SETCUEBANNER, ODS_FOCUS, ODS_NOFOCUSRECT,
-                ODS_SELECTED,
+                Dialogs::*, DRAWITEMSTRUCT, EM_GETMARGINS, EM_SETCUEBANNER, ODS_FOCUS,
+                ODS_NOFOCUSRECT, ODS_SELECTED,
             },
             Input::KeyboardAndMouse::*,
             Shell::*,
@@ -38,23 +38,28 @@ const METHODS: [&str; 6] = [
 ];
 const UI: &str = "Segoe UI";
 // The design's type scale: logical size, weight, face and tracking in em.
-const TYPE: [(i32, i32, &str, f32); 16] = [
+const TYPE: [(i32, i32, &str, f32); 20] = [
     (14, 400, UI, 0.0),
     (16, 600, UI, 0.0),
-    (32, 600, UI, -0.02),
+    (32, 700, UI, -0.02),
     (20, 400, "Consolas", 0.0),
-    (18, 400, "Segoe MDL2 Assets", 0.0),
+    (16, 400, "Segoe MDL2 Assets", 0.0),
     (14, 600, UI, 0.0),
     (44, 700, UI, 0.0),
-    (20, 700, UI, 0.0),
+    (16, 700, UI, 0.0),
     (14, 400, UI, 0.0),
     (12, 400, UI, 0.0),
-    (40, 600, UI, -0.02),
-    (30, 600, UI, -0.01),
+    (40, 700, UI, -0.02),
+    (30, 700, UI, -0.01),
     (22, 700, UI, 0.0),
     (13, 400, UI, 0.0),
     (12, 600, UI, 0.0),
     (13, 600, UI, 0.0),
+    // Caption and small glyphs.
+    (10, 400, "Segoe MDL2 Assets", 0.0),
+    (16, 400, "Segoe UI Symbol", 0.0),
+    (11, 700, UI, 0.0),
+    (24, 600, UI, 0.0),
 ];
 const ENCODINGS: [&str; 5] = ["Unicode", "Unicode tổ hợp", "TCVN3", "VNI Windows", "VIQR"];
 thread_local! {
@@ -120,7 +125,7 @@ thread_local! {
     static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};
     static PREFS:Cell<Prefs>=Cell::new(Prefs::default());
     static DPI:Cell<i32>=const{Cell::new(96)};
-    static FONTS:Cell<[HFONT;16]>=const{Cell::new([null_mut();16])};
+    static FONTS:Cell<[HFONT;20]>=const{Cell::new([null_mut();20])};
     static TASKBAR:Cell<u32>=const{Cell::new(0)};
 }
 fn wide(s: &str) -> Vec<u16> {
@@ -339,12 +344,7 @@ unsafe fn apply(p: Prefs) {
     }
     tray(NIM_MODIFY);
     show_methods();
-    RedrawWindow(
-        WINDOW.get(),
-        null(),
-        null_mut(),
-        RDW_INVALIDATE | RDW_ALLCHILDREN,
-    );
+    redraw();
 }
 unsafe fn show(hwnd: HWND) {
     ShowWindow(hwnd, SW_RESTORE);
@@ -611,6 +611,10 @@ unsafe fn action(id: usize) {
         OPEN => return show(hwnd),
         HIDE => {
             ShowWindow(hwnd, SW_HIDE);
+            return;
+        }
+        MINIMIZE => {
+            ShowWindow(hwnd, SW_MINIMIZE);
             return;
         }
         QUIT if updater::INSTALLING.get() => return message("Vui lòng chờ tKey cập nhật xong."),
@@ -887,61 +891,6 @@ const fn rgb(hex: u32) -> u32 {
     ((hex & 255) << 16) | (hex & 0xff00) | (hex >> 16)
 }
 const WHITE: u32 = 0xffffff;
-unsafe fn fill(dc: HDC, r: RECT, color: u32) {
-    SetDCBrushColor(dc, color);
-    FillRect(dc, &r, GetStockObject(DC_BRUSH));
-}
-
-// Only the curved edges need fractional coverage. FillRect also covers the
-// final row and column, which GDI RoundRect with a null pen leaves unpainted.
-unsafe fn card(dc: HDC, r: RECT, color: u32, radius: i32, bg: u32) {
-    let rad = px(radius)
-        .min((r.right - r.left) / 2)
-        .min((r.bottom - r.top) / 2);
-    fill(
-        dc,
-        RECT {
-            top: r.top + rad,
-            bottom: r.bottom - rad,
-            ..r
-        },
-        color,
-    );
-    for i in 0..rad {
-        let y = (rad - i) as f32 - 0.5;
-        let inset = rad as f32 - ((rad * rad) as f32 - y * y).sqrt();
-        let n = inset.ceil() as i32;
-        let alpha = ((n as f32 - inset) * 256.0) as u32;
-        let mut edge = 0;
-        for shift in [0, 8, 16] {
-            let a = (color >> shift) & 255;
-            let b = (bg >> shift) & 255;
-            edge |= ((a * alpha + b * (256 - alpha)) >> 8) << shift;
-        }
-        for top in [r.top + i, r.bottom - i - 1] {
-            let left = r.left + n;
-            let right = r.right - n;
-            fill(
-                dc,
-                RECT {
-                    left,
-                    top,
-                    right,
-                    bottom: top + 1,
-                },
-                color,
-            );
-            SetPixelV(dc, left - 1, top, edge);
-            SetPixelV(dc, right, top, edge);
-        }
-    }
-}
-
-unsafe fn panel(dc: HDC, mut r: RECT, radius: i32, border: u32, bg: u32) {
-    card(dc, r, border, radius, bg);
-    InflateRect(&mut r, -px(1), -px(1));
-    card(dc, r, palette().card, radius - 1, border);
-}
 unsafe fn label(dc: HDC, mut r: RECT, text: &str, font: usize, color: u32, align: u32) {
     let (size, weight, face, tracking) = TYPE[font];
     let style = dwrite::Style {
@@ -981,34 +930,60 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = zeroed();
             let dc = BeginPaint(hwnd, &mut ps);
-            let mut bounds: RECT = zeroed();
-            GetClientRect(hwnd, &mut bounds);
-            let buffer = CreateCompatibleDC(dc);
-            let bitmap = CreateCompatibleBitmap(dc, bounds.right, bounds.bottom);
-            if buffer.is_null() || bitmap.is_null() {
-                paint(dc);
-            } else {
-                let old = SelectObject(buffer, bitmap);
-                paint(buffer);
-                BitBlt(dc, 0, 0, bounds.right, bounds.bottom, buffer, 0, 0, SRCCOPY);
-                SelectObject(buffer, old);
+            // A composited window is asked to paint even while it sits hidden in
+            // the tray; skipping that keeps the canvases from being built.
+            if IsWindowVisible(hwnd) != 0 {
+                let mut bounds: RECT = zeroed();
+                GetClientRect(hwnd, &mut bounds);
+                let buffer = CreateCompatibleDC(dc);
+                let bitmap = CreateCompatibleBitmap(dc, bounds.right, bounds.bottom);
+                if buffer.is_null() || bitmap.is_null() {
+                    paint(dc);
+                } else {
+                    let old = SelectObject(buffer, bitmap);
+                    paint(buffer);
+                    BitBlt(dc, 0, 0, bounds.right, bounds.bottom, buffer, 0, 0, SRCCOPY);
+                    SelectObject(buffer, old);
+                }
+                DeleteObject(bitmap);
+                DeleteDC(buffer);
             }
-            DeleteObject(bitmap);
-            DeleteDC(buffer);
             EndPaint(hwnd, &ps);
+        }
+        // The panel paints every pixel; erasing first would only flash.
+        WM_ERASEBKGND => return 1,
+        WM_SHOWWINDOW if wp == 0 => {
+            release_canvases();
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        WM_SIZE if wp == SIZE_MINIMIZED as usize => release_canvases(),
+        WM_CTLCOLORBTN => return GetStockObject(NULL_BRUSH) as isize,
+        // Keep the frame and its shadow but drop the system caption.
+        WM_NCCALCSIZE if wp != 0 => {
+            let sizes = &mut *(lp as *mut NCCALCSIZE_PARAMS);
+            let top = sizes.rgrc[0].top;
+            DefWindowProcW(hwnd, msg, wp, lp);
+            sizes.rgrc[0].top = top;
+        }
+        WM_NCHITTEST => {
+            let hit = DefWindowProcW(hwnd, msg, wp, lp);
+            let mut point = POINT {
+                x: lp as i16 as i32,
+                y: (lp >> 16) as i16 as i32,
+            };
+            ScreenToClient(hwnd, &mut point);
+            if hit == HTCLIENT as isize && point.y < px(TITLE) {
+                return HTCAPTION as isize;
+            }
+            return hit;
         }
         WM_DRAWITEM if lp != 0 => {
             draw(&*(lp as *const DRAWITEMSTRUCT));
             return 1;
         }
         WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
-            let c = palette();
-            let bg = if GetDlgCtrlID(lp as HWND) == EDIT as i32 {
-                c.field
-            } else {
-                c.card
-            };
-            SetTextColor(wp as HDC, c.ink);
+            let bg = field_color(GetDlgCtrlID(lp as HWND) as usize);
+            SetTextColor(wp as HDC, palette().ink);
             SetBkColor(wp as HDC, bg);
             SetDCBrushColor(wp as HDC, bg);
             return GetStockObject(DC_BRUSH) as isize;
@@ -1032,7 +1007,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 if SAMPLE.replace(false) {
                     SetWindowTextW(child(SAMPLE_BUTTON), w!("Dùng ví dụ"));
                 }
-                InvalidateRect(hwnd, &rect(690, 396, 390, 125), 0);
+                InvalidateRect(hwnd, &rect(690, 470, 390, 90), 0);
                 InvalidateRect(child(SAMPLE_BUTTON), null(), 0);
                 return 0;
             }
@@ -1041,7 +1016,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 || (id == LIST && matches!(event, LBN_SETFOCUS | LBN_KILLFOCUS))
             {
                 crate::tk_reset();
-                InvalidateRect(hwnd, null(), 0);
+                redraw();
             } else if id == RULE_LIST && event == LBN_SELCHANGE {
                 if let Some((k, v)) = selected_rule() {
                     SetWindowTextW(
@@ -1155,8 +1130,42 @@ unsafe fn control(id: usize, class: *const u16, name: &str, kind: u32, r: RECT) 
     SendMessageW(
         handle,
         WM_SETFONT,
-        FONTS.get()[if id == EDIT { 3 } else { 0 }] as usize,
+        FONTS.get()[match id {
+            EDIT => 3,
+            SEARCH => 13,
+            _ => 0,
+        }] as usize,
         1,
+    );
+}
+// Removing the caption changes the frame, so size the window again around the
+// client area and keep it centred.
+unsafe fn fit_client(hwnd: HWND, width: i32, height: i32) {
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    SetWindowPos(
+        hwnd,
+        null_mut(),
+        0,
+        0,
+        0,
+        0,
+        flags | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+    );
+    let (mut outer, mut inner, mut work): (RECT, RECT, RECT) = (zeroed(), zeroed(), zeroed());
+    GetWindowRect(hwnd, &mut outer);
+    GetClientRect(hwnd, &mut inner);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
+    let wide = px(WIDTH) + (outer.right - outer.left) - inner.right;
+    let tall = px(HEIGHT) + (outer.bottom - outer.top) - inner.bottom;
+    debug_assert!(wide <= width && tall <= height);
+    SetWindowPos(
+        hwnd,
+        null_mut(),
+        work.left + (work.right - work.left - wide) / 2,
+        work.top + (work.bottom - work.top - tall) / 2,
+        wide,
+        tall,
+        flags,
     );
 }
 unsafe fn setup(p: Prefs) {
@@ -1273,7 +1282,8 @@ pub unsafe extern "system" fn WinMain(
     AdjustWindowRect(&mut r, style, 0);
     let (width, height) = (r.right - r.left, r.bottom - r.top);
     let hwnd = CreateWindowExW(
-        0,
+        // Children paint off screen with their parent, so pages change at once.
+        WS_EX_COMPOSITED,
         CLASS,
         w!("tKey — Bộ gõ Việt / Anh"),
         style,
@@ -1290,6 +1300,7 @@ pub unsafe extern "system" fn WinMain(
         return 1;
     }
     WINDOW.set(hwnd);
+    fit_client(hwnd, width, height);
     let mut hot = 0u32;
     RegGetValueW(
         HKEY_CURRENT_USER,
