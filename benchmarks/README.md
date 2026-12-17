@@ -17,7 +17,7 @@ Các từ gõ sai được ghi ra `.corpus/missed-*.tsv` và `.corpus/english-*.
 
 ## Kết quả
 
-tKey 0.3.5 cộng bản sửa âm tiết, ngày 17/12/2026. Cột và dòng Funput là số **họ công bố**, không chạy lại ở đây.
+tKey 0.3.5 cộng bản sửa âm tiết, ngày 17/12/2026. Cột và dòng Funput là số **họ công bố**, không chạy lại ở đây. Phần âm tiết và tiếng Anh chạy trên Windows 10 và trên Apple M1 Pro cho cùng con số.
 
 ### Tốc độ (Telex, cùng đoạn văn)
 
