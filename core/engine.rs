@@ -312,6 +312,37 @@ impl History {
     }
 }
 
+// Only a punctuation key that actually ended a word can arm capitalization.
+// This matters for VIQR, where a period can be a tone key.
+#[derive(Default, Copy, Clone, PartialEq)]
+enum Sentence {
+    #[default]
+    Text,
+    Period,
+    AfterSpace,
+}
+impl Sentence {
+    fn next(self, separator: u32, raw: Option<&[u8]>) -> Self {
+        match separator {
+            46 => {
+                if raw.is_some_and(|s| {
+                    [
+                        "mr", "mrs", "ms", "dr", "prof", "ts", "ths", "pgs", "tp", "vd", "vs", "st",
+                    ]
+                    .iter()
+                    .any(|a| s.eq_ignore_ascii_case(a.as_bytes()))
+                }) {
+                    Self::Text
+                } else {
+                    Self::Period
+                }
+            }
+            32 if self != Self::Text => Self::AfterSpace,
+            34 | 39 | 40 | 41 | 91 | 93 => self, // quotation marks and parentheses
+            _ => Self::Text,
+        }
+    }
+}
 #[derive(Default)]
 pub struct Engine {
     word: Word,
@@ -323,6 +354,10 @@ pub struct Engine {
     method: Method,
     encoding: usize,
     auto_restore: bool,
+    writing: crate::writing::Writing,
+    capitalize: bool,
+    sentence: Sentence,
+    capitalized: bool,
     relaxed: bool,
     one_word: bool,
     bypass: bool,
@@ -352,6 +387,11 @@ impl Engine {
         sample.method = self.method.clone();
         sample.encoding = self.encoding;
         sample.auto_restore = self.auto_restore;
+        sample.capitalize = self.capitalize;
+        sample.writing.enabled = self.writing.enabled;
+        if self.writing.enabled {
+            sample.writing.rules.clone_from(&self.writing.rules);
+        }
         sample.relaxed = self.relaxed;
         sample.english = self.english;
         sample.exact = self.exact;
@@ -390,9 +430,11 @@ impl Engine {
         }
     }
     pub fn reset(&mut self) {
+        self.writing.reset();
         self.history = History::default();
         self.in_address = false;
         self.bypass = false;
+        self.sentence = Sentence::Text;
         self.prefix.clear();
         self.clear_word();
     }
@@ -404,6 +446,7 @@ impl Engine {
         self.visible = 0;
         self.changed = false;
         self.one_word = false;
+        self.capitalized = false;
     }
     pub fn options(&mut self, free: bool, expand: bool) {
         self.reset();
@@ -434,9 +477,26 @@ impl Engine {
         self.english = flags & 4 != 0;
         self.exact = flags & 8 != 0;
         self.punctuation = flags & 16 != 0;
+        self.capitalize = flags & 32 != 0;
+        self.writing.configure(flags & 64 != 0);
         true
     }
+    pub fn add_rule(&mut self, key: &str, value: &str) -> bool {
+        if !crate::writing::valid(key, value) {
+            return false;
+        }
+        self.writing
+            .rules
+            .insert(key.to_lowercase(), value.to_owned());
+        true
+    }
+    #[cfg(windows)]
+    pub fn set_expansion(&mut self, enabled: bool) {
+        self.expand = enabled;
+    }
     pub fn suppress_expansion(&mut self) {
+        self.writing.block();
+        self.sentence = Sentence::Text;
         self.typed = RAW + 1;
         self.prefix.clear();
     }
@@ -512,6 +572,11 @@ impl Engine {
             && (self.word.extra > 0 || self.word.parse(false).is_none())
     }
     fn separator(&mut self, code: u32) -> Option<Edit> {
+        let next = if self.capitalize && !self.in_address {
+            self.sentence.next(code, self.raw())
+        } else {
+            Sentence::Text
+        };
         let mut out = if code == 32 || self.punctuation {
             self.expansion().and_then(|(erase, value)| {
                 let encoded = codec::encode(&String::from_utf16_lossy(value), self.encoding);
@@ -532,9 +597,33 @@ impl Engine {
         } else {
             None
         };
+        if out.is_none() && !self.in_address && matches!(code, 32 | 33 | 44 | 59 | 63) {
+            if let Some((original, fixed)) = self.writing.correction(code) {
+                let encoding = if self.english { 0 } else { self.encoding };
+                if let (Some(mut undo), Some(mut change)) = (
+                    Edit::text(&original, encoding),
+                    Edit::text(&fixed, encoding),
+                ) {
+                    change.erase = undo.width(encoding);
+                    undo.erase = change.width(encoding) + 1;
+                    change.units[change.count] = code as u16;
+                    change.count += 1;
+                    self.reset();
+                    self.writing.undo = Some(undo);
+                    self.sentence = next;
+                    return Some(change);
+                }
+            }
+        }
         let restored = out.is_none() && self.auto();
         if restored {
-            out = self.restore()
+            self.writing.reset();
+            out = self.restore();
+            if self.capitalized {
+                if let Some(edit) = &mut out {
+                    edit.units[0] = (edit.units[0] as u8).to_ascii_uppercase() as u16;
+                }
+            }
         }
         if let Some(edit) = &mut out {
             edit.units[edit.count] = code as u16;
@@ -556,6 +645,7 @@ impl Engine {
                 self.reset();
             }
         } else {
+            self.writing.finish(code);
             if code == 32 && self.phrases && self.expand && self.raw().is_some() {
                 let word = String::from_utf8_lossy(self.raw().unwrap()).into_owned();
                 self.prefix.push((word, self.visible));
@@ -577,6 +667,7 @@ impl Engine {
             }
             self.end_word();
         }
+        self.sentence = next;
         out
     }
     // Never restore abbreviation keys, and never track previous address-bar words.
@@ -613,7 +704,8 @@ impl Engine {
             self.reset();
             return true;
         }
-        if self.expansion().is_some() || self.auto() {
+        self.writing.undo = None;
+        if self.expansion().is_some() || self.auto() || self.writing.correction(32).is_some() {
             return false;
         }
         self.prepare();
@@ -630,6 +722,13 @@ impl Engine {
         if address != self.in_address {
             self.reset();
             self.in_address = address
+        }
+        if let Some(edit) = self.writing.undo.take() {
+            if code == 8 {
+                self.reset();
+                self.suppress_expansion();
+                return Some(edit);
+            }
         }
         if code >= 0x110000 {
             if address || self.english {
@@ -655,6 +754,8 @@ impl Engine {
             self.prepare()
         }
         if code == 8 {
+            self.writing.block();
+            self.sentence = Sentence::Text;
             self.prefix.clear();
             self.typed = RAW + 1;
             self.history
@@ -670,13 +771,24 @@ impl Engine {
             }
         }
         if code > 127 {
+            let cap = std::mem::take(&mut self.sentence) == Sentence::AfterSpace;
+            let original = code;
+            let code = if cap {
+                char::from_u32(code)
+                    .filter(|_| Word::default().push_shaped(code))
+                    .and_then(|ch| ch.to_uppercase().next())
+                    .map_or(code, |ch| ch as u32)
+            } else {
+                code
+            };
             self.shortcut = None;
             self.typed = RAW + 1;
             if !address {
+                self.writing.track(code, None);
                 self.history.record(1);
             }
             if self.english {
-                return None;
+                return (code != original).then(|| Edit::letter(code as u16));
             }
             if self.word.len == MAX && Word::default().push_shaped(code) {
                 self.word.extra = self.word.extra.saturating_add(1)
@@ -684,13 +796,8 @@ impl Engine {
                 self.reset();
                 return None;
             }
-            if self.encoding > 0 {
-                let mut edit = Edit {
-                    erase: 0,
-                    count: 1,
-                    units: [0; CAPACITY],
-                };
-                edit.units[0] = code as u16;
+            if self.encoding > 0 || original != code {
+                let mut edit = Edit::letter(code as u16);
                 edit.encode(self.encoding);
                 return Some(edit);
             }
@@ -725,6 +832,24 @@ impl Engine {
             self.word = old;
             return self.separator(code);
         }
+        let composed = edit.is_some();
+        if std::mem::take(&mut self.sentence) == Sentence::AfterSpace && old.len == 0 {
+            // Change the internal letter too so dd, aa and later tone edits retain case.
+            if !self.english
+                && self.word.len == 1
+                && (c.is_ascii_lowercase() || matches!(action, Action::Direct(..)))
+            {
+                self.word.caps |= 1;
+                self.capitalized = true;
+                edit = Some(Edit::letter(self.word.glyph(0)));
+            } else if self.english && c.is_ascii_lowercase() {
+                self.capitalized = true;
+                edit = Some(Edit::letter(c.to_ascii_uppercase() as u16));
+            }
+        }
+        if !address && code != 8 {
+            self.writing.track(code, edit.as_ref());
+        }
         if self.encoding != 0 {
             if let Some(delta) = &mut edit {
                 delta.erase = old.width(delta.erase, self.encoding);
@@ -756,7 +881,7 @@ impl Engine {
                 self.history.record(1);
             }
             if let Some(delta) = &edit {
-                self.changed = true;
+                self.changed |= composed;
                 self.visible =
                     self.visible.saturating_sub(delta.erase) + delta.width(self.encoding);
             } else {
@@ -1042,6 +1167,31 @@ impl Word {
     }
 }
 impl Edit {
+    fn text(value: &str, encoding: usize) -> Option<Self> {
+        let text = codec::encode(value, encoding);
+        let count = text.encode_utf16().count();
+        if count == 0 || count >= CAPACITY {
+            return None;
+        }
+        let mut edit = Self {
+            erase: 0,
+            count,
+            units: [0; CAPACITY],
+        };
+        for (dst, u) in edit.units.iter_mut().zip(text.encode_utf16()) {
+            *dst = u;
+        }
+        Some(edit)
+    }
+    fn letter(unit: u16) -> Self {
+        let mut units = [0; CAPACITY];
+        units[0] = unit;
+        Self {
+            erase: 0,
+            count: 1,
+            units,
+        }
+    }
     fn encode(&mut self, encoding: usize) {
         let text = codec::encode(
             &String::from_utf16_lossy(&self.units[..self.count]),

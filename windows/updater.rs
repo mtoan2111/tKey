@@ -6,7 +6,7 @@ use std::{
     io::{self, Write},
     process::Command,
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 pub(super) const DAILY: usize = 800;
@@ -54,8 +54,11 @@ unsafe fn start(note: &str, job: impl FnOnce() -> Result<Step, &'static str> + S
     SetTimer(WINDOW.get(), POLL, 300, None);
     display(note);
 }
+pub(super) fn busy() -> bool {
+    TASK.with_borrow(Option::is_some) || PROMPT.get() || INSTALLING.get()
+}
 pub(super) unsafe fn check(manual: bool) {
-    if TASK.with_borrow(Option::is_some) || PROMPT.get() {
+    if busy() || admin::pending() {
         return;
     }
     if manual && READY.with_borrow(Option::is_some) {
@@ -104,6 +107,10 @@ unsafe fn ask() {
             "Sẵn sàng tải."
         }
     ));
+    // Never replace or launch files from a portable update as administrator.
+    if !admin::standard() {
+        return message("Hãy tắt quyền quản trị trong Nâng cao rồi kiểm tra lại để cài cập nhật.");
+    }
     let question = wide(&format!(
         "Cập nhật tKey {VERSION} lên {v} ngay?\n\nỨng dụng sẽ mở lại và giữ các cài đặt hiện tại."
     ));
@@ -212,14 +219,4 @@ fn replace_image(image: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(staged);
     }
     result
-}
-pub(super) unsafe fn wait_for_previous() {
-    if std::env::args_os().any(|arg| arg == "--after-update") {
-        for _ in 0..150 {
-            if FindWindowW(CLASS, null()).is_null() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-    }
 }

@@ -25,11 +25,13 @@ func webInputTest() async {
     if !web.isLoading { break }
   }
   tk_configure(false, false, false)
+  precondition(tk_features(0, 0, 96, ""))
+  precondition(tk_rule("ko", "không", true))
   for id in ["chat", "rich", "box", "line"] {
     tk_reset()
     _ = try! await web.evaluateJavaScript("document.getElementById('\(id)').focus(); document.activeElement.id")
     try? await Task.sleep(nanoseconds: 80_000_000)
-    let raw = "nooij dung HaF Nooij nhaanj nhinf ddepj zoo nôij nawng ee xin chafo tooi thif sao mooxi cacs xoas kieemr tra khuyeens \u{8}s ddang \u{8}s khachs f\u{8}\u{8}f khachsf khafch ddang a boor\u{8}\u{8}\u{8}\u{8}\u{8}s hoanf\u{8} [[ ]] w ww ][ ws"
+    let raw = "nooij dung HaF Nooij nhaanj nhinf ddepj zoo nôij nawng ee xin chafo tooi thif sao mooxi cacs xoas kieemr tra khuyeens \u{8}s ddang \u{8}s khachs f\u{8}\u{8}f khachsf khafch ddang a boor\u{8}\u{8}\u{8}\u{8}\u{8}s hoanf\u{8} [[ ]] w ww ][ ws. ko chinhr suwax teh \u{8} teh. dduowngf"
     var out = [UInt16](repeating: 0, count: Int(TK_CAPACITY))
     var batch = [UInt16](repeating: 0, count: 2 * Int(TK_CAPACITY) + 2)
     for c in raw.utf16 {
@@ -46,7 +48,7 @@ func webInputTest() async {
         web.keyDown(with: e)
       }
     }
-    let expected = "nội dung Hà Nội nhận nhìn đẹp zô nội năng ê xin chào tôi thì sao mỗi các xóa kiểm tra khuyến đáng khàch khàch khàch đáng hòa [ ] ư w ươ ứ"
+    let expected = "nội dung Hà Nội nhận nhìn đẹp zô nội năng ê xin chào tôi thì sao mỗi các xóa kiểm tra khuyến đáng khàch khàch khàch đáng hòa [ ] ư w ươ ứ. Không chỉnh sửa teh the. Đường"
     var text = ""
     for _ in 0..<60 {
       try? await Task.sleep(nanoseconds: 25_000_000)

@@ -1,8 +1,8 @@
-# tKey · macOS và Windows 0.3.0
+# tKey 0.3.1 · macOS và Windows
 
 Bộ gõ tiếng Việt dùng lõi Rust kế thừa quy tắc ghép âm của X-UniKey 1.0.4 của Phạm Kim Long. tKey mặc định dùng Telex, Unicode dựng sẵn và cho phép gõ tiếng Việt trên thanh địa chỉ.
 
-**[Tải tKey từ GitHub Releases](https://github.com/mtoan2111/tKey/releases/latest)** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.0/tKey-0.3.0-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.0/tKey-0.3.0-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.0/tKey-0.3.0-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.0/tKey-0.3.0-Windows-x86.zip)
+**[Tải tKey từ GitHub Releases](https://github.com/mtoan2111/tKey/releases/latest)** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.1/tKey-0.3.1-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.1/tKey-0.3.1-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.1/tKey-0.3.1-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.1/tKey-0.3.1-Windows-x86.zip)
 
 ## Cập nhật
 
@@ -12,7 +12,7 @@ Từ bản 0.2.12, mở **Giới thiệu → Kiểm tra ngay**. Bản cũ hơn c
 
 ## Dùng trên macOS
 
-1. Thoát tKey nếu đang chạy, mở `tKey-0.3.0-macOS.pkg` và làm theo hướng dẫn. Mở **~/Applications/tKey.app** sau khi cài đặt. Bộ cài đã được Apple công chứng, dùng cho cả Intel và Apple Silicon từ macOS 13. Nếu tự dựng bằng `scripts/macos.py`, giải nén `dist/tKey-macOS.zip` rồi kéo **tKey.app** vào Applications. Bản tự dựng mặc định dùng chữ ký cục bộ.
+1. Thoát tKey nếu đang chạy, mở `tKey-0.3.1-macOS.pkg` và làm theo hướng dẫn. Mở **~/Applications/tKey.app** sau khi cài đặt. Bộ cài đã được Apple công chứng, dùng cho cả Intel và Apple Silicon từ macOS 13. Nếu tự dựng bằng `scripts/macos.py`, giải nén `dist/tKey-macOS.zip` rồi kéo **tKey.app** vào Applications. Bản tự dựng mặc định dùng chữ ký cục bộ.
 2. Chọn nguồn nhập **ABC** hoặc **U.S.**. Tắt bộ gõ tiếng Việt khác, kể cả Telex tích hợp của macOS. Nếu hai bộ gõ cùng chạy, macOS vẫn có thể gạch chân chữ đang soạn và xử lý phím hai lần.
 3. Thử gõ ngay trong ô **Gõ thử**. Để dùng ở ứng dụng khác, nhấn **Mở Trợ năng** và bật tKey trong **Privacy & Security → Accessibility**. Nếu vẫn thấy “Chỉ gõ thử trong tKey”, thoát hẳn rồi mở lại. Khi thay bản ký cục bộ, có thể cần chọn lại đúng tệp trong Trợ năng.
 4. Nhấn **Thu gọn** để giữ tKey trên thanh menu. Bấm **V** hoặc **E** để mở lại cài đặt. Chọn **Thoát tKey** để dừng hẳn.
@@ -32,17 +32,26 @@ Xem [hướng dẫn Trợ năng của Apple](https://support.apple.com/guide/mac
 
 Chọn gói Windows phù hợp với máy, giải nén và mở **tKey.exe**. Chọn x64 trên hầu hết máy Intel và AMD, ARM64 cho Windows trên ARM hoặc x86 cho Windows 32 bit. Chọn bàn phím **ENG US** và tắt các bộ gõ tiếng Việt khác. Bản này chạy trực tiếp. Ứng dụng chạy với quyền cao hơn tKey có thể từ chối thao tác chèn chữ.
 
-Chọn **Kiểu gõ** để đổi phương pháp nhập. Trong **Phím tắt**, bấm tổ hợp phím hiện tại để chọn phím khác. Biểu tượng trong khay hệ thống hiện **V** khi bật tiếng Việt và **E** khi gõ nguyên văn. Bấm biểu tượng để mở lại cửa sổ hoặc bấm chuột phải để đổi chế độ hay thoát.
+Chọn **Kiểu gõ** để đổi phương pháp nhập. Trong **Phím tắt**, bấm tổ hợp phím hiện tại để chọn phím khác. Biểu tượng trong khay hệ thống hiện **V** khi bật tiếng Việt và **E** khi ở chế độ Anh. Bấm biểu tượng để mở lại cửa sổ hoặc bấm chuột phải để đổi chế độ hay thoát.
+
+### Chạy với quyền quản trị trên Windows
+
+Từ bản Windows 0.3.1, vào **Nâng cao → Chạy với quyền quản trị**. Tuỳ chọn mặc định tắt. Khi bật, tKey dùng [yêu cầu cấp quyền của Windows](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-winuser-shellexecutew). Chỉ xác nhận UAC nếu bạn tin cậy tệp tKey.exe và cần nhập vào ứng dụng chạy ở quyền cao hơn. Khi tắt, tKey nhờ Windows Explorer mở lại với quyền thường. Bạn có thể kiểm tra quyền thực tế ngay dưới công tắc hoặc xem dòng trạng thái ở **Tổng quan**.
+
+- Khi bật thành công, tKey nhớ lựa chọn cho những lần mở sau, kể cả khi bật **Khởi động cùng Windows**. Nếu huỷ yêu cầu lần đầu, tKey tiếp tục chạy ở quyền thường và công tắc vẫn tắt.
+- Nếu huỷ yêu cầu ở lần mở sau, phiên hiện tại dùng quyền thường. Tắt công tắc để ngừng hỏi ở những lần tiếp theo.
+- Nếu không chuyển được quyền, tKey giữ phiên đang chạy. Hãy kiểm tra xem Windows Explorer có đang chạy và tuỳ chọn ép chạy với quyền quản trị trong thuộc tính tệp có đang bật hay không.
+- Tắt quyền quản trị trước khi cài bản cập nhật trong ứng dụng. Sau khi cập nhật, bạn có thể bật lại nếu cần.
 
 ### Gõ trong game
 
-Mở ô chat, chọn V, thử `tieengs Vieetj` rồi xoá thử trước khi gửi. Chuyển về E khi điều khiển nhân vật để các phím như W, A, S, D được giữ nguyên. Nếu đã bật gõ tắt trong chế độ Anh, hãy tắt tuỳ chọn đó khi chơi. Có thể bật ghi nhớ theo ứng dụng để game mở ở E. Nếu game không dùng ô nhập tương thích, thêm game vào danh sách loại trừ.
+Mở ô chat, chọn V, thử `tieengs Vieetj` rồi xoá thử trước khi gửi. Chuyển về E khi điều khiển nhân vật để các phím như W, A, S, D được giữ nguyên. Nếu đã bật gõ tắt trong chế độ Anh hoặc các tuỳ chọn Chính tả, hãy tắt chúng khi chơi. Có thể bật ghi nhớ theo ứng dụng để game mở ở E. Nếu game không dùng ô nhập tương thích, thêm game vào danh sách loại trừ.
 
-Trên Windows, ưu tiên chạy cả hai ở quyền thường. [Windows giới hạn SendInput theo mức quyền](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput). Nếu game bắt buộc chạy bằng quyền quản trị, có thể thoát tKey rồi chọn **Run as administrator** cho bản tKey đáng tin cậy trong phiên đó. Khi thoát game, mở lại tKey ở quyền thường. Quyền quản trị không bảo đảm game xử lý sự kiện Unicode. Một game chỉ dùng [Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) cho bàn phím có thể không nhận phần chữ thay thế. Trên macOS, ô chat cần được nhận diện là vùng soạn thảo qua Trợ năng.
+Trên Windows, ưu tiên chạy cả hai ở quyền thường. [Windows giới hạn SendInput theo mức quyền](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput). Nếu game bắt buộc chạy bằng quyền quản trị, bật **Chạy với quyền quản trị** trong **Nâng cao**. Khi thoát game, tắt tuỳ chọn này. Quyền quản trị không bảo đảm game xử lý sự kiện Unicode. Một game chỉ dùng [Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) cho bàn phím có thể không nhận phần chữ thay thế. Trên macOS, ô chat cần được nhận diện là vùng soạn thảo qua Trợ năng.
 
 ## Quy tắc gõ
 
-Theo mặc định, **Ctrl + Shift + Space** chuyển giữa tiếng Việt và gõ nguyên văn trên cả hai hệ điều hành. Để chỉ dùng **Ctrl + Shift**, vào **Phím tắt → Chuyển Việt / Anh** và chọn **Ctrl + Shift** (trên Mac là **⌃ ⇧**). Nhấn hai phím cùng lúc rồi thả cả hai để chuyển chế độ. Nếu nhấn thêm phím khác, chẳng hạn khi dùng Ctrl + Shift + K, tKey sẽ không chuyển chế độ.
+Theo mặc định, **Ctrl + Shift + Space** chuyển giữa chế độ Việt và Anh trên cả hai hệ điều hành. Để chỉ dùng **Ctrl + Shift**, vào **Phím tắt → Chuyển Việt / Anh** và chọn **Ctrl + Shift** (trên Mac là **⌃ ⇧**). Nhấn hai phím cùng lúc rồi thả cả hai để chuyển chế độ. Nếu nhấn thêm phím khác, chẳng hạn khi dùng Ctrl + Shift + K, tKey sẽ không chuyển chế độ.
 
 | Phím | Kết quả Telex | Phím VNI tương đương |
 | --- | --- | --- |
@@ -63,13 +72,13 @@ Theo mặc định, **Ctrl + Shift + Space** chuyển giữa tiếng Việt và 
 - Chữ **ô** nhập trực tiếp được giữ nguyên. Kiểu đặt dấu mới cho **hoà** và kiểu mặc định cho **hòa**.
 - Trong ô văn bản, gõ `thw` để được **thư**, `][` để được **ươ** và `[[]]` để được **[]**.
 - Dùng **⌘L** hoặc **Ctrl+L** để vào thanh địa chỉ. Ở đây, `w` và `www` giữ nguyên. Khi bật **Tiếng Việt trên thanh địa chỉ**, bạn vẫn có thể gõ `uw` hoặc `]` để được **ư**, `oo` để được **ô**. Khi nhập tên miền có hai chữ o như google.com, chuyển sang E hoặc tắt tuỳ chọn này.
-- tKey gửi ký tự Unicode trực tiếp, không tạo vùng văn bản chờ xác nhận. Khi nhấn Backspace, ứng dụng đích tự xoá. Ứng dụng vẫn có thể gạch chân để kiểm tra chính tả hoặc xoá phần gợi ý trước nếu đang bôi chọn.
+- tKey gửi ký tự Unicode trực tiếp, không tạo vùng văn bản chờ xác nhận. Khi không cần hoàn tác hay đổi vị trí dấu, ứng dụng đích tự xử lý Backspace. Ứng dụng vẫn có thể gạch chân để kiểm tra chính tả hoặc xoá phần gợi ý trước nếu đang bôi chọn.
 
 ### Gõ nhanh và dấu cách
 
 Bạn có thể nhấn Backspace liên tục để xoá nhiều từ, rồi sửa dấu của từ còn lại. Gõ `khachs f`, xoá chữ `f` và khoảng trắng rồi nhấn `f` để được **khàch**. Gõ `khachsf` hay `khafch` cũng cho cùng kết quả. Với kiểu đặt dấu cũ, xoá `n` trong **hoàn** sẽ chuyển dấu về **hòa**.
 
-Hai bộ đệm cố định, mỗi bộ 512 phần tử, lưu ký tự đã ghép và thông tin phím trong phiên gõ. Khi gần đầy, tKey bỏ phần cũ từ khoảng giữa đến hết một từ, tương tự X-UniKey 1.0.4. Độ dài có thể xoá ngược thay đổi theo thời điểm và độ dài các từ. Khi không có ranh giới phù hợp, chuỗi quá dài sẽ bị bỏ khỏi bộ đệm. Không khôi phục từ đã gõ trước khi mở tKey, dán từ clipboard hoặc nằm ngoài bộ đệm. Đổi ô nhập, điều hướng con trỏ, nhập ở ô bảo mật được nhận diện hoặc bung từ gõ tắt sẽ kết thúc phiên ghép chữ. Thanh địa chỉ được nhận diện không lưu các từ trước.
+Hai bộ đệm cố định, mỗi bộ 512 phần tử, lưu ký tự đã ghép và thông tin phím trong phiên gõ. Khi gần đầy, tKey bỏ phần cũ từ khoảng giữa đến hết một từ, tương tự X-UniKey 1.0.4. Độ dài có thể xoá ngược thay đổi theo thời điểm và độ dài các từ. Khi không có ranh giới phù hợp, chuỗi quá dài sẽ bị bỏ khỏi bộ đệm. Không khôi phục từ đã gõ trước khi mở tKey, dán từ clipboard hoặc nằm ngoài bộ đệm. Đổi ô nhập, điều hướng con trỏ, nhập ở ô bảo mật được nhận diện hoặc thay chữ bằng gõ tắt hay tự sửa chính tả sẽ kết thúc phiên ghép chữ. Thanh địa chỉ được nhận diện không lưu các từ trước.
 
 Ví dụ, gõ `ddang`, nhấn Space, Backspace rồi gõ `s` sẽ được **đáng**. Nếu từ đã có dấu sắc như **khuyến**, gõ lại `s` sau khi xoá dấu cách sẽ giữ nguyên **khuyến**.
 
@@ -91,7 +100,7 @@ Spotlight có cửa sổ nổi và có thể giữ ứng dụng trước đó �
 
 Cửa sổ tKey hiển thị phiên bản cạnh tên ứng dụng. Dùng **⌘ F** trên Mac hoặc **Ctrl + F** trên Windows để tìm cài đặt. Bạn có thể gõ không dấu, chẳng hạn `go tat`, rồi nhấn Enter để mở kết quả đầu tiên. Các thay đổi được lưu trên máy.
 
-- **Tổng quan** có hai nút V và E ở vị trí cố định. Chọn V để gõ tiếng Việt, E để giữ nguyên phím. Trong **Gõ thử**, ô bên trái hiển thị các phím nhập và bên phải hiển thị kết quả. Chọn **Xoá** để thử chuỗi khác hoặc **Dùng ví dụ** để khôi phục mẫu. Nội dung thử không được lưu khi thoát.
+- **Tổng quan** có hai nút V và E ở vị trí cố định. Chọn V để gõ tiếng Việt, E để gõ tiếng Anh. Trong **Gõ thử**, ô bên trái hiển thị các phím nhập và bên phải hiển thị kết quả. Chọn **Xoá** để thử chuỗi khác hoặc **Dùng ví dụ** để khôi phục mẫu. Nội dung thử không được lưu khi thoát.
 - **Kiểu gõ** có Telex, VNI, Simple Telex, VIQR, VIQR* và sơ đồ riêng. Simple Telex giữ nguyên `w`, `[`, `]`, vẫn cho phép `uw`, `ow`, `aw` và `dd`. VIQR dùng `o+`, VIQR* dùng `o*` để gõ **ơ**. Gõ `Tie^ng' Vie^t.` để được **Tiếng Việt**. Dùng dấu gạch chéo ngược trước phím cần giữ nguyên. Chọn **Nạp sơ đồ** với [tệp UTF-8 mẫu](x-unikey-1.0.4/doc/im-samples) dùng cú pháp [key = action](x-unikey-1.0.4/doc/keymap-syntax).
 - **Kiểm tra âm tiết** mặc định bật. Tắt để cho phép đặt dấu trong các tổ hợp lạ. **Tự khôi phục phím gốc** mặc định tắt. Khi bật, nhấn Space hoặc dấu câu sau `windows`, `Google` hoặc `WiFi` sẽ khôi phục chuỗi phím nếu kết quả ghép không thành âm tiết hợp lệ. Từ như `test` có thể thành **tét**. Bật phím tắt mở rộng rồi nhấn **Shift + F8** trước dấu cách để lấy lại phím gốc. Khôi phục áp dụng cho tối đa 64 phím ASCII của từ đang gõ, trước khi sửa bằng Backspace, ngoài thanh địa chỉ.
 - **Phím tắt** có âm báo mặc định bật, hai nốt đi lên khi chuyển sang V, đi xuống khi chuyển sang E. **Phím tắt mở rộng** mặc định tắt để hạn chế xung đột. Giữ Shift và bấm F5 để đổi kiểu gõ, F6 đổi bảng mã, F7 mở bộ chuyển mã, F8 khôi phục từ, F9 giữ nguyên phím kế tiếp, F10 bỏ kiểm tra âm tiết cho một từ. Trên Mac có thể cần giữ thêm Fn.
@@ -110,6 +119,16 @@ Cửa sổ tKey hiển thị phiên bản cạnh tên ứng dụng. Dùng **⌘ 
 Mã gõ tắt dùng 1–64 chữ cái ASCII, chữ số và dấu cách đơn giữa các từ. Cụm thay thế dài tối đa 255 đơn vị UTF-16 sau khi chuyển mã. Gõ tắt dừng sau Backspace và trong thanh địa chỉ được nhận diện. Bật thêm tuỳ chọn phân biệt hoa thường, gõ tắt trong chế độ E hoặc mở rộng trước dấu câu ở **Kiểu gõ** trên Mac, **Nâng cao** trên Windows. Bật gõ tắt trước khi dùng. Mặc định chỉ bung khi nhấn Space. Nếu có mã ngắn là từ đầu của một mã dài, mã ngắn sẽ bung ngay khi nhấn Space.
 
 Để trao đổi danh sách giữa Mac và Windows, dùng **Nhập** hoặc **Xuất** ở **Kiểu gõ**. Tệp UTF-8 dùng một dòng cho mỗi cặp, phân cách mã và nội dung bằng phím Tab. Khi nhập, các mã trùng sẽ được cập nhật. Không lưu mật khẩu hoặc thông tin nhạy cảm ở đây.
+
+### Chính tả và quy tắc riêng
+
+Từ phiên bản 0.3.1, mục **Chính tả** có hai công tắc độc lập. Cả hai mặc định tắt và hoạt động trong chế độ V lẫn E. Các ứng dụng bị loại trừ, ô bảo mật và thanh địa chỉ được nhận diện đều bỏ qua hai tính năng này.
+
+- **Viết hoa sau dấu chấm** viết hoa chữ đầu tiên sau dấu chấm và khoảng trắng. Gõ Telex `xin chaof. dduowngf` để được **xin chào. Đường**. tKey bỏ qua một số chữ viết tắt như `Dr.`, `TS.` và giữ nguyên dấu chấm trong `3.14`.
+- **Tự sửa chính tả** đối chiếu một hoặc hai từ đã gõ với [danh sách lỗi phổ biến](core/corrections.tsv) trên máy. Ví dụ, `teh` thành `the`, `chỉnh sữa` thành `chỉnh sửa`, còn `uống sữa` vẫn giữ nguyên. tKey sửa khi bạn nhấn Space hoặc gõ một trong các dấu `, ; ! ?`. Sau dấu chấm, tKey đợi Space để tránh sửa tên miền. Tính năng này chỉ áp dụng quy tắc đã khớp, chưa kiểm tra ngữ pháp hoặc suy đoán nghĩa cả câu.
+- **Hoàn tác** bằng cách nhấn Backspace ngay sau khi tKey tự sửa. Ví dụ, gõ `teh` rồi Space sẽ được `the `. Nhấn Backspace một lần để lấy lại `teh`. Nhấn Space lại sẽ giữ nguyên từ vừa hoàn tác.
+- **Quy tắc riêng** nhận một hoặc hai từ, mỗi từ tối đa 32 chữ cái, cách nhau bằng một dấu cách. Nhập `ko` và `không` rồi chọn **Thêm** hoặc **Lưu**. Nội dung thay thế dài tối đa 64 ký tự, có thể dùng chữ cái, khoảng trắng, dấu nháy đơn và gạch nối. Lưu quy tắc sẽ bật tự sửa. Chọn **Sửa** trên Mac hoặc chọn dòng tương ứng trên Windows để chỉnh sửa, sau đó **Lưu**. Chọn **Xoá** để gỡ quy tắc. Tắt tự sửa vẫn giữ lại danh sách.
+- Khi có nhiều quy tắc cùng khớp, tKey ưu tiên gõ tắt đang bật, rồi đến quy tắc riêng, sau cùng là danh sách có sẵn. Trong cùng danh sách, cụm hai từ được ưu tiên. Quy tắc riêng được lưu cục bộ. Phần tự sửa chỉ theo dõi tối đa hai từ ngắn và một lần hoàn tác trong bộ nhớ.
 
 ### Ứng dụng loại trừ
 
@@ -184,7 +203,7 @@ python3 scripts/package.py
 
 ```sh
 swiftc scripts/sign-update.swift -o build/tKey-sign
-version=0.3.0
+version=0.3.1
 ./build/tKey-sign "dist/$version/tKey-$version-macOS.pkg" dist/"$version"/tKey-"$version"-Windows-{x64,x86,arm64}.zip
 ```
 

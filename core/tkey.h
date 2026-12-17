@@ -17,7 +17,8 @@ enum { TK_CONSUMED = -1, TK_DELETE = -2, TK_RESTORE = 0x110000, TK_BYPASS = 0x11
 void tk_configure(bool vni, bool modern, bool literal_address);
 void tk_options(bool free_marking, bool expand);
 bool tk_add(const char *key, const char *value);
-// flags: 1 restore, 2 relaxed, 4 English, 8 case-sensitive, 16 punctuation
+bool tk_rule(const char *key,const char *value,bool install);
+// flags: 1 restore, 2 relaxed, 4 English, 8 case-sensitive, 16 punctuation, 32 capitalize, 64 autocorrect
 bool tk_features(size_t method, size_t encoding, uint32_t flags, const char *map);
 void tk_suppress_expansion(void);
 bool tk_validate(const char *key,const char *value);

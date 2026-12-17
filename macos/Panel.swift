@@ -4,24 +4,28 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SectionID: Int, CaseIterable {
-  case home, method, encoding, shortcuts, apps, advanced, about
+  case home, method, encoding, shortcuts, apps, writing, advanced, about
 
   var title: String {
-    ["Tổng quan", "Kiểu gõ", "Bảng mã", "Phím tắt", "Ứng dụng loại trừ", "Nâng cao", "Giới thiệu"][
+    [
+      "Tổng quan", "Kiểu gõ", "Bảng mã", "Phím tắt", "Ứng dụng loại trừ", "Chính tả", "Nâng cao",
+      "Giới thiệu",
+    ][
       rawValue]
   }
   var subtitle: String {
     [
       "Trạng thái bộ gõ và các thiết lập thường dùng", "Chọn cách bạn nhập dấu tiếng Việt",
       "Bảng mã đầu ra và ký tự tiếng Việt", "Điều khiển bộ gõ mà không cần rời bàn phím",
-      "Quyết định bộ gõ hoạt động ở đâu", "Giao diện, khởi động và tương thích",
+      "Quyết định bộ gõ hoạt động ở đâu", "Viết hoa và sửa lỗi khi gõ tiếng Việt hoặc tiếng Anh",
+      "Giao diện, khởi động và tương thích",
       "Thông tin phiên bản và giấy phép",
     ][rawValue]
   }
   var icon: String {
     [
       "house", "keyboard", "chevron.left.forwardslash.chevron.right", "command", "rectangle.slash",
-      "slider.horizontal.3", "info.circle",
+      "textformat.abc", "slider.horizontal.3", "info.circle",
     ][rawValue]
   }
   func matches(_ query: String) -> Bool {
@@ -31,6 +35,7 @@ enum SectionID: Int, CaseIterable {
       "unicode dựng sẵn tổ hợp tcvn3 vni windows viqr chuyển mã clipboard tệp",
       "ctrl shift alt option chuyển chế độ âm thanh",
       "ghi nhớ danh sách chỉ bật chương trình loại trừ",
+      "viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace",
       "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập trợ năng",
       "tkey phiên bản giấy phép thoát cập nhật github",
     ]
@@ -142,6 +147,7 @@ struct Panel: View {
             case .encoding: encoding
             case .shortcuts: shortcuts
             case .apps: applications
+            case .writing: writing
             case .advanced: advanced
             case .about: about
             }
@@ -341,7 +347,9 @@ struct Panel: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private func result(_ raw: String) -> String {
-    if !s.enabled && !(s.englishMacros && s.expand) { return raw }
+    if !s.enabled && !s.autocorrect && !s.capitalize && !(s.englishMacros && s.expand) {
+      return raw
+    }
     var output = [UInt16](repeating: 0, count: 256)
     let size = tk_preview(raw, &output, output.count)
     if size > output.count {
@@ -382,7 +390,9 @@ struct Panel: View {
       Text(
         s.enabled
           ? "Bộ gõ đang bật. Chuỗi phím được đổi thành tiếng Việt có dấu."
-          : "Ở chế độ English, tKey giữ nguyên các phím bạn gõ."
+          : s.capitalize || s.autocorrect
+            ? "Chế độ English vẫn áp dụng các tuỳ chọn trong mục Chính tả."
+            : "Chế độ English đang bật."
       )
       .font(.system(size: 12)).foregroundColor(p.muted)
     }.padding(.vertical, 19).padding(.horizontal, 24).tile(p)
@@ -846,6 +856,103 @@ struct Panel: View {
       }.tile(p).onAppear(perform: readApps)
     }
   }
+  @State private var typo = ""
+  @State private var replacement = ""
+  @State private var ruleError = ""
+  @State private var editingRule: String?
+
+  private func clearRule() {
+    typo = ""
+    replacement = ""
+    ruleError = ""
+    editingRule = nil
+  }
+  private func saveRule() {
+    let key = typo.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping
+      .lowercased()
+    let fixed = replacement.trimmingCharacters(in: .whitespaces)
+      .precomposedStringWithCanonicalMapping
+    guard !key.contains("\0"), !fixed.contains("\0"), tk_rule(key, fixed, false) else {
+      ruleError =
+        "Nhập một hoặc hai từ, mỗi từ tối đa 32 chữ cái. Nội dung thay thế phải khác và dài tối đa 64 ký tự."
+      return
+    }
+    var updated = s.rules
+    if let old = editingRule, old != key {
+      guard updated[key] == nil else {
+        ruleError = "Đã có quy tắc cho từ này."
+        return
+      }
+      updated.removeValue(forKey: old)
+    }
+    updated[key] = fixed
+    s.rules = updated
+    s.autocorrect = true
+    clearRule()
+  }
+  private func ruleField(_ name: String, _ binding: Binding<String>) -> some View {
+    ZStack(alignment: .leading) {
+      ExpansionEditor(text: binding, enabled: s.enabled, label: name, save: saveRule).frame(
+        height: 19)
+      if binding.wrappedValue.isEmpty {
+        Text(name).foregroundColor(p.muted).allowsHitTesting(false)
+      }
+    }.padding(.horizontal, 10).frame(height: 34).clipped()
+      .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(p.edge))
+  }
+  private var writing: some View {
+    Group {
+      VStack(spacing: 0) {
+        row("Viết hoa sau dấu chấm", "Viết hoa chữ đầu tiên sau dấu chấm và khoảng trắng") {
+          Toggle("Viết hoa sau dấu chấm", isOn: $s.capitalize)
+        }
+        divider
+        row(
+          "Tự sửa chính tả",
+          "Sửa lỗi phổ biến và áp dụng quy tắc riêng. Nhấn Backspace ngay để hoàn tác."
+        ) {
+          Toggle("Tự sửa chính tả", isOn: $s.autocorrect)
+        }
+      }.tile(p)
+      VStack(alignment: .leading, spacing: 14) {
+        Text("Quy tắc riêng (\(s.rules.count))").fontWeight(.semibold)
+        Text("Nhập một hoặc hai từ. Quy tắc riêng được ưu tiên và lưu trên máy này.")
+          .foregroundColor(p.muted)
+        HStack(spacing: 10) {
+          ruleField("Khi gõ, ví dụ ko", $typo)
+          Image(systemName: "arrow.right").foregroundColor(p.tint)
+          ruleField("Thay bằng, ví dụ không", $replacement)
+          if editingRule != nil { Button("Huỷ", action: clearRule) }
+          Button(
+            editingRule != nil || s.rules[typo.lowercased()] != nil ? "Lưu" : "Thêm",
+            action: saveRule
+          ).buttonStyle(PrimaryButton(color: p.accent))
+        }
+        if !ruleError.isEmpty { Text(ruleError).foregroundColor(p.tint).font(.caption) }
+        Text("Lưu quy tắc sẽ bật tự sửa chính tả.").font(.caption).foregroundColor(p.muted)
+        ForEach(s.rules.keys.sorted(), id: \.self) { k in
+          divider
+          HStack(spacing: 14) {
+            Text(k).fontWeight(.semibold).foregroundColor(p.tint).frame(
+              maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "arrow.right").foregroundColor(p.muted)
+            Text(s.rules[k] ?? "").frame(maxWidth: .infinity, alignment: .leading)
+            Button("Sửa") {
+              clearRule()
+              editingRule = k
+              typo = k
+              replacement = s.rules[k] ?? ""
+            }
+            Button("Xoá") {
+              s.rules.removeValue(forKey: k)
+              if editingRule == k { clearRule() }
+            }
+          }
+        }
+      }.padding(20).tile(p)
+    }
+  }
+
   private var advanced: some View {
     Group {
       row("Giao diện", "Chọn chế độ hiển thị của tKey") {

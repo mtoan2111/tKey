@@ -41,6 +41,9 @@ final class Settings: ObservableObject {
   @Published var method = 0 { didSet { apply() } }
   @Published var encoding = 0 { didSet { apply() } }
   @Published var keymap = "" { didSet { apply() } }
+  @Published var capitalize = false { didSet { apply() } }
+  @Published var autocorrect = false { didSet { apply() } }
+  @Published var rules: [String: String] = [:] { didSet { apply() } }
   @Published var restore = false { didSet { apply() } }
   @Published var spelling = true { didSet { apply() } }
   @Published var englishMacros = false { didSet { apply() } }
@@ -91,6 +94,9 @@ final class Settings: ObservableObject {
     remember = prefs.bool(forKey: "remember")
     states = prefs.dictionary(forKey: "appModes") as? [String: Bool] ?? [:]
     spelling = prefs.bool(forKey: "spelling")
+    capitalize = prefs.bool(forKey: "capitalize")
+    autocorrect = prefs.bool(forKey: "autocorrect")
+    rules = prefs.dictionary(forKey: "rules") as? [String: String] ?? [:]
     restore = prefs.bool(forKey: "restore")
     exact = prefs.bool(forKey: "exact")
     englishMacros = prefs.bool(forKey: "englishMacros")
@@ -165,6 +171,7 @@ final class Settings: ObservableObject {
   func apply() {
     guard !loading else { return }
     for (key, value) in [
+      "capitalize": capitalize, "autocorrect": autocorrect,
       "enabled": fallback, "sound": sound, "remember": remember, "restore": restore,
       "spelling": spelling, "englishMacros": englishMacros, "exact": exact,
       "punctuation": punctuation, "extended": extended, "modern": modern, "literal": literal,
@@ -177,21 +184,26 @@ final class Settings: ObservableObject {
     prefs.set(keymap, forKey: "keymap")
     prefs.set(encoding, forKey: "encoding")
     prefs.set(hot, forKey: "hot")
+    prefs.set(rules, forKey: "rules")
     prefs.set(pairs, forKey: "pairs")
     prefs.set(excluded, forKey: "excludedApps")
     prefs.set(allowOnly, forKey: "allowOnly")
     input.allowOnly = allowOnly
     input.excluded = Set(excluded.keys)
     input.hot = hot
-    input.enabled = enabled || (englishMacros && expand && !pairs.isEmpty)
+    input.enabled =
+      enabled || capitalize || autocorrect || (englishMacros && expand && !pairs.isEmpty)
     input.vietnamese = enabled
     input.extended = extended
     tk_configure(false, modern, literal)
     tk_options(free, expand && (enabled || englishMacros))
-    let flags: UInt32 =
+    var flags: UInt32 =
       (restore ? 1 : 0) | (spelling ? 0 : 2) | (enabled ? 0 : 4) | (exact ? 8 : 0)
       | (punctuation ? 16 : 0)
+    if capitalize { flags |= 32 }
+    if autocorrect { flags |= 64 }
     _ = tk_features(method, encoding, flags, keymap)
+    for (key, value) in rules { _ = tk_rule(key, value, true) }
     for k in pairs.keys.sorted() { _ = tk_add(k, pairs[k]!) }
     refresh()
   }
@@ -260,6 +272,7 @@ final class Editor: NSTextView {
     if range.length != 0 { tk_reset() }
     var buf = [UInt16](repeating: 0, count: Int(TK_CAPACITY))
     var erase: Int32 = 0
+    if onReturn != nil { tk_suppress_expansion() }
     let n = tk_key(event.keyCode == 51 ? 8 : UInt32(unit), false, false, &erase, &buf)
     if n == TK_CONSUMED { return }
     if (n > 0 || n == TK_DELETE) && range.location >= Int(erase) && range.location != NSNotFound {
@@ -293,6 +306,7 @@ extension Color {
 struct ExpansionEditor: NSViewRepresentable {
   @Binding var text: String
   var enabled: Bool
+  var label = "Nội dung thay thế"
   var save: () -> Void
   func makeNSView(context: Context) -> Editor {
     let v = Editor()
@@ -305,7 +319,7 @@ struct ExpansionEditor: NSViewRepresentable {
     v.isHorizontallyResizable = true
     v.textContainer?.widthTracksTextView = false
     v.textContainer?.containerSize = NSSize(width: 2000, height: 24)
-    v.setAccessibilityLabel("Nội dung thay thế")
+    v.setAccessibilityLabel(label)
     v.emptyChanged = { [weak v] _ in text = v?.string ?? "" }
     return v
   }

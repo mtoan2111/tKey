@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#[cfg(any(windows, test))]
+#[path = "../windows/admin_policy.rs"]
+mod admin_policy;
 pub mod codec;
 mod method;
 use engine::CAPACITY;
@@ -7,6 +10,7 @@ mod engine;
 mod update;
 #[cfg(any(windows, test))]
 mod win_package;
+mod writing;
 pub use engine::Engine;
 use std::{
     cell::{Cell, RefCell},
@@ -204,6 +208,23 @@ pub unsafe extern "C" fn tk_add(key: *const c_char, value: *const c_char) -> boo
         return false;
     };
     INPUT.with_borrow_mut(|e| e.add(k, v))
+}
+
+/// # Safety
+/// Both strings must be NUL-terminated. Pass false to validate without installing.
+#[no_mangle]
+pub unsafe extern "C" fn tk_rule(key: *const c_char, value: *const c_char, install: bool) -> bool {
+    if key.is_null() || value.is_null() {
+        return false;
+    }
+    let (Ok(k), Ok(v)) = (CStr::from_ptr(key).to_str(), CStr::from_ptr(value).to_str()) else {
+        return false;
+    };
+    if install {
+        INPUT.with_borrow_mut(|e| e.add_rule(k, v))
+    } else {
+        writing::valid(k, v)
+    }
 }
 
 /// # Safety

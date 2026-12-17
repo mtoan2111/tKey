@@ -256,7 +256,11 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         return true;
     }
     let special = extra && prefs.enabled;
-    if !prefs.enabled && !(prefs.expand && prefs.english_macros) {
+    if !(prefs.enabled
+        || prefs.autocorrect
+        || prefs.capitalize
+        || prefs.expand && prefs.english_macros)
+    {
         crate::tk_reset();
         return false;
     }
@@ -278,10 +282,13 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         crate::tk_reset();
         return false;
     }
-    // The sample is converted by the isolated preview engine. Only macro values use live input.
-    if active == WINDOW.get() && GetFocus() != child(VALUE) {
-        crate::tk_reset();
-        return false;
+    // Allow Vietnamese composition in rule fields without rewriting the rule itself.
+    if active == WINDOW.get() {
+        if !prefs.enabled || ![VALUE, TYPO, FIX].iter().any(|&id| GetFocus() == child(id)) {
+            crate::tk_reset();
+            return false;
+        }
+        crate::tk_suppress_expansion();
     }
     if vk == VK_SPACE && crate::tk_plain_space() {
         return false;

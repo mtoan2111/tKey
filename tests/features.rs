@@ -161,3 +161,113 @@ fn bounded_edits() {
         }
     }
 }
+
+#[test]
+fn sentence_initials() {
+    let vi = engine(0, 0, 32);
+    assert_eq!(
+        run(&vi, "xin chaof.  dduowngf ddi. aasm. oong. ư. w. "),
+        "xin chào.  Đường đi. Ấm. Ông. Ư. Ư. "
+    );
+    assert_eq!(run(&engine(1, 0, 32), "ok. d9a1ng"), "ok. Đáng");
+    assert_eq!(
+        run(
+            &engine(0, 0, 36),
+            r#"ok.  "hello". dr. james. 3.14 x.y. hi"#
+        ),
+        r#"ok.  "Hello". Dr. james. 3.14 x.y. Hi"#
+    );
+    assert_eq!(run(&engine(0, 0, 0), "xin. chaof"), "xin. chào");
+    assert_eq!(run(&engine(0, 0, 33), "ok. windows "), "ok. Windows ");
+}
+#[test]
+fn bilingual_spelling() {
+    let vi = engine(0, 0, 64);
+    assert_eq!(
+        run(&vi, "chinhr suwax uoongs suwax chia sex boor xung "),
+        "chỉnh sửa uống sữa chia sẻ bổ sung "
+    );
+    assert_eq!(run(&engine(1, 0, 64), "chi3nh su74a "), "chỉnh sửa ");
+    assert_eq!(run(&vi, "teh khachsf khafch "), "the khàch khàch ");
+    assert_eq!(
+        run(&engine(0, 0, 100), "teh. teh.com teh. next"),
+        "the. Teh.com the. Next"
+    );
+    assert_eq!(run(&engine(0, 0, 68), "teh. \x08 "), "teh. ");
+    let en = engine(0, 0, 68);
+    assert_eq!(
+        run(&en, "teh Teh, thier? recieve! TEH tEh "),
+        "the The, their? receive! TEH tEh "
+    );
+    assert_eq!(
+        run(&en, "a_teh foo@teh x.teh teh.net 123teh teh"),
+        "a_teh foo@teh x.teh teh.net 123teh teh"
+    );
+    assert_eq!(run(&engine(0, 0, 4), "teh "), "teh ");
+    assert_eq!(run(&engine(0, 0, 100), "hi. teh wierd "), "hi. The weird ");
+}
+#[test]
+fn personal_rules_and_undo() {
+    let mut e = engine(0, 0, 100);
+    for (k, v) in [
+        ("", "a"),
+        ("one two three", "a"),
+        ("ok", "ok"),
+        ("teh", "a\nb"),
+        ("a  b", "abc"),
+        ("hi", ""),
+    ] {
+        assert!(!e.add_rule(k, v));
+    }
+    assert!(e.add_rule("ko", "không"));
+    assert!(e.add_rule("teh", "technology"));
+    assert!(e.add_rule("xin chao", "xin chào"));
+    assert_eq!(
+        run(&e, "hi. ko teh xin chao "),
+        "hi. Không technology xin chào "
+    );
+    assert_eq!(run(&e, "teh \x08 "), "teh ");
+    assert_eq!(run(&e, "xin chao,\x08 "), "xin chao ");
+    assert_eq!(run(&e, "hi. ko \x08 "), "hi. Ko ");
+    for c in "ko".chars() {
+        assert!(e.key(c as u32, false, false).is_none());
+    }
+    assert!(!e.plain_space());
+    assert_eq!(e.key(32, false, false).unwrap().erase, 2);
+    assert!(e.plain_space());
+    assert!(e.key(8, false, false).is_none());
+    assert_eq!(run(&engine(0, 0, 64), "chinhr suwax \x08 "), "chỉnh sữa ");
+    for encoding in 0..codec::COUNT {
+        let e = engine(0, encoding, 64);
+        assert_eq!(
+            run(&e, "chinhr suwax "),
+            codec::encode("chỉnh sửa ", encoding)
+        );
+        assert_eq!(
+            run(&e, "chinhr suwax \x08"),
+            codec::encode("chỉnh sữa", encoding)
+        );
+    }
+}
+#[test]
+fn spelling_boundaries() {
+    let mut e = engine(0, 0, 100);
+    for (address, secure) in [(true, false), (false, true)] {
+        for c in "teh. teh ".chars() {
+            assert!(e.key(c as u32, address, secure).is_none());
+        }
+    }
+    e.reset();
+    for c in "teh ".chars() {
+        e.suppress_expansion();
+        assert!(e.key(c as u32, false, false).is_none());
+    }
+    for c in "teh ".chars() {
+        e.key(c as u32, false, false);
+    }
+    e.reset();
+    assert!(e.key(8, false, false).is_none());
+    e.options(true, true);
+    assert!(e.add("teh", "macro"));
+    assert_eq!(run(&e, "teh "), "macro ");
+}

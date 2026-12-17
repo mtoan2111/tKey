@@ -21,6 +21,8 @@ use windows_sys::{
         },
     },
 };
+#[path = "admin.rs"]
+mod admin;
 #[path = "tools.rs"]
 mod tools;
 const EXTRA: u32 = WM_APP + 4;
@@ -68,6 +70,15 @@ const DEST: usize = 154;
 const CLIP: usize = 155;
 const CONVERT: usize = 156;
 const FORGET: usize = 157;
+const ADMIN: usize = 158;
+const CAPITALIZE: usize = 159;
+const AUTOCORRECT: usize = 160;
+const TYPO: usize = 161;
+const FIX: usize = 162;
+const SAVE_RULE: usize = 163;
+const RULE_LIST: usize = 164;
+const DELETE_RULE: usize = 165;
+const NEW_RULE: usize = 166;
 const LOCATION: usize = 104;
 const MODERN: usize = 105;
 const HIDE: usize = 106;
@@ -83,6 +94,8 @@ struct Prefs {
     encoding: usize,
     spell: bool,
     restore: bool,
+    capitalize: bool,
+    autocorrect: bool,
     sound: bool,
     remember: bool,
     extended: bool,
@@ -122,6 +135,7 @@ const HOTKEYS: [(&str, u16, bool, bool, bool); 7] = [
 ];
 thread_local! {
     static AUTOSTART:Cell<bool>=const{Cell::new(false)};
+    static RULES:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static PAIRS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static EXCLUDED:RefCell<Vec<String>>=const{RefCell::new(Vec::new())};
     static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};
@@ -223,7 +237,10 @@ unsafe fn activate(name: String) {
     if next != p.enabled {
         p.enabled = next;
         PREFS.set(p);
-        crate::tk_english(!next);
+        crate::INPUT.with_borrow_mut(|e| {
+            e.english(!next);
+            e.set_expansion(p.expand && (next || p.english_macros))
+        });
         PostMessageW(WINDOW.get(), UPDATE_TRAY, 1, 0);
     }
 }
@@ -277,12 +294,14 @@ unsafe fn apply(p: Prefs) {
         show_sample();
     }
     crate::tk_configure(false, p.modern, p.literal);
-    crate::tk_options(p.free, p.expand);
+    crate::tk_options(p.free, p.expand && (p.enabled || p.english_macros));
     let flags = p.restore as u32
         | (!p.spell as u32) << 1
         | (!p.enabled as u32) << 2
         | (p.exact as u32) << 3
-        | (p.punctuation as u32) << 4;
+        | (p.punctuation as u32) << 4
+        | (p.capitalize as u32) << 5
+        | (p.autocorrect as u32) << 6;
     KEYMAP.with_borrow(|map| {
         crate::INPUT.with_borrow_mut(|e| e.configure(p.method, p.encoding, flags, map))
     });
@@ -291,6 +310,13 @@ unsafe fn apply(p: Prefs) {
     }
     write_string(KEY, w!("Method"), &p.method.to_string());
     write_string(KEY, w!("Encoding"), &p.encoding.to_string());
+    RULES.with_borrow(|rules| {
+        crate::INPUT.with_borrow_mut(|e| {
+            for (k, v) in rules {
+                e.add_rule(k, v);
+            }
+        })
+    });
     PAIRS.with_borrow(|pairs| {
         crate::INPUT.with_borrow_mut(|e| {
             for (k, v) in pairs {
@@ -305,6 +331,8 @@ unsafe fn apply(p: Prefs) {
         ("Sound", p.sound as u32),
         ("Remember", p.remember as u32),
         ("Spell", p.spell as u32),
+        ("Capitalize", p.capitalize as u32),
+        ("Autocorrect", p.autocorrect as u32),
         ("Restore", p.restore as u32),
         ("Extended", p.extended as u32),
         ("Exact", p.exact as u32),
@@ -345,6 +373,8 @@ unsafe fn action(id: usize) {
     let hwnd = WINDOW.get();
     let mut p = PREFS.get();
     match id {
+        ADMIN => return admin::change(true, false),
+        QUIT if admin::pending() => return message("Hãy chờ Windows hoàn tất yêu cầu đổi quyền."),
         CHECK_UPDATE => return updater::check(true),
         AUTO_CHECK | PRELOAD => {
             let (name, value) = if id == AUTO_CHECK {
@@ -394,6 +424,42 @@ unsafe fn action(id: usize) {
         }
         MAP => return tools::load_text(true),
         SPELL => p.spell = !p.spell,
+        CAPITALIZE => p.capitalize = !p.capitalize,
+        AUTOCORRECT => p.autocorrect = !p.autocorrect,
+        NEW_RULE => return clear_rule(),
+        DELETE_RULE | SAVE_RULE => {
+            let mut rules = RULES.with_borrow(Clone::clone);
+            let i = SendMessageW(child(RULE_LIST), LB_GETCURSEL, 0, 0) as usize;
+            if id == DELETE_RULE {
+                if i >= rules.len() {
+                    return;
+                }
+                rules.remove(i);
+            } else {
+                let key = text(TYPO).trim().to_lowercase();
+                let value = text(FIX).trim().to_owned();
+                if !crate::writing::valid(&key, &value) {
+                    return message("Nhập một hoặc hai từ, mỗi từ tối đa 32 chữ cái. Nội dung thay thế phải khác và dài tối đa 64 ký tự.");
+                }
+                if i < rules.len() {
+                    rules.remove(i);
+                    if rules.iter().any(|(k, _)| k == &key) {
+                        return message("Đã có quy tắc cho từ này.");
+                    }
+                }
+                rules.retain(|(k, _)| k != &key);
+                rules.push((key, value));
+                rules.sort();
+                p.autocorrect = true;
+            }
+            let data = serde_json::to_string(&rules).unwrap();
+            if !write_string(KEY, w!("CorrectionRules"), &data) {
+                return message("Không lưu được quy tắc chính tả.");
+            }
+            RULES.replace(rules);
+            sync_rules();
+            clear_rule();
+        }
         RESTORE => p.restore = !p.restore,
         SOUND => p.sound = !p.sound,
         REMEMBER => p.remember = !p.remember,
@@ -733,6 +799,24 @@ unsafe fn save_apps(mut names: Vec<String>) {
     sync_apps();
     redraw();
 }
+unsafe fn clear_rule() {
+    SendMessageW(child(RULE_LIST), LB_SETCURSEL, usize::MAX, 0);
+    SetWindowTextW(child(TYPO), w!(""));
+    SetWindowTextW(child(FIX), w!(""));
+    SetFocus(child(TYPO));
+}
+unsafe fn sync_rules() {
+    let list = child(RULE_LIST);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for (k, v) in RULES.with_borrow(Clone::clone) {
+        SendMessageW(
+            list,
+            LB_ADDSTRING,
+            0,
+            wide(&format!("{k}   →   {v}")).as_ptr() as isize,
+        );
+    }
+}
 unsafe fn show_pairs() {
     let visible = PAGE.get() == 1 && PAIRS.with_borrow(|items| !items.is_empty());
     for id in [LIST, REMOVE] {
@@ -892,11 +976,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 InvalidateRect(child(SAMPLE_BUTTON), null(), 0);
                 return 0;
             }
-            if (matches!(id, EDIT | ABBR | VALUE | SEARCH)
+            if (matches!(id, EDIT | ABBR | VALUE | TYPO | FIX | SEARCH)
                 && matches!(event, EN_SETFOCUS | EN_KILLFOCUS))
                 || (id == LIST && matches!(event, LBN_SETFOCUS | LBN_KILLFOCUS))
             {
+                crate::tk_reset();
                 InvalidateRect(hwnd, null(), 0);
+            } else if id == RULE_LIST && event == LBN_SELCHANGE {
+                let i = SendMessageW(child(RULE_LIST), LB_GETCURSEL, 0, 0) as usize;
+                if let Some((k, v)) = RULES.with_borrow(|rules| rules.get(i).cloned()) {
+                    SetWindowTextW(child(TYPO), wide(&k).as_ptr());
+                    SetWindowTextW(child(FIX), wide(&v).as_ptr());
+                }
             } else if id == LIST && event == LBN_SELCHANGE {
                 let index = SendMessageW(child(LIST), LB_GETCURSEL, 0, 0) as usize;
                 if let Some((k, v)) = PAIRS.with_borrow(|p| p.get(index).cloned()) {
@@ -907,6 +998,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 action(id);
             }
         }
+        WM_TIMER if wp == admin::POLL => admin::poll(),
         WM_TIMER if wp == updater::DAILY => updater::check(false),
         WM_TIMER if wp == updater::POLL => updater::poll(),
         TOGGLE => action(MODE),
@@ -1008,6 +1100,11 @@ unsafe fn setup(p: Prefs) {
             .min(2),
     );
     setup_panel();
+    let mut rules: Vec<(String, String)> =
+        serde_json::from_str(&read_string(KEY, w!("CorrectionRules"))).unwrap_or_default();
+    rules.retain(|(k, v)| crate::writing::valid(k, v));
+    RULES.replace(rules);
+    sync_rules();
     let dict = read_string(KEY, w!("Pairs"));
     PAIRS.with_borrow_mut(|items| {
         for line in dict.lines() {
@@ -1031,6 +1128,16 @@ unsafe fn setup(p: Prefs) {
     go(0);
     update_theme();
 }
+unsafe fn wait_for_previous() -> bool {
+    for _ in 0..150 {
+        if FindWindowW(CLASS, null()).is_null() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
+
 #[no_mangle]
 pub unsafe extern "system" fn WinMain(
     instance: HINSTANCE,
@@ -1038,7 +1145,13 @@ pub unsafe extern "system" fn WinMain(
     _: *mut u8,
     _: i32,
 ) -> i32 {
-    updater::wait_for_previous();
+    let login = std::env::args_os().any(|arg| arg == "--login");
+    let Ok(switched) = admin::initialize() else {
+        return 1;
+    };
+    if std::env::args_os().any(|arg| arg == "--after-update") {
+        wait_for_previous();
+    }
     let other = FindWindowW(CLASS, null());
     if !other.is_null() {
         show(other);
@@ -1138,6 +1251,8 @@ pub unsafe extern "system" fn WinMain(
         sound: load("Sound", true),
         remember: load("Remember", false),
         spell: load("Spell", true),
+        capitalize: load("Capitalize", false),
+        autocorrect: load("Autocorrect", false),
         restore: load("Restore", false),
         extended: load("Extended", false),
         exact: load("Exact", false),
@@ -1156,8 +1271,14 @@ pub unsafe extern "system" fn WinMain(
         DestroyWindow(hwnd);
         return 1;
     };
-    if !std::env::args_os().any(|a| a == "--login") {
+    if switched && !login {
+        go(5);
+    }
+    if !login {
         show(hwnd);
+    }
+    if !switched {
+        admin::change(false, login);
     }
     SetTimer(hwnd, updater::DAILY, 1800000, None);
     updater::check(false);

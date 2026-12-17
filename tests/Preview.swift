@@ -135,6 +135,16 @@ func preview() {
   settings.remember = false
   settings.enabled = true
   print("Per-app mode, persistence and two sound samples passed")
+  precondition(!settings.autocorrect && !settings.capitalize)
+  settings.capitalize = true
+  settings.autocorrect = true
+  settings.rules = ["ko": "không", "chỉnh sữa": "chỉnh sửa"]
+  let writing = Settings(prefs: prefs)
+  precondition(writing.autocorrect && writing.capitalize && writing.rules == settings.rules)
+  precondition(SectionID.writing.matches("viet hoa"))
+  var output = [UInt16](repeating: 0, count: 64)
+  let count = tk_preview("ok. ko ", &output, output.count)
+  precondition(String(decoding: output.prefix(count), as: UTF16.self) == "ok. Không ")
   settings.status = .ready
   let screens = SectionID.allCases.map { ($0, true, "page-\($0.rawValue)", 1) }
   for (page, enabled, file, theme) in screens + [
@@ -146,7 +156,7 @@ func preview() {
     settings.enabled = enabled
     settings.hot = 0
     let host = NSHostingView(
-      rootView: Panel(s: settings, version: "0.3.0").frame(width: 1120, height: 740))
+      rootView: Panel(s: settings, version: "0.3.1").frame(width: 1120, height: 740))
     let size = host.fittingSize
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,

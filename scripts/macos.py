@@ -18,7 +18,7 @@ icons(resources)
 with (contents / 'Info.plist').open('wb') as f:
     plistlib.dump(dict(CFBundleExecutable='tKey', CFBundleIdentifier='vn.tkey.input',
         CFBundleName='tKey', CFBundleIconFile='tKey', CFBundlePackageType='APPL',
-        CFBundleShortVersionString=version,CFBundleVersion='18',LSMinimumSystemVersion='13.0',
+        CFBundleShortVersionString=version,CFBundleVersion='19',LSMinimumSystemVersion='13.0',
         LSUIElement=True,NSHighResolutionCapable=True,NSPrincipalClass='NSApplication',
         NSHumanReadableCopyright='tKey • X-UniKey © Phạm Kim Long • GPL v2+'),f)
 binaries = []

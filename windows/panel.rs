@@ -20,7 +20,7 @@ const CHECK_UPDATE: usize = 134;
 const AUTO_CHECK: usize = 135;
 const PRELOAD: usize = 136;
 const NAV: usize = 200;
-const LAST_NAV: usize = NAV + 6;
+const LAST_NAV: usize = NAV + 7;
 const METHOD_LINK: usize = 210;
 const CODE_LINK: usize = 211;
 const APPS_LINK: usize = 212;
@@ -87,7 +87,7 @@ unsafe fn update_theme() {
     redraw();
 }
 
-const PAGES: [(&str, &str, &str, &str); 7] = [
+const PAGES: [(&str, &str, &str, &str); 8] = [
     (
         "Tổng quan",
         "Trạng thái bộ gõ và các thiết lập thường dùng",
@@ -122,7 +122,7 @@ const PAGES: [(&str, &str, &str, &str); 7] = [
         "Nâng cao",
         "Giao diện, khởi động và tương thích",
         "\u{e713}",
-        "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu",
+        "quyền quản trị admin administrator uac game trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu",
     ),
     (
         "Giới thiệu",
@@ -130,6 +130,7 @@ const PAGES: [(&str, &str, &str, &str); 7] = [
         "\u{e946}",
         "tKey phiên bản giấy phép thoát cập nhật github",
     ),
+    ("Chính tả", "Viết hoa và sửa lỗi khi gõ tiếng Việt hoặc tiếng Anh", "\u{e8d2}", "viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace"),
 ];
 // page, control, accessible name, bounds
 const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
@@ -192,6 +193,15 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (5, AUTO, "Theo máy", 744, 99, 116, 34),
     (5, LIGHT, "Sáng", 862, 99, 102, 34),
     (5, DARK, "Tối", 966, 99, 102, 34),
+    (7, CAPITALIZE, "Viết hoa sau dấu chấm", 281, 88, 806, 58),
+    (7, AUTOCORRECT, "Tự sửa chính tả", 281, 148, 806, 58),
+    (7, TYPO, "Khi gõ, ví dụ ko", 310, 311, 270, 23),
+    (7, FIX, "Thay bằng, ví dụ không", 615, 311, 338, 23),
+    (7, SAVE_RULE, "Lưu", 978, 303, 90, 36),
+    (7, RULE_LIST, "Quy tắc riêng", 300, 390, 663, 260),
+    (7, DELETE_RULE, "Xoá", 978, 444, 90, 36),
+    (7, NEW_RULE, "Tạo mới", 978, 390, 90, 36),
+    (5, ADMIN, "Chạy với quyền quản trị", 281, 560, 806, 58),
     (5, LOGIN, "Khởi động cùng Windows", 281, 160, 806, 58),
     (
         5,
@@ -224,7 +234,7 @@ unsafe fn setup_panel() {
     for &(page, id, name, x, y, width, height) in CONTROLS {
         let bounds = rect(x, y, width, height);
         match id {
-            SEARCH | EDIT | ABBR | VALUE => {
+            SEARCH | EDIT | ABBR | VALUE | TYPO | FIX => {
                 control(id, w!("EDIT"), "", ES_AUTOHSCROLL as u32, bounds);
                 SendMessageW(child(id), EM_SETCUEBANNER, 1, wide(name).as_ptr() as isize);
                 SendMessageW(
@@ -234,7 +244,7 @@ unsafe fn setup_panel() {
                     0,
                 );
             }
-            LIST | APP_LIST => {
+            LIST | RULE_LIST | APP_LIST => {
                 control(
                     id,
                     w!("LISTBOX"),
@@ -360,7 +370,8 @@ unsafe fn filter_nav() -> Option<usize> {
     let query = fold(text(SEARCH).trim());
     let mut first = None;
     let mut y = 100;
-    for (i, &(name, sub, _, tags)) in PAGES.iter().enumerate() {
+    for i in [0, 1, 2, 3, 4, 7, 5, 6] {
+        let (name, sub, _, tags) = PAGES[i];
         let button = child(NAV + i);
         if query.is_empty() || fold(&format!("{name} {sub} {tags}")).contains(&query) {
             first.get_or_insert(i);
@@ -397,6 +408,7 @@ unsafe fn panel_key(vk: u16) -> bool {
                 go(i);
             }
         }
+        VK_RETURN if GetFocus() == child(FIX) => action(SAVE_RULE),
         VK_RETURN if GetFocus() == child(VALUE) => action(ADD),
         VK_ESCAPE if !text(SEARCH).is_empty() => {
             SetWindowTextW(child(SEARCH), w!(""));
@@ -530,7 +542,14 @@ unsafe fn paint(dc: HDC) {
                 628,
                 565,
                 32,
-                &format!("tKey đang chạy nền · Phiên bản {VERSION}"),
+                &format!(
+                    "tKey đang chạy nền · Phiên bản {VERSION}{}",
+                    if admin::active() {
+                        " · Quyền quản trị"
+                    } else {
+                        ""
+                    }
+                ),
                 5,
                 c.muted,
             );
@@ -688,6 +707,41 @@ unsafe fn paint(dc: HDC) {
                 c.muted,
             );
         }
+        7 => {
+            tile(86, 122);
+            rule(146);
+            tile(220, 456);
+            let count = RULES.with_borrow(Vec::len);
+            line(
+                300,
+                232,
+                760,
+                30,
+                &format!("Quy tắc riêng ({count})"),
+                1,
+                c.ink,
+            );
+            line(
+                300,
+                263,
+                765,
+                24,
+                "Nhập một hoặc hai từ. Quy tắc riêng được ưu tiên và lưu trên máy này.",
+                0,
+                c.muted,
+            );
+            field(TYPO, 300, 303, 290, 36);
+            field(FIX, 605, 303, 358, 36);
+            line(
+                300,
+                347,
+                760,
+                26,
+                "Chọn một dòng để sửa. Lưu quy tắc sẽ bật tự sửa chính tả.",
+                5,
+                c.muted,
+            );
+        }
         5 => {
             tile(86, 60);
             row(86, "Giao diện", "Chọn chế độ hiển thị của tKey");
@@ -695,6 +749,7 @@ unsafe fn paint(dc: HDC) {
             rule(219);
             tile(292, 62);
             tile(364, 182);
+            tile(558, 62);
             rule(424);
             rule(484);
             row(292, "Gõ tắt", "Quản lý từ viết tắt và nội dung thay thế");
@@ -770,7 +825,7 @@ unsafe fn paint(dc: HDC) {
         card(dc, rect(305, 400, 348, 44), c.field, 5, c.line);
         line(674, 399, 36, 46, "\u{e72a}", 4, c.tint);
         let raw = text(EDIT);
-        let result = if p.enabled || p.expand && p.english_macros {
+        let result = if p.enabled || p.autocorrect || p.capitalize || p.expand && p.english_macros {
             crate::INPUT.with_borrow(|e| String::from_utf16_lossy(&e.preview(&raw)))
         } else {
             raw
@@ -784,7 +839,7 @@ unsafe fn paint(dc: HDC) {
             if p.enabled {
                 "Bộ gõ đang bật. Chuỗi phím được đổi thành tiếng Việt có dấu."
             } else {
-                "Ở chế độ English, tKey giữ nguyên các phím bạn gõ."
+                "Chế độ English vẫn áp dụng các tuỳ chọn trong mục Chính tả."
             },
             5,
             c.muted,
@@ -895,7 +950,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             line(212, 0, 28, 34, "\u{e70d}", 4, c.ink);
         }
         SOUND | SPELL | RESTORE | REMEMBER | EXTENDED | CASE | EN_MACRO | PUNCT | FREE | MODERN
-        | EXPAND | LOGIN | LOCATION | AUTO_CHECK | PRELOAD => {
+        | EXPAND | CAPITALIZE | AUTOCORRECT | ADMIN | LOGIN | LOCATION | AUTO_CHECK | PRELOAD => {
             let (active, note) = match id {
                 SPELL => (p.spell, "Tắt để đặt dấu cả khi âm tiết chưa hợp lệ"),
                 RESTORE => (
@@ -922,6 +977,15 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 FREE => (p.free, "Cho phép nhập dấu sau phụ âm cuối"),
                 MODERN => (p.modern, "Viết hoà, thuý, khoẻ thay cho hòa, thúy, khỏe"),
                 EXPAND => (p.expand, "Nhấn Space sau từ viết tắt để thay thế"),
+                CAPITALIZE => (
+                    p.capitalize,
+                    "Viết hoa chữ đầu tiên sau dấu chấm và khoảng trắng",
+                ),
+                AUTOCORRECT => (
+                    p.autocorrect,
+                    "Sửa lỗi phổ biến và áp dụng quy tắc riêng. Nhấn Backspace ngay để hoàn tác.",
+                ),
+                ADMIN => admin::setting(),
                 LOGIN => (AUTOSTART.get(), "Mở tKey khi đăng nhập máy tính"),
                 _ => (
                     !p.literal,
@@ -993,7 +1057,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
         }
         _ => {
             let active = match id {
-                ADD | EXCLUSIONS | CHECK_UPDATE => true,
+                ADD | SAVE_RULE | EXCLUSIONS | CHECK_UPDATE => true,
                 ALLOW | BLOCK => p.allow_only == (id == ALLOW),
                 AUTO | LIGHT | DARK => id - AUTO == THEME.get(),
                 _ => false,
