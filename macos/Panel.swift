@@ -8,7 +8,7 @@ enum SectionID: Int, CaseIterable {
 
   var title: String {
     [
-      "Tổng quan", "Kiểu gõ", "Bảng mã", "Phím tắt", "Ứng dụng loại trừ", "Chính tả", "Nâng cao",
+      "Tổng quan", "Kiểu gõ", "Bảng mã", "Phím tắt", "Theo ứng dụng", "Chính tả", "Nâng cao",
       "Giới thiệu",
     ][
       rawValue]
@@ -17,14 +17,14 @@ enum SectionID: Int, CaseIterable {
     [
       "Trạng thái bộ gõ và các thiết lập thường dùng", "Chọn cách bạn nhập dấu tiếng Việt",
       "Bảng mã đầu ra và ký tự tiếng Việt", "Điều khiển bộ gõ mà không cần rời bàn phím",
-      "Quyết định bộ gõ hoạt động ở đâu", "Viết hoa và sửa lỗi khi gõ tiếng Việt hoặc tiếng Anh",
+      "Chọn Việt hay Anh cho từng ứng dụng", "Viết hoa và sửa lỗi khi gõ tiếng Việt hoặc tiếng Anh",
       "Giao diện, khởi động và tương thích",
       "Thông tin phiên bản và giấy phép",
     ][rawValue]
   }
   var icon: String {
     [
-      "house", "keyboard", "chevron.left.forwardslash.chevron.right", "command", "rectangle.slash",
+      "house", "keyboard", "chevron.left.forwardslash.chevron.right", "command", "macwindow",
       "textformat.abc", "slider.horizontal.3", "info.circle",
     ][rawValue]
   }
@@ -34,7 +34,7 @@ enum SectionID: Int, CaseIterable {
       "telex simple viqr vni chính tả khôi phục tự định nghĩa dấu tự do gõ tắt viết tắt",
       "unicode dựng sẵn tổ hợp tcvn3 vni windows viqr chuyển mã clipboard tệp",
       "ctrl shift alt option chuyển chế độ âm thanh",
-      "ghi nhớ danh sách chỉ bật chương trình loại trừ",
+      "ứng dụng loại trừ tiếng anh việt ghi nhớ danh sách chương trình",
       "từ điển viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace",
       "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập trợ năng gõ tắt phân biệt hoa thường dấu câu",
       "tkey phiên bản giấy phép thoát cập nhật github",
@@ -203,7 +203,12 @@ private struct Switch: ToggleStyle {
   let p: Palette
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 12) {
-      Text(configuration.isOn ? "Bật" : "Tắt").font(.system(size: 12)).foregroundColor(p.muted)
+      // Both words hold the width, so the row does not shift when switching.
+      ZStack(alignment: .trailing) {
+        Text("Bật").hidden()
+        Text("Tắt").hidden()
+        Text(configuration.isOn ? "Bật" : "Tắt")
+      }.font(.system(size: 12)).foregroundColor(p.muted)
       if #available(macOS 26.0, *) {
         Toggle(isOn: configuration.$isOn) { configuration.label }
           .toggleStyle(.switch).labelsHidden().controlSize(.large).tint(p.accent)
@@ -524,7 +529,7 @@ struct Panel: View {
       HStack(spacing: 12) {
         summary(.method, "Kiểu gõ", method)
         summary(.encoding, "Bảng mã", encodingNames[s.encoding])
-        summary(.apps, s.allowOnly ? "Chỉ áp dụng" : "Loại trừ", "\(s.excluded.count) ứng dụng")
+        summary(.apps, "Theo ứng dụng", "\(s.apps.count) ứng dụng")
       }
       if !s.ready { AccessHelp(s: s).foregroundColor(Color(rgb: 0x72441a)) }
       practice
@@ -839,6 +844,9 @@ struct Panel: View {
       Picker(title, selection: value) {
         ForEach(names.indices, id: \.self) { i in Text(names[i]).tag(i) }
       }.pickerStyle(.inline).labelsHidden()
+        // Menu entries are toggles too: without this the panel's switch style
+        // replaces every name with "Bật" or "Tắt".
+        .toggleStyle(.automatic)
     } label: {
       label()
     }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).accessibilityLabel(title)
@@ -967,15 +975,15 @@ struct Panel: View {
     picker.directoryURL = URL(fileURLWithPath: "/Applications")
     guard picker.runModal() == .OK else { return }
     appError = ""
-    var updated = s.excluded
+    var updated = s.apps
     for url in picker.urls {
       guard let id = Bundle(url: url)?.bundleIdentifier, id != Bundle.main.bundleIdentifier else {
         appError = "Không thể thêm \(url.lastPathComponent) vào danh sách."
         continue
       }
-      updated[id] = url.deletingPathExtension().lastPathComponent
+      if updated[id] == nil { updated[id] = s.preset(url.deletingPathExtension().lastPathComponent) }
     }
-    s.excluded = updated
+    s.apps = updated
   }
 
   private func readApps() {
@@ -998,24 +1006,28 @@ struct Panel: View {
       }
     }.frame(width: size, height: size)
   }
-  @ViewBuilder private func segment(_ names: [String], _ selection: Binding<Int>) -> some View {
+  @ViewBuilder private func segment(
+    _ title: String, _ names: [String], _ selection: Binding<Int>
+  ) -> some View {
     if #available(macOS 26.0, *) {
-      Picker("", selection: selection) {
+      Picker(title, selection: selection) {
         ForEach(names.indices, id: \.self) { i in Text(names[i]).tag(i) }
-      }.pickerStyle(.segmented).labelsHidden().controlSize(.extraLarge).fixedSize()
+      }.pickerStyle(.segmented).labelsHidden().controlSize(.large).fixedSize()
     } else {
-      drawnSegment(names, selection)
+      drawnSegment(title, names, selection)
     }
   }
-  private func drawnSegment(_ names: [String], _ selection: Binding<Int>) -> some View {
+  private func drawnSegment(_ title: String, _ names: [String], _ selection: Binding<Int>)
+    -> some View
+  {
     HStack(spacing: 2) {
       ForEach(names.indices, id: \.self) { i in
         let on = selection.wrappedValue == i
         Button {
           selection.wrappedValue = i
         } label: {
-          Text(names[i]).font(.system(size: 13, weight: on ? .semibold : .regular))
-            .padding(.horizontal, 14).frame(height: 34)
+          Text(names[i]).font(.system(size: 12, weight: on ? .semibold : .regular))
+            .padding(.horizontal, 11).frame(height: 28)
             .foregroundColor(on ? p.tint : p.ink)
             .background {
               if on {
@@ -1026,72 +1038,52 @@ struct Panel: View {
             .contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
       }
-    }.padding(5).background(p.chip, in: Capsule())
+    }.padding(3).background(p.chip, in: Capsule())
       .overlay(Capsule().strokeBorder(p.line)).fixedSize()
+      .accessibilityElement(children: .contain).accessibilityLabel(title)
+  }
+  // Vietnamese, English or whatever tKey is set to.
+  private func modeOf(_ id: String, _ name: String) -> some View {
+    segment(
+      "Chế độ cho " + name, ["Tiếng Việt", "Tiếng Anh", "Theo tKey"],
+      Binding(
+        get: {
+          guard let own = s.apps[id]?.vietnamese else { return 2 }
+          return own ? 0 : 1
+        },
+        set: { s.apps[id]?.vietnamese = $0 == 2 ? nil : $0 == 0 }))
   }
   private var applications: some View {
-    let title =
-      s.allowOnly
-      ? "Chỉ bật bộ gõ ở các ứng dụng trong danh sách"
-      : "Tắt bộ gõ ở các ứng dụng trong danh sách"
-    let note =
-      s.allowOnly
-      ? "Các ứng dụng khác sẽ gõ như bàn phím thường."
-      : "Bộ gõ hoạt động ở mọi nơi, trừ những ứng dụng bên dưới."
-    let mode = segment(
-      ["Tắt ở các ứng dụng này", "Chỉ bật ở các ứng dụng này"],
-      Binding(get: { s.allowOnly ? 1 : 0 }, set: { s.allowOnly = $0 == 1 }))
-    return Group {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 16) {
-          detail(title, note).fixedSize()
-          Spacer(minLength: 0)
-          mode
-        }
-        VStack(alignment: .leading, spacing: 10) {
-          detail(title, note)
-          mode
-        }
-      }.padding(.horizontal, 20).padding(.vertical, 16).frame(minHeight: 78).tile(p)
+    Group {
       VStack(spacing: 0) {
         HStack {
-          Text(
-            (s.allowOnly ? "Ứng dụng được áp dụng" : "Ứng dụng bị loại trừ")
-              + " (\(s.excluded.count))"
-          ).fontWeight(.semibold)
+          Text("Ứng dụng đã chọn (\(s.apps.count))").fontWeight(.semibold)
           Spacer()
           Button(action: chooseApps) { Label("Thêm ứng dụng", systemImage: "plus") }.buttonStyle(
             PillButton(p: p, primary: true))
         }.padding(.horizontal, 20).frame(height: 60)
         if !appError.isEmpty { Text(appError).foregroundColor(p.tint).padding(.bottom, 10) }
         divider
-        if s.excluded.isEmpty {
+        if s.apps.isEmpty {
           VStack(spacing: 6) {
             Text("Chưa có ứng dụng nào").fontWeight(.semibold)
-            Text(
-              s.allowOnly
-                ? "tKey sẽ tắt ở tất cả ứng dụng khác."
-                : "Chọn ứng dụng đang chạy bên dưới hoặc nhấn Thêm ứng dụng."
-            ).font(.system(size: 13)).foregroundColor(p.muted)
+            Text("Mọi ứng dụng đang theo tKey. Thêm ứng dụng để đặt Việt hay Anh riêng.")
+              .font(.system(size: 13)).foregroundColor(p.muted)
           }.padding(28)
           divider
         }
-        ForEach(s.excluded.sorted { $0.value < $1.value }, id: \.key) { item in
+        ForEach(s.apps.sorted { $0.value.name < $1.value.name }, id: \.key) { item in
           HStack(spacing: 14) {
             appIcon(item.key, 32)
-            detail(item.value, item.key)
+            detail(item.value.name, item.key)
             Spacer()
-            Text(s.allowOnly ? "Bật bộ gõ" : "Gõ nguyên văn").font(
-              .system(size: 12, weight: .semibold)
-            )
-            .foregroundColor(p.tint).padding(.vertical, 4).padding(.horizontal, 10).background(
-              p.soft, in: Capsule())
+            modeOf(item.key, item.value.name)
             Button {
-              s.excluded.removeValue(forKey: item.key)
+              s.apps.removeValue(forKey: item.key)
             } label: {
               Image(systemName: "xmark").frame(width: 28, height: 28)
-            }.buttonStyle(.plain).help("Gỡ " + item.value)
-          }.padding(.horizontal, 20).frame(height: 53)
+            }.buttonStyle(.plain).help("Gỡ " + item.value.name)
+          }.padding(.horizontal, 20).frame(minHeight: 53)
           divider
         }
         VStack(alignment: .leading, spacing: 12) {
@@ -1104,10 +1096,10 @@ struct Panel: View {
           }
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10)], spacing: 8) {
             ForEach(
-              running.filter { s.excluded[$0.key] == nil }.sorted { $0.value < $1.value }, id: \.key
+              running.filter { s.apps[$0.key] == nil }.sorted { $0.value < $1.value }, id: \.key
             ) { item in
               Button {
-                s.excluded[item.key] = item.value
+                s.apps[item.key] = s.preset(item.value)
               } label: {
                 HStack {
                   appIcon(item.key, 20)
@@ -1128,6 +1120,9 @@ struct Panel: View {
         Button("Quên lựa chọn") { s.forgetModes() }
         Toggle("Ghi nhớ", isOn: $s.remember)
       }.tile(p)
+      Text(
+        "Ứng dụng khác theo tKey. Lựa chọn áp dụng khi chuyển vào; phím tắt vẫn đổi được tạm thời."
+      ).font(.system(size: 12)).foregroundColor(p.muted).padding(.leading, 5)
     }
   }
   @State private var fields = RuleFields()
@@ -1340,7 +1335,7 @@ struct Panel: View {
       row("Giao diện", "Màu nhấn burgundy giữ nguyên ở cả hai chế độ", height: 74) {
         // Settings stores 0 for the system theme, 1 light and 2 dark.
         segment(
-          ["Sáng", "Tối", "Theo máy"],
+          "Giao diện", ["Sáng", "Tối", "Theo máy"],
           Binding(get: { (s.theme + 2) % 3 }, set: { s.theme = ($0 + 1) % 3 }))
       }.tile(p)
       VStack(spacing: 0) {

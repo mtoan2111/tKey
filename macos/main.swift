@@ -6,6 +6,11 @@ import UniformTypeIdentifiers
 
 let methodNames = ["Telex", "VNI", "Simple Telex", "VIQR", "VIQR*", "Tự định nghĩa"]
 let encodingNames = ["Unicode", "Unicode tổ hợp", "TCVN3", "VNI Windows", "VIQR"]
+// One app's own setting; a nil mode follows tKey.
+struct AppPreset: Codable, Equatable {
+  var name: String
+  var vietnamese: Bool?
+}
 final class Settings: ObservableObject {
   let input = Input()
   let updater: Updater
@@ -14,6 +19,8 @@ final class Settings: ObservableObject {
   private var restoring = false
   private var fallback = true
   private var currentID: String?
+  private var inPanel = false
+  static let ownID = Bundle.main.bundleIdentifier ?? "vn.tkey.mac"
   private var states: [String: Bool] = [:]
   private var sounds: [NSSound?] = [false, true].map { vi in
     var n = 0
@@ -24,9 +31,13 @@ final class Settings: ObservableObject {
     didSet {
       guard !loading else { return }
       if !restoring {
-        if remember, let id = currentID, !input.excludes(id) {
+        if let id = currentID, apps[id]?.vietnamese != nil {
+          // In an app with its own mode, a switch lasts for this visit.
+        } else if remember, let id = currentID {
           states[id] = enabled
           prefs.set(states, forKey: "appModes")
+          // A choice made in tKey's own window is also the new default.
+          if inPanel { fallback = enabled }
         } else {
           fallback = enabled
         }
@@ -70,7 +81,17 @@ final class Settings: ObservableObject {
   @Published var free = true { didSet { apply() } }
   @Published var expand = false { didSet { apply() } }
   @Published var pairs: [String: String] = [:] { didSet { apply() } }
-  @Published var excluded: [String: String] = [:] { didSet { apply() } }
+  @Published var apps: [String: AppPreset] = [:] {
+    didSet {
+      guard !loading else { return }
+      // The app returned to takes its setting afresh.
+      currentID = nil
+      restoring = true
+      enabled = fallback
+      restoring = false
+      apply()
+    }
+  }
   @Published var hot = 0 { didSet { apply() } }
   @Published var login = false
   @Published var loginText = "Tự mở tKey khi đăng nhập"
@@ -82,7 +103,6 @@ final class Settings: ObservableObject {
       refresh()
     }
   }
-  @Published var allowOnly = false { didSet { apply() } }
   @Published var status: InputStatus = .accessibility
   var ready: Bool { status == .ready }
   var refresh: () -> Void = {}
@@ -114,9 +134,8 @@ final class Settings: ObservableObject {
     free = prefs.bool(forKey: "free")
     expand = prefs.bool(forKey: "expand")
     pairs = prefs.dictionary(forKey: "pairs") as? [String: String] ?? [:]
-    excluded = prefs.dictionary(forKey: "excludedApps") as? [String: String] ?? [:]
+    loadApps()
     theme = prefs.integer(forKey: "theme")
-    allowOnly = prefs.bool(forKey: "allowOnly")
     let index = prefs.integer(forKey: "hot")
     hot = hotkeys.indices.contains(index) ? index : 0
     updateLogin()
@@ -135,11 +154,39 @@ final class Settings: ObservableObject {
     loading = false
     apply()
   }
+  private func loadApps() {
+    if let data = prefs.data(forKey: "appPresets"),
+      let saved = try? JSONDecoder().decode([String: AppPreset].self, from: data)
+    {
+      apps = saved
+      return
+    }
+    // A list from before each app had its own mode: it was either the only
+    // place Vietnamese worked, or the places it did not.
+    let allowOnly = prefs.bool(forKey: "allowOnly")
+    let old = prefs.dictionary(forKey: "excludedApps") as? [String: String] ?? [:]
+    apps = old.mapValues { AppPreset(name: $0, vietnamese: allowOnly) }
+    if allowOnly && !old.isEmpty {
+      enabled = false
+      fallback = false
+    }
+  }
+  // An app is usually added to differ from the rest.
+  func preset(_ name: String) -> AppPreset { AppPreset(name: name, vietnamese: !fallback) }
   func activate(_ id: String?) {
-    let target = remember && id != Bundle.main.bundleIdentifier && !input.excludes(id) ? id : nil
+    // tKey's own window shows and changes the mode of the app just left.
+    // Falling back to the default here showed Vietnamese for an app that
+    // remembered English, and choosing it again did not reach that app.
+    inPanel = id == Self.ownID
+    if inPanel && remember, let last = currentID, apps[last]?.vietnamese == nil {
+      refresh()
+      return
+    }
+    let target = inPanel ? nil : id
     if currentID != target {
       currentID = target
-      let next = target.flatMap { states[$0] } ?? fallback
+      let next =
+        target.flatMap { apps[$0]?.vietnamese ?? (remember ? states[$0] : nil) } ?? fallback
       if next != enabled {
         restoring = true
         enabled = next
@@ -193,10 +240,11 @@ final class Settings: ObservableObject {
     prefs.set(hot, forKey: "hot")
     prefs.set(rules, forKey: "rules")
     prefs.set(pairs, forKey: "pairs")
-    prefs.set(excluded, forKey: "excludedApps")
-    prefs.set(allowOnly, forKey: "allowOnly")
-    input.allowOnly = allowOnly
-    input.excluded = Set(excluded.keys)
+    prefs.set(try? JSONEncoder().encode(apps), forKey: "appPresets")
+    // Older versions read a plain list of apps to leave alone.
+    prefs.set(
+      apps.filter { $0.value.vietnamese == false }.mapValues(\.name), forKey: "excludedApps")
+    prefs.set(false, forKey: "allowOnly")
     input.hot = hot
     input.enabled =
       enabled || capitalize || autocorrect || (englishMacros && expand && !pairs.isEmpty)
@@ -498,10 +546,8 @@ final class App: NSObject, NSApplicationDelegate {
         Color(
           rgb: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0x1f1018 : 0xf5dae3))
     }
-    let excluded = settings.input.frontExcluded
-    item.button?.title = settings.ready ? (settings.enabled && !excluded ? "V" : "E") : "tKey !"
-    item.button?.toolTip =
-      excluded ? "tKey • Ứng dụng loại trừ" : "tKey • " + hotkeys[settings.hot].name
+    item.button?.title = settings.ready ? (settings.enabled ? "V" : "E") : "tKey !"
+    item.button?.toolTip = "tKey • " + hotkeys[settings.hot].name
     item.menu?.items[1].title = settings.enabled ? "Tắt tiếng Việt" : "Bật tiếng Việt"
   }
   @objc func showPanel() {

@@ -116,23 +116,11 @@ enum InputStatus: Equatable {
 
 final class Input {
   var hot = 0
-  var excluded: Set<String> = []
-  var allowOnly = false
   var frontChanged: (String?) -> Void = { _ in }
   var command: (Int) -> Void = { _ in }
   var extended = false
   var vietnamese = true
 
-  func excludes(_ id: String?) -> Bool {
-    guard let id else { return allowOnly }
-    if id == Bundle.main.bundleIdentifier { return false }
-    return excluded.contains(id) != allowOnly
-  }
-
-  var frontExcluded: Bool {
-    (allowOnly || !excluded.isEmpty)
-      && excludes(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
-  }
   private var tap: CFMachPort?
   private var source: CFRunLoopSource?
   private var mouseMonitor: Any?
@@ -174,7 +162,7 @@ final class Input {
   // accessibility client asks for the renderer tree. Do this off the tap.
   private func prepareFrontApp() {
     guard tap != nil, enabled, let app = NSWorkspace.shared.frontmostApplication,
-      app.processIdentifier != getpid(), !excludes(app.bundleIdentifier)
+      app.processIdentifier != getpid()
     else { return }
     let pid = app.processIdentifier
     let id = app.bundleIdentifier ?? ""
@@ -579,7 +567,7 @@ final class Input {
     let modifiers = event.flags.intersection([
       .maskCommand, .maskControl, .maskAlternate, .maskShift,
     ])
-    if IsSecureEventInputEnabled() || frontExcluded {
+    if IsSecureEventInputEnabled() {
       reset()
       return false
     }
@@ -619,7 +607,7 @@ final class Input {
     // Do not disturb the local test editor, which shares the thread-local
     // engine. Check Spotlight first because it may be above tKey itself.
     let budget = AXBudget()
-    guard let app = target(budget), !excludes(app.bundleIdentifier) else {
+    guard let app = target(budget) else {
       reset()
       return false
     }

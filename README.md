@@ -71,14 +71,18 @@ Bật **Chính tả → Tự sửa chính tả** để sửa lỗi phổ biến 
 - **Thêm quy tắc riêng** bằng cách nhập `ko` vào ô **Khi gõ**, nhấn Tab, nhập `không` rồi nhấn Enter. Con trỏ trở về ô đầu tiên để bạn nhập tiếp. Lưu quy tắc sẽ bật tự sửa.
 - **Sửa từ điển** bằng cách tìm từ gốc hoặc từ thay thế. Bấm **Sửa** trên Mac hoặc chọn dòng tương ứng trên Windows. Bạn có thể lưu nội dung mới, **Tắt** từng mục hoặc **Khôi phục** bản gốc.
 
-### Chọn ứng dụng dùng tKey
+### Đặt Việt / Anh cho từng ứng dụng
 
-Vào **Ứng dụng loại trừ**, chọn một trong hai chế độ rồi bấm **Thêm ứng dụng**.
+Vào **Theo ứng dụng**, bấm **Thêm ứng dụng** rồi chọn chế độ cho từng ứng dụng.
 
-- **Tắt ở các ứng dụng này** nếu muốn bỏ qua tKey trong một số ứng dụng, chẳng hạn game hoặc trình soạn mã.
-- **Chỉ bật ở các ứng dụng này** nếu chỉ muốn dùng tKey trong những ứng dụng đã chọn. Nếu danh sách trống, tKey sẽ tắt ở mọi ứng dụng.
+- **Tiếng Việt** hoặc **Tiếng Anh**: tKey chuyển sang chế độ đó mỗi khi bạn vào ứng dụng. Phím tắt vẫn đổi được, cho đến khi bạn rời ứng dụng.
+- **Theo tKey**: dùng chế độ chung, giống mọi ứng dụng không có trong danh sách.
 
-Nếu muốn tKey nhớ lần chọn **V** hoặc **E** gần nhất, bật **Ghi nhớ Việt / Anh theo ứng dụng** rồi dùng phím tắt để chọn chế độ trong từng ứng dụng.
+Ứng dụng mới thêm được đặt ngược với chế độ chung hiện tại. Bấm **×** cạnh một ứng dụng để gỡ. Trên Windows, bạn cũng có thể chọn dòng rồi dùng phím ← → hay Space để đổi chế độ, Delete để gỡ; tKey nhận diện theo tên tệp `.exe`.
+
+Nếu muốn tKey nhớ lần chọn **V** hoặc **E** gần nhất ở những ứng dụng không đặt sẵn, bật **Ghi nhớ Việt / Anh theo ứng dụng** rồi dùng phím tắt để chọn chế độ trong từng ứng dụng.
+
+Danh sách từ bản trước được chuyển sang tự động: ứng dụng bị loại trừ thành **Tiếng Anh**; danh sách "chỉ bật" thành **Tiếng Việt**, còn chế độ chung chuyển sang tiếng Anh.
 
 ### Chuyển văn bản cũ sang Unicode
 
@@ -88,7 +92,7 @@ Trong **Bảng mã → Chuyển mã văn bản**, chọn bảng mã gốc ở **
 
 | Hiện tượng | Cách xử lý |
 | --- | --- |
-| Gõ thử được nhưng ứng dụng khác không nhận dấu | Kiểm tra **V** và **Ứng dụng loại trừ**. Trên Mac, kiểm tra quyền **Trợ năng** cho đúng bản tKey đang chạy rồi thoát và mở lại. |
+| Gõ thử được nhưng ứng dụng khác không nhận dấu | Kiểm tra **V** và chế độ của ứng dụng đó trong **Theo ứng dụng**. Trên Mac, kiểm tra quyền **Trợ năng** cho đúng bản tKey đang chạy rồi thoát và mở lại. |
 | Chữ bị lặp hoặc dấu nhảy sai | Kiểm tra nguồn nhập và chỉ để một bộ gõ tiếng Việt hoạt động. |
 | Không gõ được trong game trên Windows | Nếu game chạy với quyền quản trị, thử bật **Nâng cao → Chạy với quyền quản trị** và xác nhận khi Windows hỏi. Tắt lại sau khi chơi. Một số game có thể không nhận chữ do bộ gõ gửi. |
 

@@ -215,14 +215,16 @@ unsafe extern "system" fn hint_proc(
 unsafe fn sync_apps() {
     let list = child(APP_LIST);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
-    for name in EXCLUDED.with_borrow(Clone::clone) {
-        SendMessageW(list, LB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
+    for (name, mode) in PRESETS.with_borrow(Clone::clone) {
+        // The mode is part of the text, so a screen reader hears it.
+        let row = format!("{name}   ·   {}", mode_name(mode));
+        SendMessageW(list, LB_ADDSTRING, 0, wide(&row).as_ptr() as isize);
     }
     show_apps();
 }
 unsafe fn show_apps() {
-    let show = PAGE.get() == 4 && EXCLUDED.with_borrow(|v| !v.is_empty());
-    for id in [APP_LIST, REMOVE_APP] {
+    let show = PAGE.get() == 4 && PRESETS.with_borrow(|apps| !apps.is_empty());
+    for id in [APP_LIST] {
         ShowWindow(child(id), if show { SW_SHOW } else { SW_HIDE });
     }
 }
@@ -593,7 +595,7 @@ unsafe fn control_surfaces(canvas: &mut Canvas, page: usize) {
             ADD | CLIP | EXCLUSIONS | SAVE_RULE | CHECK_UPDATE => {
                 accent_tile(canvas, pill, (8, 18, -8));
             }
-            MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | REMOVE_APP | MACRO_LINK
+            MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | MACRO_LINK
             | LICENSES | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE | SOURCE | DEST | HOTKEY => {
                 chip(canvas, pill, g.edge);
             }
@@ -674,10 +676,8 @@ unsafe fn compose() -> Canvas {
             card_at(canvas, 280, 445, 808, 236);
         }
         4 => {
-            card_at(canvas, 280, 125, 808, 78);
-            tray_box(canvas, 686, 142, 382);
-            card_at(canvas, 280, 215, 808, 357);
-            hairline(canvas, 281, 275, 806);
+            card_at(canvas, 280, 125, 808, 447);
+            hairline(canvas, 281, 185, 806);
             card_at(canvas, 280, 584, 808, 57);
         }
         5 => {
@@ -930,34 +930,17 @@ unsafe fn paint(dc: HDC) {
             }
         }
         4 => {
-            let (title, note) = if p.allow_only {
-                (
-                    "Chỉ bật bộ gõ ở các ứng dụng trong danh sách",
-                    "Các ứng dụng khác sẽ gõ như bàn phím thường.",
-                )
-            } else {
-                (
-                    "Tắt bộ gõ ở các ứng dụng trong danh sách",
-                    "Bộ gõ hoạt động ở mọi nơi, trừ những ứng dụng bên dưới.",
-                )
-            };
-            line(301, 146, 380, 19, title, 5, c.ink);
-            line(301, 167, 380, 16, note, 9, c.muted);
-            let count = EXCLUDED.with_borrow(Vec::len);
-            let heading = if p.allow_only {
-                "Ứng dụng được áp dụng"
-            } else {
-                "Ứng dụng bị loại trừ"
-            };
-            line(301, 237, 500, 19, &format!("{heading} ({count})"), 5, c.ink);
+            let count = PRESETS.with_borrow(|apps| apps.len());
+            let heading = format!("Ứng dụng đã chọn ({count})");
+            line(301, 146, 500, 19, &heading, 5, c.ink);
             if count == 0 {
-                middle(281, 364, 806, 22, "Chưa có ứng dụng nào", 5, c.ink);
+                middle(281, 320, 806, 22, "Chưa có ứng dụng nào", 5, c.ink);
                 middle(
                     281,
-                    390,
+                    346,
                     806,
                     20,
-                    "Chọn ứng dụng đang chạy hoặc tìm tệp .exe trên máy.",
+                    "Mọi ứng dụng đang theo tKey. Thêm ứng dụng để đặt Việt hay Anh riêng.",
                     13,
                     c.muted,
                 );
@@ -967,7 +950,7 @@ unsafe fn paint(dc: HDC) {
                 652,
                 800,
                 18,
-                "tKey nhận diện ứng dụng theo tên tệp .exe và lưu danh sách trên máy này.",
+                "Ứng dụng khác theo tKey. Lựa chọn áp dụng khi chuyển vào; phím tắt vẫn đổi được tạm thời.",
                 9,
                 c.muted,
             );
@@ -1190,12 +1173,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 CODE_LINK => (2, "Bảng mã", ENCODINGS[p.encoding].to_owned()),
                 _ => (
                     4,
-                    if p.allow_only {
-                        "Chỉ áp dụng"
-                    } else {
-                        "Loại trừ"
-                    },
-                    format!("{} ứng dụng", EXCLUDED.with_borrow(Vec::len)),
+                    "Theo ứng dụng",
+                    format!("{} ứng dụng", PRESETS.with_borrow(|apps| apps.len())),
                 ),
             };
             if pressed {
@@ -1299,9 +1278,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                     },
                 ),
             };
-            if pressed {
-                canvas.fill(face(R_INPUT), g.soft.0, g.soft.1);
-            }
+            // The row is the button, but its card keeps one color: only the
+            // switch answers, and the keyboard ring goes around it.
             let top = (h - 28) / 2;
             let track = part(w - 68, top, 48, 28, R_PILL);
             if active {
@@ -1312,7 +1290,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             let knob = part(w - if active { 44 } else { 64 }, top + 4, 20, 20, R_PILL);
             cast(&mut canvas, knob, (1, 3, 0), (0x000000, 0.3));
             canvas.fill(knob, 0xffffff, 1.0);
-            present(item, &mut canvas, face(R_INPUT));
+            present(item, &mut canvas, part(w - 72, top - 4, 56, 36, R_PILL));
             line(20, h / 2 - 17, w - 130, 19, &name, 8, c.ink);
             line(20, h / 2 + 2, w - 130, 16, note, 9, c.muted);
             let state = if active { "Bật" } else { "Tắt" };
@@ -1339,7 +1317,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             present(item, &mut canvas, face(R_PILL));
             center(&name, 15, WHITE);
         }
-        MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | REMOVE_APP | MACRO_LINK | LICENSES
+        MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | MACRO_LINK | LICENSES
         | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE => {
             if pressed {
                 canvas.fill(face(R_PILL), g.soft.0, g.soft.1);
@@ -1347,12 +1325,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             present(item, &mut canvas, face(R_PILL));
             center(&name, 13, c.ink);
         }
-        ALLOW | BLOCK | AUTO | LIGHT | DARK => {
-            let active = if matches!(id, ALLOW | BLOCK) {
-                p.allow_only == (id == ALLOW)
-            } else {
-                id - AUTO == THEME.get()
-            };
+        AUTO | LIGHT | DARK => {
+            let active = id - AUTO == THEME.get();
             let inner = face(R_PILL);
             if active {
                 cast(&mut canvas, inner.inset(1.0), (1, 4, 0), (0x3c0019, 0.22));

@@ -9,10 +9,7 @@ const SEARCH: usize = 121;
 const VI: usize = 122;
 const EN: usize = 123;
 const SAMPLE_BUTTON: usize = 124;
-const BLOCK: usize = 125;
-const ALLOW: usize = 126;
 const APP_LIST: usize = 127;
-const REMOVE_APP: usize = 128;
 const AUTO: usize = 129;
 const LIGHT: usize = 130;
 const DARK: usize = 131;
@@ -58,10 +55,10 @@ const PAGES: [(&str, &str, &str, &str); 8] = [
         "ctrl shift alt chuyển chế độ âm thanh",
     ),
     (
-        "Ứng dụng loại trừ",
-        "Quyết định bộ gõ hoạt động ở đâu",
+        "Theo ứng dụng",
+        "Chọn Việt hay Anh cho từng ứng dụng",
         "\u{e7f4}",
-        "ghi nhớ danh sách chỉ bật chương trình loại trừ exe",
+        "ứng dụng loại trừ tiếng anh việt ghi nhớ danh sách chương trình exe",
     ),
     (
         "Nâng cao",
@@ -84,7 +81,7 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (0, EN, "E · English", 926, 187, 124, 68),
     (0, METHOD_LINK, "Kiểu gõ", 280, 330, 261, 82),
     (0, CODE_LINK, "Bảng mã", 553, 330, 262, 82),
-    (0, APPS_LINK, "Ứng dụng loại trừ", 827, 330, 261, 82),
+    (0, APPS_LINK, "Theo ứng dụng", 827, 330, 261, 82),
     (0, SAMPLE_BUTTON, "Xoá", 946, 436, 122, 30),
     (0, EDIT, "Nhập phím ở đây", 319, 511, 320, 24),
     (1, METHOD_ROW, "Telex", 280, 155, 396, 55),
@@ -126,12 +123,9 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
         55,
     ),
     (3, EXTENDED, "Phím tắt mở rộng", 281, 377, 806, 55),
-    (4, BLOCK, "Tắt ở các ứng dụng này", 691, 147, 175, 34),
-    (4, ALLOW, "Chỉ bật ở các ứng dụng này", 868, 147, 194, 34),
-    (4, EXCLUSIONS, "+  Thêm ứng dụng", 914, 228, 154, 36),
-    (4, APP_LIST, "Danh sách ứng dụng", 281, 276, 806, 212),
+    (4, EXCLUSIONS, "+  Thêm ứng dụng", 914, 138, 154, 36),
+    (4, APP_LIST, "Danh sách ứng dụng", 281, 186, 806, 318),
     (4, FORGET, "Quên lựa chọn", 300, 522, 186, 36),
-    (4, REMOVE_APP, "Gỡ ứng dụng đã chọn", 860, 522, 208, 36),
     (
         4,
         REMEMBER,
