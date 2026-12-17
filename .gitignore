@@ -1,0 +1,13 @@
+/build/
+/dist/
+.DS_Store
+__pycache__/
+/target/
+
+CVS/
+.env
+.env.*
+*.p12
+*.pfx
+*.key
+*.pem

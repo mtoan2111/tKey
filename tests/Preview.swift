@@ -1,0 +1,303 @@
+// Headless rendering of the settings panel and local event test. No tap.
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+func preview() {
+  precondition(InputStatus.assess(trusted: false, keyboard: false, listen: false) == .accessibility)
+  precondition(InputStatus.assess(trusted: true, keyboard: false, listen: false) == .monitoring)
+  precondition(InputStatus.assess(trusted: true, keyboard: false, listen: true) == .unavailable)
+  precondition(InputStatus.assess(trusted: true, keyboard: true, listen: false) == .ready)
+  print("Permission state tests passed")
+  precondition(!Input.canCompose(role: nil, subrole: nil, protectedInput: false))
+  precondition(
+    !Input.canCompose(role: "AXTextField", subrole: "AXSecureTextField", protectedInput: false))
+  precondition(!Input.canCompose(role: "AXTextArea", subrole: nil, protectedInput: true))
+  precondition(Input.canCompose(role: "AXTextArea", subrole: nil, protectedInput: false))
+  precondition(!Input.canCompose(role: "AXWebArea", subrole: nil, protectedInput: false))
+  for role in ["AXWebArea", "AXGroup", "AXLayoutArea"] {
+    precondition(Input.canCompose(role: role, subrole: nil, protectedInput: false, editable: true))
+    precondition(
+      !Input.canCompose(
+        role: role, subrole: "AXSecureTextField",
+        protectedInput: false, editable: true))
+    precondition(!Input.canCompose(role: role, subrole: nil, protectedInput: true, editable: true))
+  }
+  precondition(
+    !Input.canCompose(role: "AXButton", subrole: nil, protectedInput: false, editable: true))
+  precondition(Input.webFlag("com.openai.codex", electron: false) == "AXEnhancedUserInterface")
+  precondition(Input.webFlag("com.microsoft.edgemac", electron: false) == "AXEnhancedUserInterface")
+  precondition(Input.webFlag("com.apple.Safari", electron: false) == nil)
+  precondition(Input.webFlag("org.example.chat", electron: true) == "AXManualAccessibility")
+  let teams = URL(fileURLWithPath: "/Applications/Microsoft Teams.app")
+  let view = teams.appendingPathComponent("Contents/Helpers/Microsoft Teams WebView.app")
+  precondition(TeamsAccessibility.isWebView(view, in: teams))
+  precondition(
+    TeamsAccessibility.isWebView(
+      view.appendingPathComponent(
+        "Contents/Frameworks/Edge.framework/Helpers/Helper.app"), in: teams))
+  precondition(!TeamsAccessibility.isWebView(teams, in: teams))
+  precondition(!TeamsAccessibility.isWebView(URL(fileURLWithPath: view.path + ".other"), in: teams))
+  precondition(
+    !TeamsAccessibility.isWebView(
+      view.appendingPathComponent(
+        "../Unrelated.app"), in: teams))
+  precondition(Input.canCompose(role: "AXTextArea", subrole: nil, protectedInput: false))
+  let element = AXUIElementCreateApplication(getpid())
+  var attempts = 0
+  precondition(
+    AXBudget().query(element) {
+      attempts += 1
+      return attempts == 1 ? .cannotComplete : .success
+    })
+  precondition(attempts == 2)
+  attempts = 0
+  precondition(
+    !AXBudget().query(element) {
+      attempts += 1
+      return .invalidUIElement
+    })
+  precondition(attempts == 1)
+  attempts = 0
+  precondition(
+    AXBudget().query(element, retryMissingFocus: true) {
+      attempts += 1
+      return attempts == 1 ? .noValue : .success
+    })
+  precondition(attempts == 2)
+  attempts = 0
+  precondition(
+    !AXBudget().query(element, retryMissingFocus: true) {
+      attempts += 1
+      return .noValue
+    })
+  precondition(attempts == 2)
+  attempts = 0
+  precondition(
+    !AXBudget().query(element, retryMissingFocus: true) {
+      attempts += 1
+      return .apiDisabled
+    })
+  precondition(attempts == 1)
+  caretTest()
+  print("Field protection, caret, WebView2 and AX retry checks passed")
+  let suite = "vn.tkey.preview." + UUID().uuidString
+  let prefs = UserDefaults(suiteName: suite)!
+  defer { prefs.removePersistentDomain(forName: suite) }
+  let settings = Settings(prefs: prefs)
+  precondition(settings.hot == 0 && hotkeys[0].code == kVK_Space)
+  settings.hot = hotkeys.count - 1
+  let input = settings.input
+  let both: CGEventFlags = [.maskControl, .maskShift]
+  for (ctrl, shift) in [(kVK_Control, kVK_Shift), (kVK_RightControl, kVK_RightShift)] {
+    for extra in [false, true] {
+      precondition(!input.modifierShortcut(.flagsChanged, code: ctrl, flags: .maskControl))
+      precondition(!input.modifierShortcut(.flagsChanged, code: shift, flags: both))
+      if extra {
+        precondition(!input.modifierShortcut(.keyDown, code: kVK_Space, flags: both))
+      }
+      precondition(!input.modifierShortcut(.flagsChanged, code: ctrl, flags: .maskShift))
+      precondition(input.modifierShortcut(.flagsChanged, code: shift, flags: []) == !extra)
+    }
+  }
+  settings.excluded["com.apple.TextEdit"] = "TextEdit"
+  precondition(input.excludes("com.apple.TextEdit") && !input.excludes("com.apple.TextEdit.extra"))
+  precondition(!input.excludes(nil) && settings.enabled)
+  let restored = Settings(prefs: prefs)
+  precondition(restored.input.excludes("com.apple.TextEdit") && hotkeys[restored.hot].code == nil)
+  restored.excluded.removeAll()
+  precondition(!restored.input.excludes("com.apple.TextEdit") && restored.enabled)
+  print("Ctrl + Shift and application exclusion tests passed")
+  restored.allowOnly = true
+  precondition(restored.input.excludes("com.apple.TextEdit"))
+  restored.excluded["com.apple.TextEdit"] = "TextEdit"
+  precondition(!restored.input.excludes("com.apple.TextEdit"))
+  precondition(SectionID.method.matches("go tat"))
+  settings.status = .ready
+  let screens = SectionID.allCases.map { ($0, true, "page-\($0.rawValue)", 1) }
+  for (page, enabled, file, theme) in screens + [
+    (.home, false, "settings-off", 1), (.home, true, "settings", 1), (.home, true, "dark", 2),
+    (.advanced, true, "advanced", 1),
+  ] {
+    settings.page = page
+    settings.theme = theme
+    settings.enabled = enabled
+    settings.hot = 0
+    let host = NSHostingView(
+      rootView: Panel(s: settings, version: "0.2.12").frame(width: 1120, height: 740))
+    let size = host.fittingSize
+    let window = NSWindow(
+      contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,
+      defer: false)
+    window.contentView = host
+    host.frame.size = size
+    host.layoutSubtreeIfNeeded()
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try! rep.representation(using: .png, properties: [:])!.write(
+      to: URL(fileURLWithPath: "build/\(file).png"))
+  }
+  let editor = Editor(frame: NSRect(x: 0, y: 0, width: 360, height: 60))
+  let box = NSWindow(
+    contentRect: editor.frame, styleMask: [.titled], backing: .buffered, defer: false)
+  box.contentView = editor
+  box.makeFirstResponder(editor)
+  let clipboardCount = NSPasteboard.general.changeCount
+  panelTest()
+  replacementTest(split: false)
+  replacementTest(split: true)
+  tk_configure(false, true, false)
+  tk_options(true, true)
+  precondition(tk_add("tp", "Thành phố"))
+  for char
+    in "oo\u{7f}w ww uw [[ ]] ][ thw tieengs Vieetj ] [ ]s [f tp zoo zooo nooij nhaanj nôij nawng ee xin chafo cacs\u{7f}\u{7f}\u{7f}cacs xoas\u{7f}as khuyeens \u{7f}s ddang \u{7f}s khachs f\u{7f}\u{7f}f khachsf khafch ddang a boor\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}s"
+  {
+    let key = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: box.windowNumber, context: nil, characters: String(char),
+      charactersIgnoringModifiers: String(char), isARepeat: false,
+      keyCode: char == "\u{7f}" ? 51 : 0)!
+    editor.keyDown(with: key)
+  }
+  print(editor.string)
+  precondition(
+    editor.string
+      == "ư w ư [ ] ươ thư tiếng Việt ư ơ ứ ờ Thành phố zô zoo nội nhận nội năng ê xin chào các xoá khuyến đáng khàch khàch khàch đáng"
+  )
+  precondition(clipboardCount == NSPasteboard.general.changeCount)
+  print("Clipboard change count unchanged")
+  settings.pairs = ["tp": "Thành phố"]
+  settings.free = false
+  settings.hot = 2
+  settings.expand = true
+  let check = Settings(prefs: prefs)
+  precondition(check.pairs["tp"] == "Thành phố" && check.hot == 2 && !check.free && check.expand)
+  print("Settings round-trip passed")
+}
+
+// Exercise actual CGEvent → NSEvent conversion in an isolated AppKit view.
+// No events are posted to another app or a terminal.
+private func replacementTest(split: Bool) {
+  tk_configure(false, true, false)
+  let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 560, height: 120))
+  text.isAutomaticSpellingCorrectionEnabled = false
+  let box = NSWindow(
+    contentRect: text.frame, styleMask: [.titled], backing: .buffered, defer: false)
+  box.contentView = text
+  box.makeFirstResponder(text)
+  let sample =
+    "nhaamf nawng nhaanj nooij nhamaf tieengs tooi thif sao mooxi cacs xoas teex kieemr tra [[ ]] w ww ][ ws"
+
+  var buf = [UInt16](repeating: 0, count: Int(TK_CAPACITY))
+  var seq = [UInt16](repeating: 0, count: 2 * Int(TK_CAPACITY) + 2)
+  for (index, c) in sample.utf16.enumerated() {
+    var erase: Int32 = 0
+    let n = tk_key(UInt32(c), false, false, &erase, &buf)
+    if n == TK_CONSUMED { continue }
+    if n == 0 {
+      text.insertText(String(decoding: [c], as: UTF16.self), replacementRange: text.selectedRange())
+      continue
+    }
+    let total = tk_sequence(false, erase, buf, n, &seq)
+    let payload = seq.prefix(Int(total))
+    var events: [CGEvent] = []
+    let physical = CGEvent(keyboardEventSource: nil, virtualKey: 1, keyDown: true)!
+    physical.flags = []
+    let consume = Input.replace(
+      physical, units: payload, count: Int(n),
+      direct: true, split: split, post: { events.append($0) })
+    precondition(consume == false)
+    precondition(events.count == 2 * (Int(erase) + (split ? Int(n) - 1 : 0)))
+    precondition(physical.getIntegerValueField(.keyboardEventKeycode) == 1)
+    if index == 5 {
+      precondition(text.string == "nhâm")
+      precondition(erase == 2 && n == 2)
+      precondition(NSEvent(cgEvent: physical)?.characters == (split ? "m" : "ầm"))
+      var macro: [CGEvent] = []
+      precondition(
+        Input.replace(
+          physical, units: payload, count: Int(n), direct: false,
+          split: false, post: { macro.append($0) }) == true)
+      precondition(macro.count == 8)
+    }
+    events.append(physical)
+    for event in events {
+      let key = NSEvent(cgEvent: event)!
+      if key.type == .keyDown {
+        // The window server assigns a target window when dispatching a CGEvent.
+        // Recreate that binding locally rather than posting a global event.
+        let local = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: key.timestamp, windowNumber: box.windowNumber, context: nil,
+          characters: key.characters!,
+          charactersIgnoringModifiers: key.charactersIgnoringModifiers!,
+          isARepeat: false, keyCode: key.keyCode)!
+        text.keyDown(with: local)
+      }
+    }
+  }
+  print("Physical key, split =", split, text.string)
+  precondition(
+    text.string == "nhầm năng nhận nội nhầm tiếng tôi thì sao mỗi các xoá tễ kiểm tra [ ] ư w ươ ứ")
+  tk_reset()
+}
+
+// Deterministic tests for a slow accessibility provider. A later read must
+// positively confirm the caret and the original target before any deletion.
+private func caretTest() {
+  func permits(_ samples: [Input.Caret], same: Bool = true, bar: Bool = false) -> Bool {
+    var index = 0
+    return Input.allowErase(
+      2, inBar: bar,
+      read: {
+        defer { index += 1 }
+        return samples[min(index, samples.count - 1)]
+      }, retry: { _ in same })
+  }
+  precondition(permits([.position(0, 0), .position(1, 0), .position(2, 0)]))
+  precondition(!permits([.position(1, 0)]))
+  precondition(!permits([.position(1, 0), .position(2, 0)], same: false))
+  precondition(!permits([.position(0, 0), .unavailable]))
+  precondition(!permits([.position(0, 0), .invalid]))
+  precondition(!permits([.position(3, 1), .position(3, 0)]))
+  precondition(!permits([.position(NSNotFound, 0)]))
+  precondition(!permits([.invalid]))
+  precondition(permits([.unavailable]))
+  precondition(permits([.position(3, 1)], bar: true))
+}
+
+// Search providers can preselect an inline completion after the first
+// typed letter. Deleting that selection must not leave the old vowel.
+private func panelTest() {
+  for (prefix, erase, insert, expected) in [
+    ("te", 1, "ê", "tê"), ("tê", 1, "ễ", "tễ"), ("cac", 2, "ác", "các"),
+  ] {
+    for suggested in [false, true] {
+      var actual = prefix
+      var selection = suggested
+      if selection { actual += " suggestion" }
+      var seq = [UInt16](repeating: 0, count: 2 * Int(TK_CAPACITY) + 2)
+      let units = Array(insert.utf16)
+      let count = tk_sequence(true, Int32(erase), units, Int32(units.count), &seq)
+      let physical = CGEvent(keyboardEventSource: nil, virtualKey: 1, keyDown: true)!
+      physical.flags = []
+      var events: [CGEvent] = []
+      precondition(
+        Input.replace(
+          physical, units: seq.prefix(Int(count)), count: units.count,
+          direct: true, split: false, post: { events.append($0) }) == false)
+      events.append(physical)
+      for event in events where event.type == .keyDown {
+        let key = NSEvent(cgEvent: event)!
+        if selection {
+          actual = prefix
+          selection = false
+          if key.keyCode == 51 { continue }
+        }
+        if key.keyCode == 51 { actual.removeLast() } else { actual.append(key.characters!) }
+      }
+      precondition(actual == expected)
+    }
+  }
+  print("Search completion tests passed")
+}

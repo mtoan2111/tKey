@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+// Synchronous. Call on a worker thread. The receiver must copy the bytes.
+int tk_update_check(char version[32]);
+int tk_update_download(const char *version, void *context,
+    void (*receive)(void *, const uint8_t *, size_t));
+// Single input thread. tk_key returns zero to pass the original event through,
+// TK_CONSUMED to suppress it without a text edit, or the replacement length.
+enum { TK_CONSUMED = -1 };
+void tk_configure(bool vni, bool modern, bool literal_address);
+void tk_options(bool free_marking, bool expand);
+bool tk_add(const char *key, const char *value);
+void tk_reset(void);
+// Report modifier state after the event. Other keys cancel the gesture.
+bool tk_ctrl_shift(bool ctrl, bool shift, bool other);
+// True: word ended, pass the physical Space through. False: check the
+// current target before calling tk_key(32, ...) for a possible abbreviation.
+bool tk_plain_space(void);
+size_t tk_preview(const char *sample, uint16_t *out, size_t capacity);
+int tk_key(uint32_t character, bool address, bool secure, int *erase, uint16_t *out);
+enum { TK_CAPACITY = 64 };
+bool tk_address_label(const char *utf8);
+// Caller provides TK_CAPACITY units for tk_key and 2 * TK_CAPACITY + 2 here.
+int tk_sequence(bool address, int erase, const uint16_t *text, int count, uint16_t *events);
+#ifdef __cplusplus
+}
+#endif

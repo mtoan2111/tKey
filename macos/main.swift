@@ -1,0 +1,383 @@
+import AppKit
+import ServiceManagement
+// SPDX-License-Identifier: GPL-2.0-or-later
+import SwiftUI
+import UniformTypeIdentifiers
+
+final class Settings: ObservableObject {
+  let input = Input()
+  let updater: Updater
+  private let prefs: UserDefaults
+  private var loading = true
+  @Published var enabled = true { didSet { apply() } }
+  @Published var vni = false { didSet { apply() } }
+  @Published var modern = false { didSet { apply() } }
+  @Published var literal = false { didSet { apply() } }
+  @Published var free = true { didSet { apply() } }
+  @Published var expand = false { didSet { apply() } }
+  @Published var pairs: [String: String] = [:] { didSet { apply() } }
+  @Published var excluded: [String: String] = [:] { didSet { apply() } }
+  @Published var hot = 0 { didSet { apply() } }
+  @Published var login = false
+  @Published var loginText = "Tự mở tKey khi đăng nhập"
+  @Published var searchRequest = 0
+  @Published var page = SectionID.home
+  @Published var theme = 0 {
+    didSet {
+      prefs.set(theme, forKey: "theme")
+      refresh()
+    }
+  }
+  @Published var allowOnly = false { didSet { apply() } }
+  @Published var status: InputStatus = .accessibility
+  var ready: Bool { status == .ready }
+  var refresh: () -> Void = {}
+  init(prefs: UserDefaults = .standard) {
+    self.prefs = prefs
+    updater = Updater(prefs)
+    prefs.register(defaults: ["enabled": true, "free": true])
+    enabled = prefs.bool(forKey: "enabled")
+    vni = prefs.bool(forKey: "vni")
+    modern = prefs.bool(forKey: "modern")
+    literal = prefs.bool(forKey: "literal")
+    free = prefs.bool(forKey: "free")
+    expand = prefs.bool(forKey: "expand")
+    pairs = prefs.dictionary(forKey: "pairs") as? [String: String] ?? [:]
+    excluded = prefs.dictionary(forKey: "excludedApps") as? [String: String] ?? [:]
+    theme = prefs.integer(forKey: "theme")
+    allowOnly = prefs.bool(forKey: "allowOnly")
+    let index = prefs.integer(forKey: "hot")
+    hot = hotkeys.indices.contains(index) ? index : 0
+    updateLogin()
+    input.toggle = { [weak self] in self?.enabled.toggle() }
+    input.frontChanged = { [weak self] in self?.refresh() }
+    loading = false
+    apply()
+  }
+  func updateLogin() {
+    let status = SMAppService.mainApp.status
+    login = status == .enabled || status == .requiresApproval
+    loginText =
+      status == .requiresApproval ? "Cần duyệt trong Mục đăng nhập" : "Tự mở tKey khi đăng nhập"
+  }
+  func setLogin(_ on: Bool) {
+    do {
+      if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+      updateLogin()
+      if SMAppService.mainApp.status == .requiresApproval {
+        SMAppService.openSystemSettingsLoginItems()
+      }
+    } catch {
+      updateLogin()
+      loginText = "Hãy đặt tKey trong Applications và thử lại"
+    }
+  }
+  func apply() {
+    guard !loading else { return }
+    for (key, value) in [
+      "enabled": enabled, "vni": vni, "modern": modern, "literal": literal, "free": free,
+      "expand": expand,
+    ] {
+      prefs.set(value, forKey: key)
+    }
+    prefs.set(hot, forKey: "hot")
+    prefs.set(pairs, forKey: "pairs")
+    prefs.set(excluded, forKey: "excludedApps")
+    prefs.set(allowOnly, forKey: "allowOnly")
+    input.allowOnly = allowOnly
+    input.excluded = Set(excluded.keys)
+    input.hot = hot
+    input.enabled = enabled
+    tk_configure(vni, modern, literal)
+    tk_options(free, expand)
+    for (k, v) in pairs { _ = tk_add(k, v) }
+    refresh()
+  }
+  func check() {
+    let current = input.start()
+    guard current != status else { return }
+    status = current
+    DispatchQueue.main.async { self.refresh() }
+  }
+  func permission() {
+    check()
+    let pane: String
+    switch status {
+    case .accessibility:
+      let options =
+        [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+      if AXIsProcessTrustedWithOptions(options) {
+        check()
+        return
+      }
+      pane = "Privacy_Accessibility"
+    case .monitoring:
+      if CGRequestListenEventAccess() {
+        check()
+        return
+      }
+      pane = "Privacy_ListenEvent"
+    default: return
+    }
+    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
+      NSWorkspace.shared.open(url)
+    }
+  }
+}
+
+// Local editor works without a system-wide event tap.
+final class Editor: NSTextView {
+  var enabled = true
+  var onReturn: (() -> Void)?
+  var emptyChanged: (Bool) -> Void = { _ in }
+  override func didChangeText() {
+    super.didChangeText()
+    emptyChanged(string.isEmpty)
+  }
+  override func mouseDown(with event: NSEvent) {
+    tk_reset()
+    super.mouseDown(with: event)
+  }
+  override func resignFirstResponder() -> Bool {
+    tk_reset()
+    return super.resignFirstResponder()
+  }
+  override func keyDown(with event: NSEvent) {
+    if let onReturn, event.keyCode == 36 || event.keyCode == 76 {
+      onReturn()
+      return
+    }
+    guard enabled, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+      let str = event.characters, str.utf16.count == 1, let unit = str.utf16.first
+    else {
+      tk_reset()
+      super.keyDown(with: event)
+      return
+    }
+    let range = selectedRange()
+    if range.length != 0 { tk_reset() }
+    var buf = [UInt16](repeating: 0, count: Int(TK_CAPACITY))
+    var erase: Int32 = 0
+    let n = tk_key(event.keyCode == 51 ? 8 : UInt32(unit), false, false, &erase, &buf)
+    if n == TK_CONSUMED { return }
+    if n > 0 && range.location >= Int(erase) && range.location != NSNotFound {
+      insertText(
+        String(decoding: buf.prefix(Int(n)), as: UTF16.self),
+        replacementRange: NSRange(
+          location: range.location - Int(erase), length: Int(erase) + range.length))
+    } else {
+      if n > 0 { tk_reset() }
+      super.keyDown(with: event)
+    }
+  }
+}
+extension Color {
+  init(rgb: Int) {
+    self.init(
+      .sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+      blue: Double(rgb & 255) / 255)
+  }
+}
+// A local text editor can compose Vietnamese even before Accessibility is enabled.
+struct ExpansionEditor: NSViewRepresentable {
+  @Binding var text: String
+  var enabled: Bool
+  var save: () -> Void
+  func makeNSView(context: Context) -> Editor {
+    let v = Editor()
+    v.font = .systemFont(ofSize: 13)
+    v.isRichText = false
+    v.isAutomaticSpellingCorrectionEnabled = false
+    v.isContinuousSpellCheckingEnabled = false
+    v.drawsBackground = false
+    v.textColor = .labelColor
+    v.isHorizontallyResizable = true
+    v.textContainer?.widthTracksTextView = false
+    v.textContainer?.containerSize = NSSize(width: 2000, height: 24)
+    v.setAccessibilityLabel("Nội dung thay thế")
+    v.emptyChanged = { [weak v] _ in text = v?.string ?? "" }
+    return v
+  }
+  func updateNSView(_ v: Editor, context: Context) {
+    v.enabled = enabled
+    v.onReturn = save
+    if v.string != text {
+      v.string = text
+      tk_reset()
+    }
+  }
+}
+
+struct AccessHelp: View {
+  @ObservedObject var s: Settings
+  @State private var checked = false
+  private var message: String {
+    switch s.status {
+    case .accessibility:
+      return
+        "macOS chưa cấp Trợ năng cho bản đang chạy. Nếu đã bật tKey, hãy xoá mục cũ bằng dấu − rồi thêm lại đúng ứng dụng này."
+    case .monitoring:
+      return
+        "Trợ năng đã bật. macOS chưa cho tKey nhận phím. Kiểm tra mục Giám sát đầu vào rồi mở lại tKey."
+    case .unavailable:
+      return
+        "Trợ năng đã bật nhưng tKey chưa nhận được phím. Hãy thử lại hoặc thoát và mở lại tKey."
+    case .ready: return ""
+    }
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(message).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+      Button {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+      } label: {
+        HStack(spacing: 5) {
+          Image(systemName: "folder")
+          Text((Bundle.main.bundleURL.path as NSString).abbreviatingWithTildeInPath)
+            .lineLimit(1).truncationMode(.middle)
+          Image(systemName: "arrow.up.right")
+        }.font(.system(size: 12, weight: .medium)).foregroundColor(Color(rgb: 0x8a1c40))
+      }.buttonStyle(.plain).help("Hiện đúng tKey đang chạy trong Finder")
+      HStack(spacing: 14) {
+        if s.status == .accessibility || s.status == .monitoring {
+          Button(action: s.permission) {
+            Text(s.status == .accessibility ? "Mở Trợ năng" : "Giám sát đầu vào")
+              .fontWeight(.semibold).padding(.horizontal, 12).padding(.vertical, 6)
+              .background(.white.opacity(0.85), in: Capsule())
+          }
+        }
+        Button(checked ? "Vẫn chưa kết nối · Thử lại" : "Kiểm tra lại") {
+          s.check()
+          checked = !s.ready
+        }
+      }.font(.system(size: 12, weight: .medium)).buttonStyle(.plain).foregroundColor(
+        Color(rgb: 0x72441a))
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(13)
+      .background(Color(rgb: 0xffeace), in: RoundedRectangle(cornerRadius: 14))
+  }
+}
+
+final class App: NSObject, NSApplicationDelegate {
+  let settings = Settings()
+  var window: NSWindow!
+  var item: NSStatusItem!
+  var timer: Timer?
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    if let id = Bundle.main.bundleIdentifier,
+      let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+        .first(where: { $0.processIdentifier != getpid() && !$0.isTerminated })
+    {
+      let alert = NSAlert()
+      alert.messageText = "tKey đang chạy"
+      alert.informativeText =
+        "Hãy thoát bản đang chạy trước khi mở bản khác.\n" + (other.bundleURL?.path ?? "")
+      alert.addButton(withTitle: "Đóng")
+      alert.runModal()
+      NSApp.terminate(nil)
+      return
+    }
+    // Accessory apps have no default Edit menu. Forward explicit editing commands
+    // to the active local text view, exactly as a regular macOS app would.
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      if let self, NSApp.keyWindow === self.window,
+        event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+      {
+        if event.charactersIgnoringModifiers == "f" {
+          self.settings.searchRequest += 1
+          return nil
+        }
+        if event.charactersIgnoringModifiers == "m" {
+          self.window.miniaturize(nil)
+          return nil
+        }
+      }
+      guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+        let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+      else { return event }
+      switch event.charactersIgnoringModifiers {
+      case "a": editor.selectAll(nil)
+      case "c": editor.copy(nil)
+      case "v": editor.paste(nil)
+      case "x": editor.cut(nil)
+      default: return event
+      }
+      tk_reset()
+      return nil
+    }
+    let host = NSHostingController(rootView: Panel(s: settings))
+    window = NSWindow(contentViewController: host)
+    window.title = "tKey — Bộ gõ Việt / Anh"
+    window.titlebarAppearsTransparent = true
+    window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+    host.sizingOptions = []
+    window.contentMinSize = NSSize(width: 900, height: 540)
+    let area = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1200, height: 850)
+    window.setContentSize(
+      NSSize(width: min(1120, area.width - 32), height: min(740, area.height - 52)))
+    window.isReleasedWhenClosed = false
+    window.center()
+    item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let menu = NSMenu()
+    for (title, action) in [
+      ("Mở tKey", #selector(showPanel)), ("Đổi chế độ", #selector(toggle)),
+      ("Thoát tKey", #selector(quit)),
+    ] {
+      let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+      entry.target = self
+    }
+    item.menu = menu
+    settings.refresh = { [weak self] in self?.refresh() }
+    settings.check()
+    if CommandLine.arguments.contains("--input-status") {
+      // For launch diagnostics only. Do not log keys, focused apps or window titles.
+      FileHandle.standardOutput.write(Data("input=\(settings.status)\n".utf8))
+    }
+    refresh()
+    showPanel()
+    settings.updater.check()
+    Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak self] _ in
+      self?.settings.updater.check()
+    }
+    timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+      self?.settings.check()
+    }
+  }
+  func applicationDidBecomeActive(_ notification: Notification) {
+    if item != nil { settings.check() }
+  }
+  func refresh() {
+    window.appearance =
+      settings.theme == 0 ? nil : NSAppearance(named: settings.theme == 2 ? .darkAqua : .aqua)
+    window.backgroundColor = NSColor(name: nil) { appearance in
+      NSColor(
+        Color(
+          rgb: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0x1f1418 : 0xf5ecef))
+    }
+    let excluded = settings.input.frontExcluded
+    item.button?.title = settings.ready ? (settings.enabled && !excluded ? "V" : "E") : "tKey !"
+    item.button?.toolTip =
+      excluded ? "tKey • Ứng dụng loại trừ" : "tKey • " + hotkeys[settings.hot].name
+    item.menu?.items[1].title = settings.enabled ? "Tắt tiếng Việt" : "Bật tiếng Việt"
+  }
+  @objc func showPanel() {
+    settings.updateLogin()
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+  @objc func toggle() { settings.enabled.toggle() }
+  @objc func quit() { NSApp.terminate(nil) }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    showPanel()
+    return true
+  }
+}
+let application = NSApplication.shared
+#if PREVIEW
+  preview()
+#else
+  let delegate = App()
+  application.delegate = delegate
+  application.setActivationPolicy(.accessory)
+  application.run()
+#endif
