@@ -1,4 +1,4 @@
-# tKey 0.2.12
+# tKey 0.3.0
 
 tKey là bản phái sinh độc lập từ X-UniKey 1.0.4 của Phạm Kim Long và nhóm UniKey.
 Phần mã mới của tKey được phát hành theo GNU GPL phiên bản 2 hoặc mới hơn (LICENSE).
@@ -10,3 +10,8 @@ trong core/engine.rs, thêm gõ tắt, phím tắt và giao diện mới. Thư m
 giữ bản gốc để tham khảo. Ứng dụng macOS dùng SwiftUI và Rust. Ứng dụng Windows
 dùng Rust, Win32 và các thư viện windows-rs của Microsoft (windows/Microsoft-MIT.txt).
 Khi phân phối bản chạy, hãy kèm mã nguồn tương ứng và các tệp dựng trong tKey-source.zip.
+
+Từ bản 0.3.0, core/vietnamese.tsv và core/codec.rs dùng các bảng Việt hoá
+của Phạm Kim Long trong x-unikey-1.0.4/src/vnconv/data.cpp, chuyển sang
+UTF-8 và chuẩn hoá cột nguyên âm ghép dấu thanh. core/method.rs đọc sơ đồ
+phím theo doc/keymap-syntax. Mã chuyển đổi mới phát hành theo GPL v2+.

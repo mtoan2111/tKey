@@ -9,7 +9,11 @@ const LATEST: &str = "https://api.github.com/repos/mtoan2111/tKey/releases/lates
 const DOWNLOAD: &str = "https://github.com/mtoan2111/tKey/releases/download";
 const KEY: &[u8; 32] = include_bytes!("update.pub");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const TARGET: &str = if cfg!(windows) {
+const TARGET: &str = if cfg!(all(windows, target_arch = "aarch64")) {
+    "Windows-arm64.zip"
+} else if cfg!(all(windows, target_arch = "x86")) {
+    "Windows-x86.zip"
+} else if cfg!(windows) {
     "Windows-x64.zip"
 } else {
     "macOS.pkg"
@@ -232,7 +236,12 @@ mod tests {
     #[ignore = "explicit GitHub release smoke test"]
     fn live_release() {
         let json = get(LATEST, 1024 * 1024).unwrap();
-        for target in ["macOS.pkg", "Windows-x64.zip"] {
+        for target in [
+            "macOS.pkg",
+            "Windows-x64.zip",
+            "Windows-x86.zip",
+            "Windows-arm64.zip",
+        ] {
             let next = select(&json, "0.0.0", target).unwrap().unwrap();
             let bytes = fetch(&next, "0.0.0", target).unwrap();
             eprintln!("Verified tKey {next} {target} ({} bytes)", bytes.len());

@@ -113,6 +113,28 @@ func preview() {
   restored.excluded["com.apple.TextEdit"] = "TextEdit"
   precondition(!restored.input.excludes("com.apple.TextEdit"))
   precondition(SectionID.method.matches("go tat"))
+  precondition(settings.sound)
+  settings.sound = false
+  var length = 0
+  let wave1 = Data(bytes: tk_sound(true, &length), count: length)
+  let wave2 = Data(bytes: tk_sound(false, &length), count: length)
+  precondition(wave1 != wave2 && NSSound(data: wave1) != nil && NSSound(data: wave2) != nil)
+  settings.remember = true
+  settings.activate("test.editor")
+  settings.enabled = false
+  settings.activate("test.browser")
+  precondition(settings.enabled)
+  settings.activate("test.editor")
+  precondition(!settings.enabled)
+  let reread = Settings(prefs: prefs)
+  reread.activate("test.editor")
+  precondition(!reread.enabled && !reread.sound)
+  reread.activate("com.apple.TextEdit")
+  precondition(reread.input.excludes("com.apple.TextEdit"))
+  settings.forgetModes()
+  settings.remember = false
+  settings.enabled = true
+  print("Per-app mode, persistence and two sound samples passed")
   settings.status = .ready
   let screens = SectionID.allCases.map { ($0, true, "page-\($0.rawValue)", 1) }
   for (page, enabled, file, theme) in screens + [
@@ -124,7 +146,7 @@ func preview() {
     settings.enabled = enabled
     settings.hot = 0
     let host = NSHostingView(
-      rootView: Panel(s: settings, version: "0.2.12").frame(width: 1120, height: 740))
+      rootView: Panel(s: settings, version: "0.3.0").frame(width: 1120, height: 740))
     let size = host.fittingSize
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,

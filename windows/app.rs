@@ -21,6 +21,26 @@ use windows_sys::{
         },
     },
 };
+#[path = "tools.rs"]
+mod tools;
+const EXTRA: u32 = WM_APP + 4;
+const METHODS: [&str; 6] = [
+    "Telex",
+    "VNI",
+    "Simple Telex",
+    "VIQR",
+    "VIQR*",
+    "Tự định nghĩa",
+];
+const ENCODINGS: [&str; 5] = ["Unicode", "Unicode tổ hợp", "TCVN3", "VNI Windows", "VIQR"];
+thread_local! {
+    static KEYMAP:RefCell<String>=const{RefCell::new(String::new())};
+    static STATES:RefCell<std::collections::BTreeMap<String,bool>>=RefCell::new(Default::default());
+    static TARGET:RefCell<String>=const{RefCell::new(String::new())};
+    static DEFAULT_MODE:Cell<bool>=const{Cell::new(true)};
+    static FROM:Cell<usize>=const{Cell::new(0)};
+    static TO:Cell<usize>=const{Cell::new(1)};
+}
 #[path = "input.rs"]
 mod input;
 #[path = "updater.rs"]
@@ -30,8 +50,24 @@ const UPDATE_TRAY: u32 = WM_APP + 3;
 const TRAY: u32 = WM_APP + 1;
 
 const MODE: usize = 101;
-const TELEX: usize = 102;
-const VNI: usize = 103;
+const METHOD: usize = 140;
+const MAP: usize = 141;
+const SPELL: usize = 142;
+const RESTORE: usize = 143;
+const SOUND: usize = 144;
+const REMEMBER: usize = 145;
+const EXTENDED: usize = 146;
+const CASE: usize = 147;
+const EN_MACRO: usize = 148;
+const PUNCT: usize = 149;
+const IMPORT: usize = 150;
+const EXPORT: usize = 151;
+const OUTPUT: usize = 152;
+const SOURCE: usize = 153;
+const DEST: usize = 154;
+const CLIP: usize = 155;
+const CONVERT: usize = 156;
+const FORGET: usize = 157;
 const LOCATION: usize = 104;
 const MODERN: usize = 105;
 const HIDE: usize = 106;
@@ -43,7 +79,16 @@ const KEY: *const u16 = w!("Software\\tKey");
 #[derive(Clone, Copy, Default)]
 struct Prefs {
     enabled: bool,
-    vni: bool,
+    method: usize,
+    encoding: usize,
+    spell: bool,
+    restore: bool,
+    sound: bool,
+    remember: bool,
+    extended: bool,
+    exact: bool,
+    english_macros: bool,
+    punctuation: bool,
     modern: bool,
     literal: bool,
     hot: usize,
@@ -144,19 +189,108 @@ unsafe fn tray(cmd: u32) {
     } else {
         "tKey • Gõ nguyên văn"
     });
-    data.szTip[..tip.len()].copy_from_slice(&tip);
+    let mut tooltip = [0; 128];
+    tooltip[..tip.len()].copy_from_slice(&tip);
+    data.szTip = tooltip;
     Shell_NotifyIconW(cmd, &data);
+}
+unsafe fn play(vi: bool) {
+    use windows_sys::Win32::Media::Audio::*;
+    let bytes = &crate::SOUNDS[vi as usize];
+    PlaySoundW(
+        bytes.as_ptr().cast(),
+        null_mut(),
+        SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+    );
+}
+fn method_count() -> usize {
+    if KEYMAP.with_borrow(String::is_empty) {
+        5
+    } else {
+        6
+    }
+}
+unsafe fn activate(name: String) {
+    let mut p = PREFS.get();
+    let next = if p.remember && !name.is_empty() {
+        STATES
+            .with_borrow(|m| m.get(&name).copied())
+            .unwrap_or(DEFAULT_MODE.get())
+    } else {
+        DEFAULT_MODE.get()
+    };
+    TARGET.replace(name);
+    if next != p.enabled {
+        p.enabled = next;
+        PREFS.set(p);
+        crate::tk_english(!next);
+        PostMessageW(WINDOW.get(), UPDATE_TRAY, 1, 0);
+    }
+}
+unsafe fn select_mode(vi: bool) {
+    let mut p = PREFS.get();
+    let name = TARGET.with_borrow(Clone::clone);
+    if p.remember && !name.is_empty() && !input::excluded() {
+        STATES.with_borrow_mut(|states| {
+            states.insert(name, vi);
+        });
+        let json = STATES.with_borrow(|states| serde_json::to_string(states).unwrap());
+        if !write_string(KEY, w!("AppModes"), &json) {
+            message("Không lưu được chế độ theo ứng dụng.")
+        }
+    } else {
+        DEFAULT_MODE.set(vi)
+    }
+    p.enabled = vi;
+    apply(p);
+}
+unsafe fn select_option(id: usize, labels: &[&str], current: usize) -> Option<usize> {
+    let menu = CreatePopupMenu();
+    for (i, name) in labels.iter().enumerate() {
+        AppendMenuW(
+            menu,
+            if current == i { MF_CHECKED } else { MF_STRING },
+            i + 1,
+            wide(name).as_ptr(),
+        );
+    }
+    let mut anchor: RECT = zeroed();
+    GetWindowRect(child(id), &mut anchor);
+    let choice = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTALIGN,
+        anchor.right,
+        anchor.bottom,
+        0,
+        WINDOW.get(),
+        null(),
+    ) as usize;
+    DestroyMenu(menu);
+    choice.checked_sub(1).filter(|&i| i < labels.len())
 }
 unsafe fn apply(p: Prefs) {
     let old = PREFS.replace(p);
-    if old.allow_only != p.allow_only {
-        input::refresh_target();
+    if old.enabled != p.enabled && p.sound && old.sound {
+        play(p.enabled)
     }
-    if old.vni != p.vni && SAMPLE.get() {
+    if old.method != p.method && SAMPLE.get() {
         show_sample();
     }
-    crate::tk_configure(p.vni, p.modern, p.literal);
+    crate::tk_configure(false, p.modern, p.literal);
     crate::tk_options(p.free, p.expand);
+    let flags = p.restore as u32
+        | (!p.spell as u32) << 1
+        | (!p.enabled as u32) << 2
+        | (p.exact as u32) << 3
+        | (p.punctuation as u32) << 4;
+    KEYMAP.with_borrow(|map| {
+        crate::INPUT.with_borrow_mut(|e| e.configure(p.method, p.encoding, flags, map))
+    });
+    if old.allow_only != p.allow_only || old.remember != p.remember {
+        input::refresh_target()
+    }
+    write_string(KEY, w!("Method"), &p.method.to_string());
+    write_string(KEY, w!("Encoding"), &p.encoding.to_string());
     PAIRS.with_borrow(|pairs| {
         crate::INPUT.with_borrow_mut(|e| {
             for (k, v) in pairs {
@@ -165,10 +299,17 @@ unsafe fn apply(p: Prefs) {
         })
     });
     for (name, value) in [
-        ("Enabled", p.enabled as u32),
+        ("Enabled", DEFAULT_MODE.get() as u32),
         ("UpdateCheck", p.automatic as u32),
         ("UpdateDownload", p.preload as u32),
-        ("VNI", p.vni as u32),
+        ("Sound", p.sound as u32),
+        ("Remember", p.remember as u32),
+        ("Spell", p.spell as u32),
+        ("Restore", p.restore as u32),
+        ("Extended", p.extended as u32),
+        ("Exact", p.exact as u32),
+        ("EnglishMacros", p.english_macros as u32),
+        ("Punctuation", p.punctuation as u32),
         ("Modern", p.modern as u32),
         ("Literal", p.literal as u32),
         ("Hot", p.hot as u32),
@@ -232,16 +373,63 @@ unsafe fn action(id: usize) {
             redraw();
             return;
         }
-        MODE => p.enabled = !p.enabled,
-        TELEX => p.vni = false,
-        VNI => p.vni = true,
+        MODE => return select_mode(!p.enabled),
+        METHOD | OUTPUT | SOURCE | DEST => {
+            let (labels, current) = match id {
+                METHOD => (&METHODS[..method_count()], p.method),
+                OUTPUT => (&ENCODINGS[..], p.encoding),
+                SOURCE => (&ENCODINGS[..], FROM.get()),
+                _ => (&ENCODINGS[..], TO.get()),
+            };
+            let Some(i) = select_option(id, labels, current) else {
+                return;
+            };
+            p = PREFS.get();
+            match id {
+                METHOD => p.method = i,
+                OUTPUT => p.encoding = i,
+                SOURCE => FROM.set(i),
+                _ => TO.set(i),
+            }
+        }
+        MAP => return tools::load_text(true),
+        SPELL => p.spell = !p.spell,
+        RESTORE => p.restore = !p.restore,
+        SOUND => p.sound = !p.sound,
+        REMEMBER => p.remember = !p.remember,
+        FORGET => {
+            STATES.with_borrow_mut(|m| m.clear());
+            write_string(KEY, w!("AppModes"), "{}");
+            input::refresh_target();
+            return;
+        }
+        EXTENDED => p.extended = !p.extended,
+        CASE => p.exact = !p.exact,
+        EN_MACRO => p.english_macros = !p.english_macros,
+        PUNCT => p.punctuation = !p.punctuation,
+        IMPORT => return tools::load_text(false),
+        EXPORT => return tools::export(),
+        CLIP | CONVERT if FROM.get() == TO.get() => return message("Chọn hai bảng mã khác nhau."),
+        CONVERT => return tools::file(),
+        CLIP => {
+            if tools::clipboard().is_none() {
+                return message("Không chuyển được văn bản trong clipboard.");
+            }
+            MessageBoxW(
+                hwnd,
+                w!("Đã chuyển văn bản trong clipboard."),
+                w!("tKey"),
+                MB_ICONINFORMATION,
+            );
+            return;
+        }
         LOCATION => p.literal = !p.literal,
         MODERN => p.modern = !p.modern,
         NAV..=LAST_NAV => return go(id - NAV),
         METHOD_LINK | MACRO_LINK => return go(1),
         CODE_LINK => return go(2),
         APPS_LINK => return go(4),
-        VI | EN => p.enabled = id == VI,
+        VI | EN => return select_mode(id == VI),
         BLOCK | ALLOW => p.allow_only = id == ALLOW,
         AUTO..=DARK => {
             let theme = id - AUTO;
@@ -325,10 +513,15 @@ unsafe fn action(id: usize) {
         FREE => p.free = !p.free,
         EXPAND => p.expand = !p.expand,
         ADD => {
-            let key = text(ABBR).trim().to_ascii_lowercase();
+            let mut key = text(ABBR).trim().to_string();
+            if !p.exact {
+                key.make_ascii_lowercase()
+            }
             let val = text(VALUE);
-            if !crate::INPUT.with_borrow_mut(|e| e.add(&key, &val)) {
-                return message("Dùng 1–16 chữ cái A–Z hoặc số. Nội dung dài tối đa 60 ký tự.");
+            if !crate::engine::valid_macro(&key, &val) {
+                return message(
+                    "Mã tối đa 64 chữ cái A–Z, số và dấu cách. Nội dung tối đa 255 đơn vị UTF-16.",
+                );
             }
             PAIRS.with_borrow_mut(|items| {
                 items.retain(|(k, _)| k != &key);
@@ -717,7 +910,26 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         WM_TIMER if wp == updater::DAILY => updater::check(false),
         WM_TIMER if wp == updater::POLL => updater::poll(),
         TOGGLE => action(MODE),
-        UPDATE_TRAY => tray(NIM_MODIFY),
+        UPDATE_TRAY => {
+            if wp == 1 && PREFS.get().sound {
+                play(PREFS.get().enabled)
+            }
+            tray(NIM_MODIFY);
+            redraw();
+        }
+        EXTRA => {
+            let mut p = PREFS.get();
+            match wp {
+                0 => p.method = (p.method + 1) % method_count(),
+                1 => p.encoding = (p.encoding + 1) % ENCODINGS.len(),
+                _ => {
+                    go(2);
+                    show(hwnd);
+                    return 0;
+                }
+            }
+            apply(p);
+        }
         TRAY => {
             if lp as u32 == WM_LBUTTONUP {
                 show(hwnd);
@@ -905,10 +1117,32 @@ pub unsafe extern "system" fn WinMain(
         (&mut hot as *mut u32).cast(),
         &mut 4,
     );
+    let map = read_string(KEY, w!("Keymap"));
+    if crate::method::Method::parse(&map).is_some() {
+        KEYMAP.replace(map);
+    }
+    STATES.replace(serde_json::from_str(&read_string(KEY, w!("AppModes"))).unwrap_or_default());
+    DEFAULT_MODE.set(load("Enabled", true));
     setup(Prefs {
         enabled: load("Enabled", true),
         modern: load("Modern", false),
-        vni: load("VNI", false),
+        method: read_string(KEY, w!("Method"))
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n < method_count())
+            .unwrap_or(load("VNI", false) as usize),
+        encoding: read_string(KEY, w!("Encoding"))
+            .parse::<usize>()
+            .unwrap_or(0)
+            .min(4),
+        sound: load("Sound", true),
+        remember: load("Remember", false),
+        spell: load("Spell", true),
+        restore: load("Restore", false),
+        extended: load("Extended", false),
+        exact: load("Exact", false),
+        english_macros: load("EnglishMacros", false),
+        punctuation: load("Punctuation", false),
         literal: load("Literal", false),
         hot: (hot as usize).min(HOTKEYS.len() - 1),
         free: load("Free", true),

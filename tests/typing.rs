@@ -203,8 +203,8 @@ fn shortcuts_and_free_marking() {
     e.options(true, true);
     assert!(e.add("tp", "Thành phố"));
     assert!(e.add("as", "Ánh sáng"));
-    assert!(!e.add("a b", "invalid"));
-    assert!(!e.add("abc", &"a".repeat(61)));
+    assert!(!e.add("a  b", "invalid"));
+    assert!(!e.add("abc", &"a".repeat(256)));
     let mut visible = Vec::new();
     for c in "TP as banf ".chars() {
         if let Some(edit) = e.key(c as u32, false, false) {

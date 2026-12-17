@@ -98,31 +98,31 @@ const PAGES: [(&str, &str, &str, &str); 7] = [
         "Kiểu gõ",
         "Chọn cách bạn nhập dấu tiếng Việt",
         "\u{e765}",
-        "Telex VNI đặt dấu tự do gõ tắt viết tắt",
+        "Telex VNI Simple VIQR đặt dấu tự do khôi phục chính tả gõ tắt viết tắt",
     ),
     (
         "Bảng mã",
         "Bảng mã đầu ra và ký tự tiếng Việt",
         "\u{e943}",
-        "Unicode dựng sẵn",
+        "Unicode dựng sẵn tổ hợp VNI Windows TCVN3 VIQR chuyển mã clipboard tệp",
     ),
     (
         "Phím tắt",
         "Điều khiển bộ gõ mà không cần rời bàn phím",
         "\u{e8d2}",
-        "ctrl shift alt chuyển chế độ",
+        "ctrl shift alt chuyển chế độ âm thanh",
     ),
     (
         "Ứng dụng loại trừ",
         "Quyết định bộ gõ hoạt động ở đâu",
         "\u{e7f4}",
-        "danh sách chỉ bật chương trình loại trừ exe",
+        "ghi nhớ danh sách chỉ bật chương trình loại trừ exe",
     ),
     (
         "Nâng cao",
         "Giao diện, khởi động và tương thích",
         "\u{e713}",
-        "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập",
+        "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu",
     ),
     (
         "Giới thiệu",
@@ -141,8 +141,40 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (0, APPS_LINK, "Ứng dụng loại trừ", 827, 244, 261, 74),
     (0, SAMPLE_BUTTON, "Xoá", 947, 342, 121, 30),
     (0, EDIT, "Nhập phím ở đây", 317, 409, 324, 28),
-    (1, TELEX, "Telex", 281, 133, 806, 64),
-    (1, VNI, "VNI", 281, 198, 806, 61),
+    (1, METHOD, "Kiểu gõ", 630, 99, 244, 34),
+    (1, MAP, "Nạp sơ đồ…", 887, 99, 180, 34),
+    (1, SPELL, "Kiểm tra âm tiết", 281, 154, 806, 58),
+    (1, RESTORE, "Tự khôi phục phím gốc", 281, 214, 806, 58),
+    (1, IMPORT, "Nhập…", 824, 478, 116, 32),
+    (1, EXPORT, "Xuất…", 952, 478, 116, 32),
+    (2, OUTPUT, "Bảng mã đầu ra", 824, 99, 244, 34),
+    (2, SOURCE, "Từ", 341, 202, 244, 34),
+    (2, DEST, "Sang", 690, 202, 244, 34),
+    (2, CLIP, "Chuyển clipboard", 712, 266, 183, 34),
+    (2, CONVERT, "Chuyển tệp…", 908, 266, 160, 34),
+    (
+        3,
+        SOUND,
+        "Âm thanh khi chuyển Việt / Anh",
+        281,
+        316,
+        806,
+        58,
+    ),
+    (3, EXTENDED, "Phím tắt mở rộng", 281, 376, 806, 58),
+    (
+        4,
+        REMEMBER,
+        "Ghi nhớ Việt / Anh theo ứng dụng",
+        281,
+        640,
+        806,
+        58,
+    ),
+    (4, FORGET, "Quên lựa chọn", 300, 544, 186, 36),
+    (5, CASE, "Phân biệt hoa thường", 281, 366, 806, 58),
+    (5, EN_MACRO, "Gõ tắt trong chế độ Anh", 281, 426, 806, 58),
+    (5, PUNCT, "Gõ tắt trước dấu câu", 281, 486, 806, 58),
     (1, MODERN, "Đặt dấu kiểu mới", 281, 276, 806, 58),
     (1, FREE, "Đặt dấu tự do", 281, 336, 806, 58),
     (1, EXPAND, "Gõ tắt", 281, 396, 806, 58),
@@ -234,8 +266,10 @@ unsafe fn setup_panel() {
 unsafe fn show_sample() {
     SetWindowTextW(
         child(EDIT),
-        if PREFS.get().vni {
+        if PREFS.get().method == 1 {
             w!("Tie6ng1 Vie6t5")
+        } else if matches!(PREFS.get().method, 3 | 4) {
+            w!("Tie^ng' Vie^t.")
         } else {
             w!("Tieengs Vieetj")
         },
@@ -381,11 +415,7 @@ fn mode() -> &'static str {
     }
 }
 fn method() -> &'static str {
-    if PREFS.get().vni {
-        "VNI"
-    } else {
-        "Telex"
-    }
+    METHODS[PREFS.get().method]
 }
 fn track() -> u32 {
     rgb(if IS_DARK.get() { 0xc55378 } else { 0x9f4160 })
@@ -469,7 +499,7 @@ unsafe fn paint(dc: HDC) {
         678,
         166,
         19,
-        &format!("{} · Unicode", method()),
+        &format!("{} · {}", method(), ENCODINGS[p.encoding]),
         5,
         c.muted,
     );
@@ -506,11 +536,22 @@ unsafe fn paint(dc: HDC) {
             );
         }
         1 => {
-            tile(86, 176);
-            line(300, 86, 550, 46, "Chọn kiểu gõ", 1, c.ink);
-            rule(132);
-            rule(197);
-            tile(274, 182);
+            tile(86, 60);
+            row(
+                86,
+                "Kiểu gõ",
+                match p.method {
+                    0 => "aa → â  ·  w → ư",
+                    1 => "a6 → â  ·  u7 → ư",
+                    2 => "Giữ w, [ và ]  ·  uw → ư",
+                    3 => "a^ → â  ·  o+ → ơ",
+                    4 => "a^ → â  ·  o* → ơ",
+                    _ => "Sơ đồ phím đã nhập",
+                },
+            );
+            tile(152, 304);
+            rule(212);
+            rule(273);
             rule(334);
             rule(395);
             tile(468, 224);
@@ -531,21 +572,26 @@ unsafe fn paint(dc: HDC) {
             }
         }
         2 => {
-            tile(86, 128);
-            line(300, 86, 550, 46, "Bảng mã đầu ra", 1, c.ink);
-            fill(dc, rect(281, 133, 806, 76), c.soft);
-            line(301, 133, 32, 76, "\u{e73e}", 4, c.tint);
-            line(340, 146, 575, 24, "Unicode dựng sẵn", 1, c.ink);
+            tile(86, 60);
+            row(
+                86,
+                "Bảng mã đầu ra",
+                "Unicode dựng sẵn phù hợp với hầu hết ứng dụng.",
+            );
+            tile(158, 156);
+            line(300, 162, 700, 34, "Chuyển mã văn bản", 1, c.ink);
+            line(300, 202, 39, 34, "Từ", 0, c.muted);
+            line(630, 202, 58, 34, "Sang", 0, c.muted);
             line(
-                340,
-                171,
-                575,
-                22,
-                "Dùng trong tài liệu, trình duyệt và ứng dụng nhắn tin.",
+                300,
+                257,
+                406,
+                24,
+                "Chuyển clipboard sẽ thay nội dung bằng văn bản thuần.",
                 5,
                 c.muted,
             );
-            line(996, 133, 90, 76, "Đang dùng", 5, c.tint);
+            line(300, 281, 406, 24, "Tệp kết quả được lưu riêng.", 5, c.muted);
         }
         3 => {
             tile(86, 182);
@@ -564,6 +610,24 @@ unsafe fn paint(dc: HDC) {
             );
             keys(dc, 967, 165, "Ctrl + F", false);
             keys(dc, 1026, 226, "Esc", false);
+            tile(314, 122);
+            rule(374);
+            tile(448, 228);
+            for (i, title) in [
+                "Đổi kiểu gõ",
+                "Đổi bảng mã",
+                "Mở bộ chuyển mã",
+                "Khôi phục từ đang gõ",
+                "Bỏ qua phím kế tiếp",
+                "Bỏ kiểm tra âm tiết cho một từ",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let y = 454 + i as i32 * 36;
+                line(300, y, 550, 34, title, 0, c.ink);
+                keys(dc, 941, y + 5, &format!("Shift + F{}", 5 + i), false);
+            }
             if HOTKEYS[p.hot].1 == MODIFIERS_ONLY {
                 line(282,275,802,28,"Nhấn Ctrl và Shift, rồi thả cả hai. Nếu có thêm phím khác, tKey sẽ giữ nguyên chế độ.",0,c.muted);
             }
@@ -580,6 +644,7 @@ unsafe fn paint(dc: HDC) {
                 },
             );
             tile(158, 441);
+            tile(638, 62);
             let count = EXCLUDED.with_borrow(Vec::len);
             line(
                 300,
@@ -629,6 +694,9 @@ unsafe fn paint(dc: HDC) {
             tile(158, 122);
             rule(219);
             tile(292, 62);
+            tile(364, 182);
+            rule(424);
+            rule(484);
             row(292, "Gõ tắt", "Quản lý từ viết tắt và nội dung thay thế");
         }
         6 => {
@@ -702,7 +770,7 @@ unsafe fn paint(dc: HDC) {
         card(dc, rect(305, 400, 348, 44), c.field, 5, c.line);
         line(674, 399, 36, 46, "\u{e72a}", 4, c.tint);
         let raw = text(EDIT);
-        let result = if p.enabled {
+        let result = if p.enabled || p.expand && p.english_macros {
             crate::INPUT.with_borrow(|e| String::from_utf16_lossy(&e.preview(&raw)))
         } else {
             raw
@@ -797,7 +865,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
         METHOD_LINK | CODE_LINK | APPS_LINK => {
             let (i, title, desc) = match id {
                 METHOD_LINK => (1, "Kiểu gõ", method().to_owned()),
-                CODE_LINK => (2, "Bảng mã", "Unicode".to_owned()),
+                CODE_LINK => (2, "Bảng mã", ENCODINGS[p.encoding].to_owned()),
                 _ => (
                     4,
                     if p.allow_only {
@@ -815,45 +883,43 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             line(68, 13, 181, 22, title, 5, c.muted);
             line(68, 34, 181, 24, &desc, 1, c.ink);
         }
-        TELEX | VNI => {
-            let active = p.vni == (id == VNI);
-            let bg = if active || pressed { c.soft } else { c.card };
-            fill(dc, r, bg);
-            card(
-                dc,
-                rect(19, 21, 20, 20),
-                if active { c.accent } else { c.muted },
-                10,
-                bg,
-            );
-            card(dc, rect(21, 23, 16, 16), bg, 8, bg);
-            if active {
-                card(dc, rect(24, 26, 10, 10), c.accent, 5, bg);
-                line(716, 0, 85, 62, "Đang dùng", 5, c.tint);
-            }
-            line(55, 9, 580, 22, &name, 1, c.ink);
-            line(
-                55,
-                31,
-                629,
-                21,
-                if id == TELEX {
-                    "aa → â  ·  ow → ơ  ·  w → ư  ·  s, f, r, x, j để đặt dấu"
-                } else {
-                    "a6 → â  ·  o7 → ơ  ·  u7 → ư  ·  phím 1–5 để đặt dấu"
-                },
-                5,
-                c.muted,
-            );
+        METHOD | OUTPUT | SOURCE | DEST => {
+            let selected = match id {
+                METHOD => method(),
+                OUTPUT => ENCODINGS[p.encoding],
+                SOURCE => ENCODINGS[FROM.get()],
+                _ => ENCODINGS[TO.get()],
+            };
+            panel(dc, r, 6, if pressed { c.tint } else { c.edge }, c.card);
+            line(12, 0, 190, 34, selected, 0, c.ink);
+            line(212, 0, 28, 34, "\u{e70d}", 4, c.ink);
         }
-        FREE | MODERN | EXPAND | LOGIN | LOCATION | AUTO_CHECK | PRELOAD => {
+        SOUND | SPELL | RESTORE | REMEMBER | EXTENDED | CASE | EN_MACRO | PUNCT | FREE | MODERN
+        | EXPAND | LOGIN | LOCATION | AUTO_CHECK | PRELOAD => {
             let (active, note) = match id {
+                SPELL => (p.spell, "Tắt để đặt dấu cả khi âm tiết chưa hợp lệ"),
+                RESTORE => (
+                    p.restore,
+                    "Trả lại từ như windows khi nhấn Space hoặc dấu câu",
+                ),
+                SOUND => (
+                    p.sound,
+                    "Hai nốt đi lên khi bật tiếng Việt, đi xuống khi chuyển sang Anh",
+                ),
+                REMEMBER => (
+                    p.remember,
+                    "Dùng phím tắt trong từng ứng dụng để lưu lựa chọn. Ưu tiên danh sách trên.",
+                ),
+                EXTENDED => (p.extended, "Bật khi cần dùng các tổ hợp Shift bên dưới"),
+                CASE => (p.exact, "TP và tp có thể thay cho hai nội dung khác nhau"),
+                EN_MACRO => (p.english_macros, "Cho phép thay từ khi đang ở chế độ E"),
+                PUNCT => (p.punctuation, "Giữ dấu câu sau cụm được thay thế"),
                 AUTO_CHECK => (
                     p.automatic,
                     "Chỉ kiểm tra bản phát hành chính thức trên GitHub",
                 ),
                 PRELOAD => (p.preload, "Xác minh chữ ký và hỏi trước khi cài đặt"),
-                FREE => (p.free, "Gõ banf hoặc bafn để viết bàn"),
+                FREE => (p.free, "Cho phép nhập dấu sau phụ âm cuối"),
                 MODERN => (p.modern, "Viết hoà, thuý, khoẻ thay cho hòa, thúy, khỏe"),
                 EXPAND => (p.expand, "Nhấn Space sau từ viết tắt để thay thế"),
                 LOGIN => (AUTOSTART.get(), "Mở tKey khi đăng nhập máy tính"),

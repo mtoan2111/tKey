@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+pub mod codec;
+mod method;
+use engine::CAPACITY;
 mod engine;
 #[cfg(any(windows, target_os = "macos", test))]
 mod update;
@@ -79,7 +82,7 @@ pub unsafe extern "C" fn tk_preview(
 }
 
 /// # Safety
-/// erase points to a writable integer, out to at least 64 UTF-16 units.
+/// erase points to a writable integer, out to at least CAPACITY UTF-16 units.
 #[no_mangle]
 pub unsafe extern "C" fn tk_key(
     code: u32,
@@ -96,12 +99,16 @@ pub unsafe extern "C" fn tk_key(
     let Some(edit) = INPUT.with_borrow_mut(|e| e.key(code, address, secure)) else {
         return 0;
     };
-    if edit.count == 0 {
+    if edit.count == 0 && edit.erase == 0 {
         return -1; // TK_CONSUMED
     }
     *erase = edit.erase as i32;
     ptr::copy_nonoverlapping(edit.units.as_ptr(), out, edit.count);
-    edit.count as i32
+    if edit.count == 0 {
+        -2
+    } else {
+        edit.count as i32
+    }
 }
 pub fn address_label(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -138,7 +145,7 @@ pub unsafe extern "C" fn tk_address_label(label: *const c_char) -> bool {
 // A temporary separator replaces any selected inline browser completion.
 // Remove it and the superseded suffix in the same ordered batch.
 pub fn sequence(address: bool, erase: usize, text: &[u16], events: &mut [u16]) -> usize {
-    if erase > 64 || text.is_empty() || text.len() > 64 {
+    if erase > CAPACITY || (text.is_empty() && erase == 0) || text.len() > CAPACITY {
         return 0;
     }
     let prefix = if address && erase != 0 { 2 } else { 0 };
@@ -155,7 +162,7 @@ pub fn sequence(address: bool, erase: usize, text: &[u16], events: &mut [u16]) -
     total
 }
 /// # Safety
-/// text has count readable units and events has 130 writable units, without overlap.
+/// text has count readable units and events has 2 * CAPACITY + 2 writable units, without overlap.
 #[no_mangle]
 pub unsafe extern "C" fn tk_sequence(
     address: bool,
@@ -164,10 +171,10 @@ pub unsafe extern "C" fn tk_sequence(
     count: i32,
     events: *mut u16,
 ) -> i32 {
-    if text.is_null() || events.is_null() || !(1..=64).contains(&count) {
+    if text.is_null() || events.is_null() || !(0..=CAPACITY as i32).contains(&count) {
         return 0;
     }
-    let mut batch = [0; 130];
+    let mut batch = [0; 2 * CAPACITY + 2];
     let n = sequence(
         address,
         erase as usize,
@@ -197,4 +204,112 @@ pub unsafe extern "C" fn tk_add(key: *const c_char, value: *const c_char) -> boo
         return false;
     };
     INPUT.with_borrow_mut(|e| e.add(k, v))
+}
+
+/// # Safety
+/// map must point to a NUL-terminated UTF-8 keymap.
+#[no_mangle]
+pub unsafe extern "C" fn tk_features(
+    method: usize,
+    encoding: usize,
+    flags: u32,
+    map: *const c_char,
+) -> bool {
+    if map.is_null() {
+        return false;
+    }
+    let Ok(raw) = CStr::from_ptr(map).to_str() else {
+        return false;
+    };
+    INPUT.with_borrow_mut(|e| e.configure(method, encoding, flags, raw))
+}
+#[no_mangle]
+pub extern "C" fn tk_suppress_expansion() {
+    INPUT.with_borrow_mut(Engine::suppress_expansion)
+}
+#[no_mangle]
+pub extern "C" fn tk_english(value: bool) {
+    INPUT.with_borrow_mut(|e| e.english(value))
+}
+
+/// # Safety
+/// Both strings must be NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn tk_validate(key: *const c_char, value: *const c_char) -> bool {
+    if key.is_null() || value.is_null() {
+        return false;
+    }
+    let (Ok(k), Ok(v)) = (CStr::from_ptr(key).to_str(), CStr::from_ptr(value).to_str()) else {
+        return false;
+    };
+    engine::valid_macro(k, v)
+}
+/// # Safety
+/// data has len readable bytes. out has cap writable bytes. SIZE_MAX indicates failure.
+#[no_mangle]
+pub unsafe extern "C" fn tk_convert(
+    data: *const u8,
+    len: usize,
+    from: usize,
+    to: usize,
+    file: bool,
+    out: *mut u8,
+    cap: usize,
+) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    if data.is_null() || from >= codec::COUNT || to >= codec::COUNT {
+        return usize::MAX;
+    }
+    let bytes = std::slice::from_raw_parts(data, len);
+    let result = if file {
+        codec::file(bytes, from, to)
+    } else {
+        std::str::from_utf8(bytes)
+            .ok()
+            .map(|s| codec::convert(s, from, to).into_bytes())
+    };
+    let Some(result) = result else {
+        return usize::MAX;
+    };
+    if !out.is_null() && cap >= result.len() {
+        ptr::copy_nonoverlapping(result.as_ptr(), out, result.len());
+    }
+    result.len()
+}
+
+// Two short ascending / descending notes, kept alive for asynchronous playback.
+fn chime(vi: bool) -> Vec<u8> {
+    use std::f32::consts::PI;
+    const FRAMES: u32 = 2880;
+    let mut data = b"RIFF".to_vec();
+    data.extend((36 + FRAMES * 2).to_le_bytes());
+    data.extend(b"WAVEfmt ");
+    for v in [16u32, 0x10001, 24000, 48000, 0x100002] {
+        data.extend(v.to_le_bytes())
+    }
+    data.extend(b"data");
+    data.extend((FRAMES * 2).to_le_bytes());
+    for i in 0..FRAMES {
+        let f = if (i >= FRAMES / 2) == vi {
+            880.0
+        } else {
+            587.33
+        };
+        let t = (i % (FRAMES / 2)) as f32 / 24000.;
+        let level = (PI * t / 0.06).sin().powi(2);
+        data.extend(((4800. * level * (2. * PI * f * t).sin()) as i16).to_le_bytes());
+    }
+    data
+}
+static SOUNDS: std::sync::LazyLock<[Vec<u8>; 2]> =
+    std::sync::LazyLock::new(|| [chime(false), chime(true)]);
+/// # Safety
+/// len must be a writable size_t. The sample is owned by the library.
+#[no_mangle]
+pub unsafe extern "C" fn tk_sound(vi: bool, len: *mut usize) -> *const u8 {
+    let bytes = &SOUNDS[vi as usize];
+    *len = bytes.len();
+    bytes.as_ptr()
 }

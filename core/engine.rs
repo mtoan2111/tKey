@@ -3,6 +3,12 @@
 // ukengine.cpp (VSeqList, VCPairList, getTonePosition). Rust port 2026-12-17.
 // Internally, upper-case ASCII codes stand for *shapes*, not letter case.
 // A B E O Q U D = â ă ê ô ơ ư đ. Actual case survives every transformation.
+use crate::{
+    codec,
+    method::{Action, Method},
+};
+pub const CAPACITY: usize = 256;
+const RAW: usize = 64;
 const MAX: usize = 12;
 const HISTORY: usize = 512;
 const VOWELS: &[u8] = b"aABeEioOQuUy";
@@ -99,7 +105,7 @@ impl Word {
         }
         self.len += 1;
     }
-    fn parse(&self) -> Option<Nucleus> {
+    fn parse(&self, relaxed: bool) -> Option<Nucleus> {
         let word = &self.letters[..self.len];
         let mut start = word.iter().position(|b| VOWELS.contains(b))?;
         // In "gia" and "qua" the i/u belongs to the onset. In "gì" it does not.
@@ -113,6 +119,14 @@ impl Word {
                 .iter()
                 .take_while(|b| VOWELS.contains(b))
                 .count();
+        if relaxed {
+            let end = word.iter().rposition(|c| VOWELS.contains(c))? + 1;
+            let start = word[..end]
+                .iter()
+                .rposition(|c| !VOWELS.contains(c))
+                .map_or(start, |i| start.max(i + 1));
+            return Some(Nucleus { start, end });
+        }
         let onset = &word[..start];
         let nucleus = &word[start..end];
         let tail = &word[end..];
@@ -306,24 +320,43 @@ pub struct Engine {
     in_address: bool,
     // Exact shortcut key and tone position before its vowel was inserted.
     shortcut: Option<(u8, usize)>,
-    vni: bool,
+    method: Method,
+    encoding: usize,
+    auto_restore: bool,
+    relaxed: bool,
+    one_word: bool,
+    bypass: bool,
+    english: bool,
+    exact: bool,
+    punctuation: bool,
+    changed: bool,
+    phrases: bool,
+    prefix: Vec<(String, usize)>,
     modern: bool,
     literal: bool,
     strict: bool,
     expand: bool,
-    macros: Vec<(String, Vec<u16>)>,
+    macros: std::collections::BTreeMap<String, Vec<u16>>,
     typed: usize,
     visible: usize,
 }
 pub struct Edit {
     pub erase: usize,
-    pub units: [u16; 64],
+    pub units: [u16; CAPACITY],
     pub count: usize,
 }
 impl Engine {
     // Run the sample field independently of the system keyboard hook.
     pub fn preview(&self, text: &str) -> Vec<u16> {
-        let mut sample = Self::new(self.vni, self.modern, false);
+        let mut sample = Self::new(false, self.modern, false);
+        sample.method = self.method.clone();
+        sample.encoding = self.encoding;
+        sample.auto_restore = self.auto_restore;
+        sample.relaxed = self.relaxed;
+        sample.english = self.english;
+        sample.exact = self.exact;
+        sample.punctuation = self.punctuation;
+        sample.phrases = self.phrases;
         sample.strict = self.strict;
         sample.expand = self.expand;
         if self.expand {
@@ -332,7 +365,14 @@ impl Engine {
         let mut result = Vec::new();
         for c in text.chars() {
             if let Some(edit) = sample.key(c as u32, false, false) {
-                result.truncate(result.len().saturating_sub(edit.erase));
+                for _ in 0..edit.erase {
+                    if self.encoding == codec::COMBINING
+                        && result.last().is_some_and(|c| (0x300..=0x36f).contains(c))
+                    {
+                        result.pop();
+                    }
+                    result.pop();
+                }
                 result.extend_from_slice(&edit.units[..edit.count]);
             } else {
                 result.extend_from_slice(c.encode_utf16(&mut [0; 2]));
@@ -343,7 +383,7 @@ impl Engine {
 
     pub fn new(vni: bool, modern: bool, literal: bool) -> Self {
         Self {
-            vni,
+            method: Method::builtin(vni as usize),
             modern,
             literal,
             ..Self::default()
@@ -352,6 +392,8 @@ impl Engine {
     pub fn reset(&mut self) {
         self.history = History::default();
         self.in_address = false;
+        self.bypass = false;
+        self.prefix.clear();
         self.clear_word();
     }
     fn clear_word(&mut self) {
@@ -360,50 +402,183 @@ impl Engine {
         self.shortcut = None;
         self.typed = 0;
         self.visible = 0;
+        self.changed = false;
+        self.one_word = false;
     }
     pub fn options(&mut self, free: bool, expand: bool) {
         self.reset();
         self.strict = !free;
         self.expand = expand;
         self.macros.clear();
+        self.phrases = false;
+    }
+    pub fn configure(&mut self, id: usize, encoding: usize, flags: u32, map: &str) -> bool {
+        let method = match id {
+            0..=4 => Method::builtin(id),
+            5 => {
+                let Some(m) = Method::parse(map) else {
+                    return false;
+                };
+                m
+            }
+            _ => return false,
+        };
+        if encoding >= codec::COUNT {
+            return false;
+        }
+        self.reset();
+        self.method = method;
+        self.encoding = encoding;
+        self.auto_restore = flags & 1 != 0;
+        self.relaxed = flags & 2 != 0;
+        self.english = flags & 4 != 0;
+        self.exact = flags & 8 != 0;
+        self.punctuation = flags & 16 != 0;
+        true
+    }
+    pub fn suppress_expansion(&mut self) {
+        self.typed = RAW + 1;
+        self.prefix.clear();
+    }
+    pub fn english(&mut self, value: bool) {
+        if self.english != value {
+            self.reset();
+            self.english = value
+        }
     }
     pub fn add(&mut self, key: &str, value: &str) -> bool {
-        if key.is_empty()
-            || key.len() > 16
-            || !key.bytes().all(|b| b.is_ascii_alphanumeric())
-            || value.trim().is_empty()
-            || value.chars().any(char::is_control)
-            || value.encode_utf16().count() > 60
-        {
+        if !valid_macro(key, value) {
             return false;
         }
         let value = value.encode_utf16().collect();
-        if let Some(item) = self
-            .macros
-            .iter_mut()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
-        {
-            item.1 = value;
-        } else {
-            self.macros.push((key.to_ascii_lowercase(), value));
-        }
+        self.phrases |= key.contains(' ');
+        self.macros.insert(key.to_owned(), value);
         true
     }
-    fn expansion(&self) -> Option<&[u16]> {
-        if !self.expand || self.typed == 0 || self.macros.is_empty() {
-            return None;
-        }
-        if self.typed > 16 {
+    fn raw(&self) -> Option<&[u8]> {
+        if self.typed == 0 || self.typed > RAW || self.in_address {
             return None;
         }
         let end = self.history.key_len;
-        let raw = &self.history.keys[end.checked_sub(self.typed)?..end];
+        Some(&self.history.keys[end.checked_sub(self.typed)?..end])
+    }
+    fn expansion(&self) -> Option<(usize, &[u16])> {
+        if !self.expand || self.macros.is_empty() {
+            return None;
+        }
+        let raw = self.raw()?;
+        let matches = |a: &[u8], b: &[u8]| a == b || !self.exact && a.eq_ignore_ascii_case(b);
         self.macros
             .iter()
-            .find(|(key, _)| key.as_bytes() == raw)
-            .map(|(_, text)| text.as_slice())
+            .filter_map(|(key, value)| {
+                let mut parts = key.rsplit(' ');
+                if !matches(parts.next()?.as_bytes(), raw) {
+                    return None;
+                }
+                let mut erase = self.visible;
+                let mut past = self.prefix.iter().rev();
+                for part in parts {
+                    let (word, width) = past.next()?;
+                    if !matches(part.as_bytes(), word.as_bytes()) {
+                        return None;
+                    }
+                    erase += width + 1;
+                }
+                Some((erase, value.as_slice(), key.len()))
+            })
+            .max_by_key(|x| x.2)
+            .map(|(erase, value, _)| (erase, value))
     }
-
+    fn restore(&self) -> Option<Edit> {
+        if !self.changed || self.english || self.visible == 0 {
+            return None;
+        }
+        let raw = self.raw()?;
+        let mut edit = Edit {
+            erase: self.visible,
+            count: raw.len(),
+            units: [0; CAPACITY],
+        };
+        for (dst, &b) in edit.units.iter_mut().zip(raw) {
+            *dst = b as u16
+        }
+        Some(edit)
+    }
+    fn auto(&self) -> bool {
+        self.auto_restore
+            && !self.one_word
+            && self.changed
+            && self.raw().is_some()
+            && (self.word.extra > 0 || self.word.parse(false).is_none())
+    }
+    fn separator(&mut self, code: u32) -> Option<Edit> {
+        let mut out = if code == 32 || self.punctuation {
+            self.expansion().and_then(|(erase, value)| {
+                let encoded = codec::encode(&String::from_utf16_lossy(value), self.encoding);
+                let count = encoded.encode_utf16().count();
+                if count >= CAPACITY || erase > CAPACITY {
+                    return None;
+                }
+                let mut edit = Edit {
+                    erase,
+                    count,
+                    units: [0; CAPACITY],
+                };
+                for (dst, u) in edit.units.iter_mut().zip(encoded.encode_utf16()) {
+                    *dst = u
+                }
+                Some(edit)
+            })
+        } else {
+            None
+        };
+        let restored = out.is_none() && self.auto();
+        if restored {
+            out = self.restore()
+        }
+        if let Some(edit) = &mut out {
+            edit.units[edit.count] = code as u16;
+            edit.count += 1;
+            if restored {
+                // Preserve earlier words after an automatic English correction.
+                self.word = Word::default();
+                for &u in &edit.units[..edit.count - 1] {
+                    if self.word.len < MAX {
+                        self.word.push(u as u8)
+                    } else {
+                        self.word.extra += 1
+                    }
+                }
+                self.prefix.clear();
+                self.prepare();
+                self.end_word();
+            } else {
+                self.reset();
+            }
+        } else {
+            if code == 32 && self.phrases && self.expand && self.raw().is_some() {
+                let word = String::from_utf8_lossy(self.raw().unwrap()).into_owned();
+                self.prefix.push((word, self.visible));
+                // Keep only a suffix that can still become a configured phrase.
+                while !self.prefix.is_empty()
+                    && !self.macros.keys().any(|k| {
+                        let mut parts = k.split(' ');
+                        self.prefix.iter().all(|(word, _)| {
+                            parts.next().is_some_and(|part| {
+                                part == word || !self.exact && part.eq_ignore_ascii_case(word)
+                            })
+                        }) && parts.next().is_some()
+                    })
+                {
+                    self.prefix.remove(0);
+                }
+            } else {
+                self.prefix.clear()
+            }
+            self.end_word();
+        }
+        out
+    }
     // Never restore abbreviation keys, and never track previous address-bar words.
     fn boundary(&mut self) {
         if !self.in_address {
@@ -433,17 +608,20 @@ impl Engine {
         self.clear_word();
     }
 
-    // A real Space is a word boundary even when another key follows in
-    // the same event burst. Only an exact shortcut needs a target check.
     pub fn plain_space(&mut self) -> bool {
-        if self.expansion().is_some() {
+        if self.bypass {
+            self.reset();
+            return true;
+        }
+        if self.expansion().is_some() || self.auto() {
             return false;
         }
         self.prepare();
-        self.end_word();
+        self.bypass = false;
+        self.separator(32);
         true
     }
-
+    // F8..F10 are represented by commands outside the Unicode scalar range.
     pub fn key(&mut self, code: u32, address: bool, secure: bool) -> Option<Edit> {
         if secure || (address && self.literal) {
             self.reset();
@@ -451,116 +629,157 @@ impl Engine {
         }
         if address != self.in_address {
             self.reset();
-            self.in_address = address;
+            self.in_address = address
         }
-        if code != 8 {
-            self.prepare();
-        }
-        if code == 8 && self.word.len == 0 {
-            self.clear_word();
-            if let Some(word) = self.history.backspace() {
-                self.word = word;
-                self.reopened = true;
+        if code >= 0x110000 {
+            if address || self.english {
+                return None;
             }
-            self.history.undo_key(self.word.len == 0);
-            self.typed = 17;
+            match code {
+                0x110000 => {
+                    let edit = self.restore();
+                    self.reset();
+                    return edit;
+                }
+                0x110001 => self.bypass = true,
+                0x110002 => self.one_word = true,
+                _ => self.reset(),
+            }
             return None;
         }
-        let reopened = std::mem::take(&mut self.reopened);
-        if code < 32 && code != 8 || code == 127 {
+        if std::mem::take(&mut self.bypass) || code < 32 && code != 8 || code == 127 {
             self.reset();
             return None;
         }
-        if code < 128
-            && (code as u8).is_ascii_punctuation()
-            && (self.vni || !matches!(code, 91 | 93 | 123 | 125))
-        {
-            self.end_word();
-            return None;
+        if code != 8 {
+            self.prepare()
         }
-        if code != 32 && !address {
-            if code == 8 {
-                self.history
-                    .undo_key(self.word.len == 1 && self.word.extra == 0);
-            } else {
-                let key = if self.expand
-                    && !self.macros.is_empty()
-                    && self.typed < 16
-                    && code < 128
-                    && (code as u8).is_ascii_alphanumeric()
-                {
-                    (code as u8).to_ascii_lowercase()
-                } else {
-                    1
-                };
-                self.history.record(key);
+        if code == 8 {
+            self.prefix.clear();
+            self.typed = RAW + 1;
+            self.history
+                .undo_key(self.word.len == 1 && self.word.extra == 0);
+            if self.word.len == 0 {
+                self.clear_word();
+                if let Some(word) = self.history.backspace() {
+                    self.word = word;
+                    self.reopened = true;
+                }
+                self.typed = RAW + 1;
+                return None;
             }
         }
         if code > 127 {
             self.shortcut = None;
+            self.typed = RAW + 1;
+            if !address {
+                self.history.record(1);
+            }
+            if self.english {
+                return None;
+            }
             if self.word.len == MAX && Word::default().push_shaped(code) {
-                self.word.extra = self.word.extra.saturating_add(1);
-                self.typed = 17;
-            } else if self.word.len < MAX && self.word.push_shaped(code) {
-                self.typed = 17; // The abbreviation alphabet is ASCII only.
-            } else {
+                self.word.extra = self.word.extra.saturating_add(1)
+            } else if self.word.len == MAX || !self.word.push_shaped(code) {
                 self.reset();
+                return None;
+            }
+            if self.encoding > 0 {
+                let mut edit = Edit {
+                    erase: 0,
+                    count: 1,
+                    units: [0; CAPACITY],
+                };
+                edit.units[0] = code as u16;
+                edit.encode(self.encoding);
+                return Some(edit);
             }
             return None;
         }
-        if code == 32 {
-            // Do not send user-defined expansions to a browser search provider.
-            let expansion = if address { None } else { self.expansion() };
-            let Some(value) = expansion else {
-                self.end_word();
-                return None;
-            };
-            let mut edit = Edit {
-                erase: self.visible,
-                units: [0; 64],
-                count: value.len() + 1,
-            };
-            edit.units[..value.len()].copy_from_slice(value);
-            edit.units[value.len()] = 32;
+        let c = code as u8;
+        let action = if self.english {
+            Action::Plain
+        } else {
+            self.method.get(c)
+        };
+        if code == 32 || c.is_ascii_punctuation() && action == Action::Plain {
+            return self.separator(code);
+        }
+        if action == Action::Escape {
             self.reset();
-            return Some(edit);
+            self.bypass = true;
+            return Some(Edit {
+                erase: 0,
+                count: 0,
+                units: [0; CAPACITY],
+            });
         }
-        if address {
-            self.typed = 0;
-            self.visible = 0;
-            return self.compose(code, reopened, address);
+        let reopened = std::mem::take(&mut self.reopened);
+        let old = self.word;
+        let mut edit = if self.english {
+            None
+        } else {
+            self.compose(code, reopened, address, action)
+        };
+        if c.is_ascii_punctuation() && !matches!(action, Action::Direct(..)) && edit.is_none() {
+            self.word = old;
+            return self.separator(code);
         }
-        if !self.expand || self.macros.is_empty() {
-            return self.compose(code, reopened, address);
-        }
-        if code < 128 && (code as u8).is_ascii_alphanumeric() {
-            self.typed = (self.typed + 1).min(17);
-            let edit = self.compose(code, reopened, address);
-            if let Some(change) = &edit {
-                self.visible = self.visible.saturating_sub(change.erase) + change.count;
-            } else {
-                self.visible = (self.visible + 1).min(64);
+        if self.encoding != 0 {
+            if let Some(delta) = &mut edit {
+                delta.erase = old.width(delta.erase, self.encoding);
+                delta.encode(self.encoding);
+            } else if code == 8 && old.extra == 0 {
+                let width = old.width(1, self.encoding);
+                if width > 1 {
+                    edit = Some(Edit {
+                        erase: width,
+                        count: 0,
+                        units: [0; CAPACITY],
+                    })
+                }
             }
+        }
+        if c.is_ascii_punctuation()
+            && matches!(action, Action::Direct(..))
+            && self.shortcut.is_none()
+        {
+            self.prefix.clear();
             return edit;
         }
-        // Editing an abbreviation cancels expansion until the next word.
-        if code == 8 || matches!(code, 91 | 93 | 123 | 125) {
-            self.typed = 17;
-        } else {
-            self.reset();
+        if !address && code != 8 {
+            if self.typed < RAW {
+                self.typed += 1;
+                self.history.record(c);
+            } else {
+                self.typed = RAW + 1;
+                self.history.record(1);
+            }
+            if let Some(delta) = &edit {
+                self.changed = true;
+                self.visible =
+                    self.visible.saturating_sub(delta.erase) + delta.width(self.encoding);
+            } else {
+                self.visible = self.visible.saturating_add(1);
+            }
         }
-        self.compose(code, reopened, address)
+        edit
     }
 
-    fn telex_shortcut(&mut self, c: u8, address: bool) -> Option<Edit> {
+    fn telex_shortcut(
+        &mut self,
+        c: u8,
+        address: bool,
+        action: Action,
+        relaxed: bool,
+    ) -> Option<Edit> {
         let previous = self.shortcut.take();
-        let shape = match c {
-            b'[' | b'{' => b'Q',
-            b']' | b'}' => b'U',
-            b'w' | b'W' if !address => b'U',
+        let (shape, upper) = match action {
+            Action::Direct(shape, upper) => (shape, upper),
+            Action::TelexW if !address => (b'U', c.is_ascii_uppercase()),
             _ => return None,
         };
-        let is_w = c.is_ascii_alphabetic();
+        let is_w = action == Action::TelexW;
         let w = &mut self.word;
         let repeated = previous.filter(|&(key, _)| key == c);
         let old = *w;
@@ -574,10 +793,10 @@ impl Engine {
             if is_w && w.letters[..w.len].iter().any(|v| VOWELS.contains(v)) {
                 return None;
             }
-            let upper = matches!(c, b'{' | b'}' | b'W');
+
             w.push(if upper { b'A' } else { b'a' });
             w.letters[w.len - 1] = shape;
-            if let Some(n) = w.parse() {
+            if let Some(n) = w.parse(relaxed) {
                 w.place(n, self.modern);
             } else if is_w {
                 *w = old;
@@ -591,13 +810,13 @@ impl Engine {
         }
         let mut edit = Edit {
             erase: old.len - first,
-            units: [0; 64],
+            units: [0; CAPACITY],
             count: w.len - first,
         };
         for i in first..w.len {
             edit.units[i - first] = w.glyph(i);
         }
-        if repeated.is_some() && !is_w {
+        if repeated.is_some() && !is_w && c.is_ascii_punctuation() {
             // The second bracket changes the first one into one literal separator.
             self.word.len -= 1;
             self.end_word();
@@ -605,12 +824,19 @@ impl Engine {
         Some(edit)
     }
 
-    fn compose(&mut self, code: u32, reopened: bool, address: bool) -> Option<Edit> {
+    fn compose(
+        &mut self,
+        code: u32,
+        reopened: bool,
+        address: bool,
+        action: Action,
+    ) -> Option<Edit> {
+        let relaxed = self.relaxed || self.one_word;
         if code == 8 && self.word.extra > 0 {
             self.word.extra -= 1;
             return None;
         }
-        if !self.vni && (code as u8).is_ascii_digit() {
+        if action == Action::Plain && (code as u8).is_ascii_digit() {
             self.boundary();
             return None;
         }
@@ -622,10 +848,8 @@ impl Engine {
             self.word.extra = self.word.extra.saturating_add(1);
             return None;
         }
-        if !self.vni {
-            if let Some(edit) = self.telex_shortcut(code as u8, address) {
-                return Some(edit);
-            }
+        if let Some(edit) = self.telex_shortcut(code as u8, address, action, relaxed) {
+            return Some(edit);
         }
         let w = &mut self.word;
         if code == 8 {
@@ -641,13 +865,13 @@ impl Engine {
             } else if w.tone != 0 && !address {
                 // Like X-UniKey's processBackspace, move a surviving tone
                 // when deleting a final consonant changes its vowel position.
-                if let Some(n) = w.parse() {
+                if let Some(n) = w.parse(relaxed) {
                     w.place(n, self.modern);
                     if w.marked != old_mark {
                         let start = old_mark.min(w.marked);
                         let mut edit = Edit {
                             erase: w.len + 1 - start,
-                            units: [0; 64],
+                            units: [0; CAPACITY],
                             count: w.len - start,
                         };
                         for i in start..w.len {
@@ -659,41 +883,29 @@ impl Engine {
             }
             return None;
         }
-        if !(code as u8).is_ascii_alphabetic() && !(self.vni && (code as u8).is_ascii_digit()) {
-            *w = Word::default();
-            return None;
-        }
         let old = *w;
         let c = code as u8;
-        let key = c.to_ascii_lowercase();
-        let tone = if self.vni {
-            b"012345".iter().position(|&v| v == key)
+        let tone = if let Action::Tone(t) = action {
+            Some(t as usize)
         } else {
-            b"zsfrxj".iter().position(|&v| v == key)
+            None
         };
-        let dd = key == if self.vni { b'9' } else { b'd' };
-        let shape = if self.vni {
-            match key {
-                b'6' => b'^',
-                b'7' => b'+',
-                b'8' => b'(',
-                _ => 0,
-            }
-        } else if b"aeow".contains(&key) {
-            key
-        } else {
-            0
+        let dd = action == Action::Cross;
+        let shape = match action {
+            Action::Shape(s) => s,
+            Action::TelexW => b'w',
+            _ => 0,
         };
         let mut consumed = false;
         if dd
             && (!self.strict || w.len == 1)
             && w.len > 0
             && matches!(w.letters[0], b'd' | b'D')
-            && (w.len == 1 || w.parse().is_some())
+            && (w.len == 1 || w.parse(relaxed).is_some())
         {
             consumed = w.letters[0] == b'd';
             w.letters[0] = if consumed { b'D' } else { b'd' };
-        } else if let Some(n) = w.parse() {
+        } else if let Some(n) = w.parse(relaxed) {
             if self.strict && n.end < w.len && !(tone.is_some() && w.tone != 0) {
                 w.push(c);
                 return None;
@@ -704,13 +916,15 @@ impl Engine {
                 if reopened && t != 0 && w.tone == t as u8 {
                     return Some(Edit {
                         erase: 0,
-                        units: [0; 64],
+                        units: [0; CAPACITY],
                         count: 0,
                     });
                 }
                 // Explicit tone corrections take precedence over spelling heuristics.
                 // khachf must produce the same result as khafch.
-                let closed = w.tone == 0 && matches!(&w.letters[n.end..w.len], b"c" | b"p" | b"t");
+                let closed = !relaxed
+                    && w.tone == 0
+                    && matches!(&w.letters[n.end..w.len], b"c" | b"p" | b"t");
                 if !(closed && (2..=4).contains(&t)) && (t > 0 || w.tone > 0) {
                     consumed = w.tone != t as u8;
                     w.tone = if consumed { t as u8 } else { 0 };
@@ -718,7 +932,7 @@ impl Engine {
                 }
             } else if shape != 0 {
                 let result = reshape(w, n, shape);
-                if result.is_some() && w.parse().is_some() {
+                if result.is_some() && w.parse(relaxed).is_some() {
                     consumed = result == Some(true);
                     w.place(n, self.modern);
                 } else {
@@ -728,7 +942,7 @@ impl Engine {
         }
         if !consumed {
             w.push(c);
-            if let Some(n) = w.parse() {
+            if let Some(n) = w.parse(relaxed) {
                 let vowels = &w.letters[n.start..n.end];
                 if (n.end < w.len && matches!(vowels, b"Uo" | b"uQ"))
                     || matches!(vowels, b"uQi" | b"uQu")
@@ -746,7 +960,7 @@ impl Engine {
             .find(|&i| old.letters[i] != w.letters[i] || old.tone_at(i) != w.tone_at(i))?;
         let mut edit = Edit {
             erase: old.len - first,
-            units: [0; 64],
+            units: [0; CAPACITY],
             count: w.len - first,
         };
         for i in first..w.len {
@@ -754,6 +968,17 @@ impl Engine {
         }
         Some(edit)
     }
+}
+
+pub fn valid_macro(key: &str, value: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= RAW
+        && key
+            .split(' ')
+            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        && !value.trim().is_empty()
+        && !value.chars().any(char::is_control)
+        && value.encode_utf16().count() < CAPACITY
 }
 
 // Some(false) reverses a previous mark and emits the repeated key literally.
@@ -791,8 +1016,8 @@ fn reshape(w: &mut Word, n: Nucleus, key: u8) -> Option<bool> {
             (b'e' | b'^', b'e' | b'E') => (b'e', b'E'),
             (b'o' | b'^', b'o' | b'O' | b'Q') => (b'o', b'O'),
             (b'w' | b'(', b'a' | b'A' | b'B') => (b'a', b'B'),
-            (b'w' | b'+', b'o' | b'O' | b'Q') => (b'o', b'Q'),
-            (b'w' | b'+', b'u' | b'U') => (b'u', b'U'),
+            (b'w' | b'+' | b'q', b'o' | b'O' | b'Q') => (b'o', b'Q'),
+            (b'w' | b'+' | b'u', b'u' | b'U') => (b'u', b'U'),
             _ => continue,
         };
         let adding = *base != target;
@@ -802,6 +1027,43 @@ fn reshape(w: &mut Word, n: Nucleus, key: u8) -> Option<bool> {
     None
 }
 
+impl Word {
+    fn width(&self, n: usize, encoding: usize) -> usize {
+        if encoding <= codec::COMBINING {
+            return n;
+        }
+        (self.len.saturating_sub(n)..self.len)
+            .map(|i| {
+                codec::encode(&String::from_utf16_lossy(&[self.glyph(i)]), encoding)
+                    .chars()
+                    .count()
+            })
+            .sum()
+    }
+}
+impl Edit {
+    fn encode(&mut self, encoding: usize) {
+        let text = codec::encode(
+            &String::from_utf16_lossy(&self.units[..self.count]),
+            encoding,
+        );
+        self.count = 0;
+        for unit in text.encode_utf16() {
+            self.units[self.count] = unit;
+            self.count += 1
+        }
+    }
+    fn width(&self, encoding: usize) -> usize {
+        if encoding == codec::COMBINING {
+            self.units[..self.count]
+                .iter()
+                .filter(|&&c| !(0x300..=0x36f).contains(&c))
+                .count()
+        } else {
+            self.count
+        }
+    }
+}
 #[cfg(test)]
 mod history_tests {
     use super::*;

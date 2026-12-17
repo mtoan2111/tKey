@@ -26,8 +26,11 @@ enum SectionID: Int, CaseIterable {
   }
   func matches(_ query: String) -> Bool {
     let tags = [
-      "gõ thử trạng thái Việt English", "telex vni dấu tự do gõ tắt viết tắt", "unicode dựng sẵn",
-      "ctrl shift alt option chuyển chế độ", "danh sách chỉ bật chương trình loại trừ",
+      "gõ thử trạng thái Việt English",
+      "telex simple viqr vni chính tả khôi phục tự định nghĩa dấu tự do gõ tắt viết tắt",
+      "unicode dựng sẵn tổ hợp tcvn3 vni windows viqr chuyển mã clipboard tệp",
+      "ctrl shift alt option chuyển chế độ âm thanh",
+      "ghi nhớ danh sách chỉ bật chương trình loại trừ",
       "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập trợ năng",
       "tkey phiên bản giấy phép thoát cập nhật github",
     ]
@@ -107,8 +110,14 @@ struct Panel: View {
   @FocusState private var searching: Bool
   private var p: Palette { Palette(dark: s.theme == 0 ? scheme == .dark : s.theme == 2) }
   private var mode: String { s.enabled ? "Tiếng Việt" : "English" }
-  private var method: String { s.vni ? "VNI" : "Telex" }
-  private var sample: String { s.vni ? "Tie6ng1 Vie6t5" : "Tieengs Vieetj" }
+  private var method: String { methodNames[s.method] }
+  @State private var from = 0
+  @State private var to = 1
+  @State private var feedback = ""
+  private var sample: String {
+    [3, 4].contains(s.method)
+      ? "Tie^ng' Vie^t." : (s.method == 1 ? "Tie6ng1 Vie6t5" : "Tieengs Vieetj")
+  }
   private var shortcut: [String] {
     hotkeys[s.hot].keys.map { ["⌃": "Ctrl", "⌥": "Option", "⇧": "Shift"][$0] ?? $0 }
   }
@@ -214,7 +223,7 @@ struct Panel: View {
       HStack(spacing: 12) {
         Text(s.enabled ? "V" : "E").font(.system(size: 16, weight: .bold)).foregroundColor(.white)
           .frame(width: 34, height: 34).background(p.accent, in: RoundedRectangle(cornerRadius: 8))
-        detail(mode, "\(method) · Unicode")
+        detail(mode, "\(method) · \(encodingNames[s.encoding])")
       }.padding(.horizontal, 14).frame(height: 62).tile(p)
     }.padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 16).frame(width: 256)
   }
@@ -301,7 +310,7 @@ struct Panel: View {
         .background(p.accent, in: RoundedRectangle(cornerRadius: 8))
       HStack(spacing: 12) {
         summary(.method, "Kiểu gõ", method)
-        summary(.encoding, "Bảng mã", "Unicode")
+        summary(.encoding, "Bảng mã", encodingNames[s.encoding])
         summary(.apps, s.allowOnly ? "Chỉ áp dụng" : "Loại trừ", "\(s.excluded.count) ứng dụng")
       }
       if !s.ready { AccessHelp(s: s).foregroundColor(Color(rgb: 0x72441a)) }
@@ -332,7 +341,7 @@ struct Panel: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private func result(_ raw: String) -> String {
-    if !s.enabled { return raw }
+    if !s.enabled && !(s.englishMacros && s.expand) { return raw }
     var output = [UInt16](repeating: 0, count: 256)
     let size = tk_preview(raw, &output, output.count)
     if size > output.count {
@@ -379,34 +388,32 @@ struct Panel: View {
     }.padding(.vertical, 19).padding(.horizontal, 24).tile(p)
   }
 
-  private func option(_ name: String, _ note: String, _ on: Bool, choose: @escaping () -> Void)
-    -> some View
-  {
-    Button(action: choose) {
-      HStack(spacing: 16) {
-        Circle().strokeBorder(on ? p.accent : p.muted, lineWidth: 2).frame(width: 20, height: 20)
-          .overlay { if on { Circle().fill(p.accent).frame(width: 10, height: 10) } }
-        detail(name, note)
-        Spacer()
-        if on {
-          Text("Đang dùng").foregroundColor(p.tint).font(.system(size: 12, weight: .semibold))
-        }
-      }.frame(height: 64).padding(.horizontal, 20).background(on ? p.soft : p.card).contentShape(
-        Rectangle())
-    }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-  }
-
   private var methods: some View {
     Group {
       VStack(alignment: .leading, spacing: 0) {
-        Text("Chọn kiểu gõ").fontWeight(.semibold).padding(.horizontal, 20).frame(height: 46)
-        divider
-        option("Telex", "aa → â  ·  ow → ơ  ·  w → ư  ·  s, f, r, x, j để đặt dấu", !s.vni) {
-          s.vni = false
+        row(
+          "Kiểu gõ",
+          [
+            "aa → â  ·  ow → ơ  ·  w → ư", "u7 → ư  ·  phím 1–5 để đặt dấu",
+            "Giữ nguyên w, [ và ]  ·  uw → ư", "a^ → â  ·  o+ → ơ  ·  a' → á",
+            "a^ → â  ·  o* → ơ  ·  a' → á", "Dùng sơ đồ phím đã nhập",
+          ][s.method]
+        ) {
+          Picker("Kiểu gõ", selection: $s.method) {
+            ForEach(0..<(s.keymap.isEmpty ? 5 : 6), id: \.self) { i in Text(methodNames[i]).tag(i) }
+          }.labelsHidden().frame(width: 175)
         }
         divider
-        option("VNI", "a6 → â  ·  o7 → ơ  ·  u7 → ư  ·  phím 1–5 để đặt dấu", s.vni) {
-          s.vni = true
+        row("Sơ đồ phím riêng", "Tệp UTF-8 theo mẫu của X-UniKey, mỗi dòng một phím") {
+          Button("Nạp tệp…") { loadText(map: true) }
+        }
+        divider
+        row("Kiểm tra âm tiết", "Tắt để đặt dấu cả khi âm tiết chưa hợp lệ") {
+          Toggle("Kiểm tra âm tiết", isOn: $s.spelling)
+        }
+        divider
+        row("Tự khôi phục phím gốc", "Trả lại từ như windows khi nhấn Space hoặc dấu câu") {
+          Toggle("Tự khôi phục", isOn: $s.restore)
         }
       }.tile(p)
       VStack(spacing: 0) {
@@ -415,11 +422,24 @@ struct Panel: View {
         }
         divider
         row(
-          "Đặt dấu tự do", s.vni ? "Gõ ban2 hoặc ba2n để viết bàn" : "Gõ banf hoặc bafn để viết bàn"
+          "Đặt dấu tự do", "Cho phép nhập dấu sau phụ âm cuối"
         ) { Toggle("Đặt dấu tự do", isOn: $s.free) }
         divider
         row("Gõ tắt", "Nhấn Space sau từ viết tắt để thay thế") {
           Toggle("Gõ tắt", isOn: $s.expand)
+        }
+      }.tile(p)
+      VStack(spacing: 0) {
+        row("Gõ tắt trong chế độ Anh", "Cho phép thay từ khi đang ở chế độ E") {
+          Toggle("Gõ tắt trong chế độ Anh", isOn: $s.englishMacros)
+        }
+        divider
+        row("Phân biệt hoa thường", "TP và tp có thể thay cho hai nội dung khác nhau") {
+          Toggle("Phân biệt hoa thường", isOn: $s.exact)
+        }
+        divider
+        row("Gõ tắt trước dấu câu", "Giữ dấu câu sau cụm được thay thế") {
+          Toggle("Gõ tắt trước dấu câu", isOn: $s.punctuation)
         }
       }.tile(p)
       macros
@@ -428,7 +448,12 @@ struct Panel: View {
 
   private var macros: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Danh sách gõ tắt (\(s.pairs.count))").fontWeight(.semibold)
+      HStack {
+        Text("Danh sách gõ tắt (\(s.pairs.count))").fontWeight(.semibold)
+        Spacer()
+        Button("Nhập…") { loadText(map: false) }
+        Button("Xuất…") { exportPairs() }.disabled(s.pairs.isEmpty)
+      }
       HStack(spacing: 12) {
         TextField("Viết tắt", text: $key).frame(width: 126).onSubmit(save)
         ZStack(alignment: .leading) {
@@ -438,8 +463,9 @@ struct Panel: View {
           }
         }.padding(.horizontal, 8).frame(height: 30).clipped()
           .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(p.edge))
-        Button(s.pairs[key.lowercased()] == nil ? "Thêm" : "Lưu", action: save).buttonStyle(
-          PrimaryButton(color: p.accent))
+        Button(s.pairs[s.exact ? key : key.lowercased()] == nil ? "Thêm" : "Lưu", action: save)
+          .buttonStyle(
+            PrimaryButton(color: p.accent))
       }.textFieldStyle(.roundedBorder).controlSize(.large)
       if !error.isEmpty { Text(error).font(.caption).foregroundColor(p.tint) }
       if s.pairs.isEmpty {
@@ -469,9 +495,10 @@ struct Panel: View {
     }.padding(20).tile(p)
   }
   private func save() {
-    let k = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard tk_add(k, value) else {
-      error = "Dùng 1–16 chữ cái A–Z hoặc số. Nội dung dài tối đa 60 ký tự."
+    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    let k = s.exact ? trimmed : trimmed.lowercased()
+    guard !k.contains("\0"), !value.contains("\0"), tk_validate(k, value) else {
+      error = "Mã tối đa 64 chữ cái A–Z, số và dấu cách. Nội dung tối đa 255 đơn vị UTF-16."
       return
     }
     s.pairs[k] = value
@@ -481,18 +508,144 @@ struct Panel: View {
     value = ""
   }
 
+  private func report(_ message: String) {
+    let alert = NSAlert()
+    alert.messageText = message
+    alert.runModal()
+  }
+  private func loadText(map: Bool) {
+    let panel = NSOpenPanel()
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard let data = try? Data(contentsOf: url), data.count <= 512 * 1024,
+      let raw = String(data: data, encoding: .utf8), !raw.contains("\0")
+    else {
+      report("Cần tệp UTF-8 tối đa 512 KB.")
+      return
+    }
+    if map {
+      guard tk_features(5, s.encoding, 0, raw) else {
+        report("Sơ đồ không hợp lệ. Mỗi dòng có dạng s = Tone1.")
+        return
+      }
+      s.keymap = raw
+      s.method = 5
+      return
+    }
+    var updated = s.pairs
+    var count = 0
+    for line in raw.split(whereSeparator: \.isNewline) {
+      let parts = line.split(separator: "\t", maxSplits: 1)
+      guard parts.count == 2, tk_validate(String(parts[0]), String(parts[1])) else {
+        report("Tệp chưa được nhập. Mỗi dòng cần mã, một phím Tab và nội dung.")
+        return
+      }
+      updated[String(parts[0])] = String(parts[1])
+      count += 1
+    }
+    guard count > 0 else { return }
+    let confirm = NSAlert()
+    confirm.messageText = "Nhập \(count) dòng gõ tắt?"
+    confirm.informativeText = "Các mã trùng sẽ được thay thế."
+    confirm.addButton(withTitle: "Nhập")
+    confirm.addButton(withTitle: "Huỷ")
+    guard confirm.runModal() == .alertFirstButtonReturn else { return }
+    s.pairs = updated
+    s.expand = true
+  }
+  private func saveData(_ data: Data, name: String, source: URL? = nil) {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = name
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    if url.standardizedFileURL == source?.standardizedFileURL {
+      report("Hãy chọn tệp khác để giữ bản gốc.")
+      return
+    }
+    do { try data.write(to: url, options: .atomic) } catch { report("Không ghi được tệp.") }
+  }
+  private func exportPairs() {
+    let rows = s.pairs.keys.sorted().map { "\($0)\t\(s.pairs[$0]!)\n" }.joined()
+    saveData(Data(rows.utf8), name: "tKey.tsv")
+  }
+  private func convert(_ file: Bool) {
+    let source: URL?
+    let input: Data
+    if file {
+      let panel = NSOpenPanel()
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      source = url
+      guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+        report("Không đọc được tệp.")
+        return
+      }
+      input = data
+    } else {
+      source = nil
+      guard let text = NSPasteboard.general.string(forType: .string) else {
+        report("Clipboard chưa có văn bản.")
+        return
+      }
+      input = Data(text.utf8)
+    }
+    guard input.count <= 8 * 1024 * 1024, !input.contains(0) else {
+      report("Chỉ hỗ trợ văn bản thuần tối đa 8 MB.")
+      return
+    }
+    let output: Data? = input.withUnsafeBytes { raw in
+      let ptr = raw.bindMemory(to: UInt8.self).baseAddress
+      let n = tk_convert(ptr, input.count, from, to, file, nil, 0)
+      guard n >= 0 else { return nil }
+      var data = Data(count: n)
+      let size = data.withUnsafeMutableBytes { buf in
+        tk_convert(ptr, input.count, from, to, file, buf.bindMemory(to: UInt8.self).baseAddress, n)
+      }
+      return size == n ? data : nil
+    }
+    guard let output else {
+      report("Kiểm tra bảng mã nguồn và các ký tự ngoài bảng mã đích.")
+      return
+    }
+    if let source {
+      saveData(output, name: "tKey-" + source.lastPathComponent, source: source)
+    } else if let text = String(data: output, encoding: .utf8) {
+      let board = NSPasteboard.general
+      board.clearContents()
+      feedback =
+        board.setString(text, forType: .string)
+        ? "Đã chuyển văn bản trong clipboard." : "Không ghi được clipboard."
+    }
+  }
+  private func charset(_ name: String, _ binding: Binding<Int>) -> some View {
+    Picker(name, selection: binding) {
+      ForEach(encodingNames.indices, id: \.self) { i in Text(encodingNames[i]).tag(i) }
+    }.frame(width: 190)
+  }
   private var encoding: some View {
     Group {
-      VStack(alignment: .leading, spacing: 0) {
-        Text("Bảng mã đầu ra").fontWeight(.semibold).padding(.horizontal, 20).frame(height: 46)
-        divider
-        HStack(spacing: 14) {
-          Image(systemName: "checkmark.circle.fill").foregroundColor(p.tint).font(.title2)
-          detail("Unicode dựng sẵn", "Dùng trong tài liệu, trình duyệt và ứng dụng nhắn tin.")
-          Spacer()
-          Text("Đang dùng").foregroundColor(p.tint).font(.system(size: 12, weight: .semibold))
-        }.padding(20).background(p.soft)
+      row("Bảng mã đầu ra", "Unicode dựng sẵn phù hợp với hầu hết ứng dụng.") {
+        charset("", $s.encoding)
       }.tile(p)
+      VStack(alignment: .leading, spacing: 16) {
+        Text("Chuyển mã văn bản").fontWeight(.semibold)
+        HStack {
+          charset("Từ", $from)
+          Button {
+            let old = from
+            from = to
+            to = old
+          } label: {
+            Image(systemName: "arrow.left.arrow.right")
+          }
+          charset("Sang", $to)
+        }
+        Text(
+          "Chuyển clipboard sẽ thay nội dung hiện tại bằng văn bản thuần. Tệp kết quả được lưu riêng."
+        ).font(.system(size: 13)).foregroundColor(p.muted)
+        HStack {
+          Button("Chuyển clipboard") { convert(false) }.buttonStyle(PrimaryButton(color: p.accent))
+          Button("Chuyển tệp…") { convert(true) }
+          Text(feedback).font(.caption)
+        }.disabled(from == to)
+      }.padding(20).tile(p)
       practice
     }
   }
@@ -508,6 +661,28 @@ struct Panel: View {
               ).tag(i)
             }
           }.labelsHidden().frame(width: 215)
+        }
+        divider
+        row(
+          "Âm thanh khi chuyển Việt / Anh",
+          "Hai nốt đi lên khi bật tiếng Việt và đi xuống khi chuyển sang Anh"
+        ) {
+          Toggle("Âm thanh", isOn: $s.sound)
+        }
+        divider
+        row("Phím tắt mở rộng", "Bật khi cần dùng các tổ hợp Shift bên dưới") {
+          Toggle("Phím tắt mở rộng", isOn: $s.extended)
+        }
+        ForEach(0..<6, id: \.self) { i in
+          divider
+          row(
+            [
+              "Đổi kiểu gõ", "Đổi bảng mã", "Mở bộ chuyển mã", "Khôi phục từ đang gõ",
+              "Bỏ qua phím kế tiếp", "Bỏ kiểm tra âm tiết cho một từ",
+            ][i], s.extended ? "Toàn hệ thống" : "Chưa bật"
+          ) {
+            keys(["Shift", "F\(5+i)"])
+          }
         }
         divider
         row("Tìm cài đặt", "Trong cửa sổ tKey") { keys(["⌘", "F"]) }
@@ -583,6 +758,13 @@ struct Panel: View {
   }
   private var applications: some View {
     Group {
+      row(
+        "Ghi nhớ Việt / Anh theo ứng dụng",
+        "Dùng phím tắt trong từng ứng dụng để lưu lựa chọn. Ưu tiên danh sách bên dưới."
+      ) {
+        Button("Quên lựa chọn") { s.forgetModes() }
+        Toggle("Ghi nhớ", isOn: $s.remember)
+      }.tile(p)
       row(
         "Chế độ áp dụng",
         s.allowOnly

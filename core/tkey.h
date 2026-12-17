@@ -12,11 +12,17 @@ int tk_update_check(char version[32]);
 int tk_update_download(const char *version, void *context,
     void (*receive)(void *, const uint8_t *, size_t));
 // Single input thread. tk_key returns zero to pass the original event through,
-// TK_CONSUMED to suppress it without a text edit, or the replacement length.
-enum { TK_CONSUMED = -1 };
+// TK_CONSUMED for suppression, TK_DELETE for erase only, or the replacement length.
+enum { TK_CONSUMED = -1, TK_DELETE = -2, TK_RESTORE = 0x110000, TK_BYPASS = 0x110001, TK_RELAX = 0x110002 };
 void tk_configure(bool vni, bool modern, bool literal_address);
 void tk_options(bool free_marking, bool expand);
 bool tk_add(const char *key, const char *value);
+// flags: 1 restore, 2 relaxed, 4 English, 8 case-sensitive, 16 punctuation
+bool tk_features(size_t method, size_t encoding, uint32_t flags, const char *map);
+void tk_suppress_expansion(void);
+bool tk_validate(const char *key,const char *value);
+const uint8_t *tk_sound(bool vi,size_t *len);
+size_t tk_convert(const uint8_t *data,size_t len,size_t from,size_t to,bool file,uint8_t *out,size_t cap);
 void tk_reset(void);
 // Report modifier state after the event. Other keys cancel the gesture.
 bool tk_ctrl_shift(bool ctrl, bool shift, bool other);
@@ -25,7 +31,7 @@ bool tk_ctrl_shift(bool ctrl, bool shift, bool other);
 bool tk_plain_space(void);
 size_t tk_preview(const char *sample, uint16_t *out, size_t capacity);
 int tk_key(uint32_t character, bool address, bool secure, int *erase, uint16_t *out);
-enum { TK_CAPACITY = 64 };
+enum { TK_CAPACITY = 256 };
 bool tk_address_label(const char *utf8);
 // Caller provides TK_CAPACITY units for tk_key and 2 * TK_CAPACITY + 2 here.
 int tk_sequence(bool address, int erase, const uint16_t *text, int count, uint16_t *events);

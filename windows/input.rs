@@ -25,6 +25,7 @@ thread_local! {
     static PREVIOUS:Cell<HWND>=const {Cell::new(null_mut())};
     static SHORTCUT:Cell<bool>=const {Cell::new(false)};
     static BROWSER:Cell<bool>=const {Cell::new(false)};
+    static EXTRA_KEYS:Cell<u16>=const{Cell::new(0)};
     static HOT:Cell<bool>=const {Cell::new(false)};
     static BYPASS:Cell<bool>=const {Cell::new(false)};
 }
@@ -71,6 +72,11 @@ unsafe fn classify(hwnd: HWND) {
     BROWSER.set(browser(&name));
     let skip = hwnd != WINDOW.get()
         && (EXCLUDED.with_borrow(|apps| apps.contains(&name)) != PREFS.get().allow_only);
+    activate(if skip || hwnd == WINDOW.get() {
+        String::new()
+    } else {
+        name
+    });
     if BYPASS.replace(skip) != skip {
         PostMessageW(WINDOW.get(), UPDATE_TRAY, 0, 0);
     }
@@ -192,6 +198,15 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     }
     let vk = event.vkCode as u16;
     let (_, hot, control, shift, option) = HOTKEYS[PREFS.get().hot];
+    if (VK_F5..=VK_F10).contains(&vk) {
+        let bit = 1 << (vk - VK_F5);
+        if EXTRA_KEYS.get() & bit != 0 {
+            if up {
+                EXTRA_KEYS.set(EXTRA_KEYS.get() & !bit)
+            }
+            return true;
+        }
+    }
     if vk == hot && up && HOT.replace(false) {
         return true;
     }
@@ -227,7 +242,21 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         }
         return true;
     }
-    if !PREFS.get().enabled {
+    let prefs = PREFS.get();
+    let extra = prefs.extended
+        && !ctrl
+        && !alt
+        && down(VK_SHIFT)
+        && !down(VK_LWIN)
+        && !down(VK_RWIN)
+        && (VK_F5..=VK_F10).contains(&vk);
+    if extra && vk < VK_F8 {
+        EXTRA_KEYS.set(EXTRA_KEYS.get() | (1 << (vk - VK_F5)));
+        PostMessageW(WINDOW.get(), EXTRA, (vk - VK_F5) as usize, 0);
+        return true;
+    }
+    let special = extra && prefs.enabled;
+    if !prefs.enabled && !(prefs.expand && prefs.english_macros) {
         crate::tk_reset();
         return false;
     }
@@ -290,7 +319,8 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     state[VK_SHIFT as usize] = if down(VK_SHIFT) { 128 } else { 0 };
     state[VK_CAPITAL as usize] = (GetKeyState(VK_CAPITAL as i32) & 1) as u8;
     let mut text = [0; 8];
-    if vk == VK_BACK {
+    if special {
+    } else if vk == VK_BACK {
         text[0] = 8;
     } else if ToUnicodeEx(
         event.vkCode,
@@ -306,15 +336,25 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         return false;
     }
     let address = BROWSER.get() && (SHORTCUT.get() || kind == ADDRESS);
-    let Some(edit) = crate::INPUT.with_borrow_mut(|e| e.key(text[0] as u32, address, false)) else {
+    if special && address {
+        crate::tk_reset();
         return false;
+    }
+    let code = if special {
+        EXTRA_KEYS.set(EXTRA_KEYS.get() | (1 << (vk - VK_F5)));
+        0x110000 + (vk - VK_F8) as u32
+    } else {
+        text[0] as u32
     };
-    if edit.count == 0 {
+    let Some(edit) = crate::INPUT.with_borrow_mut(|e| e.key(code, address, false)) else {
+        return special;
+    };
+    if edit.count == 0 && edit.erase == 0 {
         return true;
     }
-    let mut units = [0; 130];
+    let mut units = [0; 2 * crate::CAPACITY + 2];
     let n = crate::sequence(address, edit.erase, &edit.units[..edit.count], &mut units);
-    let mut batch: [INPUT; 260] = zeroed();
+    let mut batch: [INPUT; 4 * crate::CAPACITY + 4] = zeroed();
     for (i, &unit) in units[..n].iter().enumerate() {
         for release in 0..2 {
             let entry = &mut batch[2 * i + release];

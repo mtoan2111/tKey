@@ -14,11 +14,19 @@ pub(crate) fn image(package: &[u8]) -> io::Result<Vec<u8>> {
         .read_to_end(&mut result)?;
     let offset = result.get(60..64).ok_or(io::ErrorKind::InvalidData)?;
     let pe = u32::from_le_bytes(offset.try_into().unwrap()) as usize;
+    let machine = if cfg!(all(windows, target_arch = "aarch64")) {
+        0xaa64u16
+    } else if cfg!(all(windows, target_arch = "x86")) {
+        0x14c
+    } else {
+        0x8664
+    };
     if !result.starts_with(b"MZ")
         || result.len() as u64 > crate::update::MAX_FILE
-        || !result
-            .get(pe..)
-            .is_some_and(|bytes| bytes.starts_with(b"PE\0\0d\x86"))
+        || !result.get(pe..).is_some_and(|bytes| {
+            bytes.starts_with(b"PE\0\0")
+                && bytes.get(4..6) == Some(machine.to_le_bytes().as_slice())
+        })
     {
         return Err(io::ErrorKind::InvalidData.into());
     }

@@ -4,13 +4,57 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+let methodNames = ["Telex", "VNI", "Simple Telex", "VIQR", "VIQR*", "Tự định nghĩa"]
+let encodingNames = ["Unicode", "Unicode tổ hợp", "TCVN3", "VNI Windows", "VIQR"]
 final class Settings: ObservableObject {
   let input = Input()
   let updater: Updater
   private let prefs: UserDefaults
   private var loading = true
-  @Published var enabled = true { didSet { apply() } }
-  @Published var vni = false { didSet { apply() } }
+  private var restoring = false
+  private var fallback = true
+  private var currentID: String?
+  private var states: [String: Bool] = [:]
+  private var sounds: [NSSound?] = [false, true].map { vi in
+    var n = 0
+    guard let data = tk_sound(vi, &n) else { return nil }
+    return NSSound(data: Data(bytes: data, count: n))
+  }
+  @Published var enabled = true {
+    didSet {
+      guard !loading else { return }
+      if !restoring {
+        if remember, let id = currentID, !input.excludes(id) {
+          states[id] = enabled
+          prefs.set(states, forKey: "appModes")
+        } else {
+          fallback = enabled
+        }
+      }
+      if oldValue != enabled && sound {
+        sounds.forEach { $0?.stop() }
+        sounds[enabled ? 1 : 0]?.play()
+      }
+      apply()
+    }
+  }
+  @Published var method = 0 { didSet { apply() } }
+  @Published var encoding = 0 { didSet { apply() } }
+  @Published var keymap = "" { didSet { apply() } }
+  @Published var restore = false { didSet { apply() } }
+  @Published var spelling = true { didSet { apply() } }
+  @Published var englishMacros = false { didSet { apply() } }
+  @Published var exact = false { didSet { apply() } }
+  @Published var punctuation = false { didSet { apply() } }
+  @Published var extended = false { didSet { apply() } }
+  @Published var sound = true { didSet { apply() } }
+  @Published var remember = false {
+    didSet {
+      guard !loading else { return }
+      activate(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+      apply()
+    }
+  }
   @Published var modern = false { didSet { apply() } }
   @Published var literal = false { didSet { apply() } }
   @Published var free = true { didSet { apply() } }
@@ -35,9 +79,23 @@ final class Settings: ObservableObject {
   init(prefs: UserDefaults = .standard) {
     self.prefs = prefs
     updater = Updater(prefs)
-    prefs.register(defaults: ["enabled": true, "free": true])
+    prefs.register(defaults: ["enabled": true, "free": true, "sound": true, "spelling": true])
     enabled = prefs.bool(forKey: "enabled")
-    vni = prefs.bool(forKey: "vni")
+    fallback = enabled
+    keymap = prefs.string(forKey: "keymap") ?? ""
+    let saved = prefs.object(forKey: "method") as? Int ?? (prefs.bool(forKey: "vni") ? 1 : 0)
+    method = methodNames.indices.contains(saved) && (saved != 5 || !keymap.isEmpty) ? saved : 0
+    let charset = prefs.integer(forKey: "encoding")
+    encoding = encodingNames.indices.contains(charset) ? charset : 0
+    sound = prefs.bool(forKey: "sound")
+    remember = prefs.bool(forKey: "remember")
+    states = prefs.dictionary(forKey: "appModes") as? [String: Bool] ?? [:]
+    spelling = prefs.bool(forKey: "spelling")
+    restore = prefs.bool(forKey: "restore")
+    exact = prefs.bool(forKey: "exact")
+    englishMacros = prefs.bool(forKey: "englishMacros")
+    punctuation = prefs.bool(forKey: "punctuation")
+    extended = prefs.bool(forKey: "extended")
     modern = prefs.bool(forKey: "modern")
     literal = prefs.bool(forKey: "literal")
     free = prefs.bool(forKey: "free")
@@ -50,9 +108,41 @@ final class Settings: ObservableObject {
     hot = hotkeys.indices.contains(index) ? index : 0
     updateLogin()
     input.toggle = { [weak self] in self?.enabled.toggle() }
-    input.frontChanged = { [weak self] in self?.refresh() }
+    input.frontChanged = { [weak self] id in self?.activate(id) }
+    input.command = { [weak self] index in
+      guard let self else { return }
+      switch index {
+      case 0: self.method = (self.method + 1) % (self.keymap.isEmpty ? 5 : 6)
+      case 1: self.encoding = (self.encoding + 1) % encodingNames.count
+      default:
+        self.page = .encoding
+        (NSApp.delegate as? App)?.showPanel()
+      }
+    }
     loading = false
     apply()
+  }
+  func activate(_ id: String?) {
+    let target = remember && id != Bundle.main.bundleIdentifier && !input.excludes(id) ? id : nil
+    if currentID != target {
+      currentID = target
+      let next = target.flatMap { states[$0] } ?? fallback
+      if next != enabled {
+        restoring = true
+        enabled = next
+        restoring = false
+      }
+    }
+    refresh()
+  }
+  func forgetModes() {
+    states.removeAll()
+    prefs.removeObject(forKey: "appModes")
+    currentID = nil
+    restoring = true
+    enabled = fallback
+    restoring = false
+    activate(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
   }
   func updateLogin() {
     let status = SMAppService.mainApp.status
@@ -75,11 +165,17 @@ final class Settings: ObservableObject {
   func apply() {
     guard !loading else { return }
     for (key, value) in [
-      "enabled": enabled, "vni": vni, "modern": modern, "literal": literal, "free": free,
+      "enabled": fallback, "sound": sound, "remember": remember, "restore": restore,
+      "spelling": spelling, "englishMacros": englishMacros, "exact": exact,
+      "punctuation": punctuation, "extended": extended, "modern": modern, "literal": literal,
+      "free": free,
       "expand": expand,
     ] {
       prefs.set(value, forKey: key)
     }
+    prefs.set(method, forKey: "method")
+    prefs.set(keymap, forKey: "keymap")
+    prefs.set(encoding, forKey: "encoding")
     prefs.set(hot, forKey: "hot")
     prefs.set(pairs, forKey: "pairs")
     prefs.set(excluded, forKey: "excludedApps")
@@ -87,10 +183,16 @@ final class Settings: ObservableObject {
     input.allowOnly = allowOnly
     input.excluded = Set(excluded.keys)
     input.hot = hot
-    input.enabled = enabled
-    tk_configure(vni, modern, literal)
-    tk_options(free, expand)
-    for (k, v) in pairs { _ = tk_add(k, v) }
+    input.enabled = enabled || (englishMacros && expand && !pairs.isEmpty)
+    input.vietnamese = enabled
+    input.extended = extended
+    tk_configure(false, modern, literal)
+    tk_options(free, expand && (enabled || englishMacros))
+    let flags: UInt32 =
+      (restore ? 1 : 0) | (spelling ? 0 : 2) | (enabled ? 0 : 4) | (exact ? 8 : 0)
+      | (punctuation ? 16 : 0)
+    _ = tk_features(method, encoding, flags, keymap)
+    for k in pairs.keys.sorted() { _ = tk_add(k, pairs[k]!) }
     refresh()
   }
   func check() {
@@ -160,13 +262,22 @@ final class Editor: NSTextView {
     var erase: Int32 = 0
     let n = tk_key(event.keyCode == 51 ? 8 : UInt32(unit), false, false, &erase, &buf)
     if n == TK_CONSUMED { return }
-    if n > 0 && range.location >= Int(erase) && range.location != NSNotFound {
+    if (n > 0 || n == TK_DELETE) && range.location >= Int(erase) && range.location != NSNotFound {
+      let ns = string as NSString
+      var start = range.location
+      for _ in 0..<Int(erase) {
+        if start == 0 {
+          tk_reset()
+          return
+        }
+        start = ns.rangeOfComposedCharacterSequence(at: start - 1).location
+      }
       insertText(
-        String(decoding: buf.prefix(Int(n)), as: UTF16.self),
+        String(decoding: buf.prefix(max(0, Int(n))), as: UTF16.self),
         replacementRange: NSRange(
-          location: range.location - Int(erase), length: Int(erase) + range.length))
+          location: start, length: range.location - start + range.length))
     } else {
-      if n > 0 { tk_reset() }
+      if n != 0 { tk_reset() }
       super.keyDown(with: event)
     }
   }
@@ -328,6 +439,7 @@ final class App: NSObject, NSApplicationDelegate {
     item.menu = menu
     settings.refresh = { [weak self] in self?.refresh() }
     settings.check()
+    settings.activate(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     if CommandLine.arguments.contains("--input-status") {
       // For launch diagnostics only. Do not log keys, focused apps or window titles.
       FileHandle.standardOutput.write(Data("input=\(settings.status)\n".utf8))

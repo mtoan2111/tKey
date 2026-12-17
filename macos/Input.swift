@@ -118,7 +118,10 @@ final class Input {
   var hot = 0
   var excluded: Set<String> = []
   var allowOnly = false
-  var frontChanged: () -> Void = {}
+  var frontChanged: (String?) -> Void = { _ in }
+  var command: (Int) -> Void = { _ in }
+  var extended = false
+  var vietnamese = true
 
   func excludes(_ id: String?) -> Bool {
     guard let id else { return allowOnly }
@@ -127,7 +130,8 @@ final class Input {
   }
 
   var frontExcluded: Bool {
-    (allowOnly || !excluded.isEmpty) && excludes(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    (allowOnly || !excluded.isEmpty)
+      && excludes(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
   }
   private var tap: CFMachPort?
   private var source: CFRunLoopSource?
@@ -302,7 +306,7 @@ final class Input {
       if active?.processIdentifier != self?.pid { self?.reset() }
       self?.teamsRefresh = 0
       self?.prepareFrontApp()
-      if self?.allowOnly == true || self?.excluded.isEmpty == false { self?.frontChanged() }
+      self?.frontChanged(active?.bundleIdentifier)
     }
     prepareFrontApp()
     mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [
@@ -515,10 +519,17 @@ final class Input {
     _ event: CGEvent, units: ArraySlice<UInt16>, count: Int,
     direct: Bool, split: Bool, post: (CGEvent) -> Void
   ) -> Bool? {
-    guard count > 0, units.count >= count else { return nil }
+    guard count >= 0, !units.isEmpty, units.count >= count else { return nil }
     let tail = direct ? (split ? 1 : count) : 0
     var batch: [CGEvent] = []
-    for var unit in units.dropLast(tail) {
+    var remaining = units.dropLast(tail)[...]
+    while let unit = remaining.popFirst() {
+      var cluster = [unit]
+      if (0xd800...0xdbff).contains(unit), let low = remaining.first,
+        (0xdc00...0xdfff).contains(low)
+      {
+        cluster.append(remaining.removeFirst())
+      }
       let deleting = unit == 8
       let code =
         deleting
@@ -532,7 +543,9 @@ final class Input {
         else { return nil }
         key.flags = []
         key.setIntegerValueField(.eventSourceUserData, value: tag)
-        if !deleting { key.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit) }
+        if !deleting {
+          key.keyboardSetUnicodeString(stringLength: cluster.count, unicodeString: cluster)
+        }
         batch.append(key)
       }
     }
@@ -546,7 +559,8 @@ final class Input {
 
   func modifierShortcut(_ type: CGEventType, code: Int, flags: CGEventFlags) -> Bool {
     guard hotkeys[hot].code == nil else { return false }
-    let other = type != .flagsChanged
+    let other =
+      type != .flagsChanged
       || ![kVK_Control, kVK_RightControl, kVK_Shift, kVK_RightShift].contains(code)
       || !flags.intersection([.maskAlternate, .maskCommand, .maskSecondaryFn]).isEmpty
     return tk_ctrl_shift(flags.contains(.maskControl), flags.contains(.maskShift), other)
@@ -579,6 +593,17 @@ final class Input {
     if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 && code != kVK_Delete {
       tk_reset()
       return false
+    }
+    var special: UInt32?
+    if extended && modifiers == .maskShift,
+      let index = [kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10].firstIndex(of: code)
+    {
+      if index < 3 {
+        reset()
+        DispatchQueue.main.async { self.command(index) }
+        return true
+      }
+      if vietnamese { special = UInt32(TK_RESTORE) + UInt32(index - 3) }
     }
     if !enabled {
       reset()
@@ -613,7 +638,9 @@ final class Input {
     }
     var c: UniChar = 0
     var length = 0
-    if code == kVK_Delete {
+    if special != nil {
+      c = 0
+    } else if code == kVK_Delete {
       c = 8
     } else if code == kVK_Space {
       c = 32
@@ -656,9 +683,16 @@ final class Input {
     let inBar = address || locationShortcut
     var out = [UInt16](repeating: 0, count: Int(TK_CAPACITY))
     var erase: Int32 = 0
-    let n = tk_key(UInt32(c), inBar, false, &erase, &out)
+    if special != nil && (inBar || searchPanel) {
+      reset()
+      return false
+    }
+    if searchPanel { tk_suppress_expansion() }
+    let result = tk_key(special ?? UInt32(c), inBar, false, &erase, &out)
+    if result == 0 && special != nil { return true }
+    let n = result == TK_DELETE ? 0 : result
     if n == TK_CONSUMED { return true }
-    guard n > 0 else { return false }
+    guard n > 0 || result == TK_DELETE else { return false }
     var seq = [UInt16](repeating: 0, count: 2 * Int(TK_CAPACITY) + 2)
     // A selected completion absorbs the first Backspace. Use the same
     // protection as an address bar, without changing browser preferences.
@@ -674,7 +708,9 @@ final class Input {
     guard
       let consumed = Self.replace(
         event, units: seq.prefix(Int(total)), count: Int(n),
-        direct: c != 8 && c != 32 && !inBar, split: split, post: { $0.tapPostEvent(proxy) })
+        direct: special == nil && c != 8 && c != 32 && !inBar && n <= 12
+          && !out.prefix(Int(n)).contains(where: { (0xd800...0xdfff).contains($0) })
+          && !event.flags.contains(.maskShift), split: split, post: { $0.tapPostEvent(proxy) })
     else {
       reset()
       return false

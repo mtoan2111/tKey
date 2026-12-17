@@ -56,7 +56,7 @@ for path in args {
   let name = file.lastPathComponent
   guard
     name.range(
-      of: #"^tKey-[0-9]+\.[0-9]+\.[0-9]+-(macOS\.pkg|Windows-x64\.zip)$"#,
+      of: #"^tKey-[0-9]+\.[0-9]+\.[0-9]+-(macOS\.pkg|Windows-(?:x64|x86|arm64)\.zip)$"#,
       options: .regularExpression) != nil
   else { fail("Unexpected filename: \(name)") }
   var message = Data("tKey-update-v1\n\(name)\n".utf8)
