@@ -71,7 +71,16 @@ thread_local! {
     static DEFAULT_MODE:Cell<bool>=const{Cell::new(true)};
     static FROM:Cell<usize>=const{Cell::new(0)};
     static TO:Cell<usize>=const{Cell::new(1)};
+    // Chosen fill and outline of the tray letters: E fill, E outline, V fill, V outline.
+    static TRAY_COLORS:Cell<[Option<u32>;4]>=const{Cell::new([None;4])};
+    // The icon the tray shows now, kept until the next one replaces it.
+    static TRAY_ICON:Cell<HICON>=const{Cell::new(null_mut())};
+    static TRAY_CUSTOM:Cell<[u32;16]>=const{Cell::new([0;16])};
+    // The second click of a double click must not count as a single click.
+    static TRAY_SECOND:Cell<bool>=const{Cell::new(false)};
 }
+// One click toggles E and V once the double click time has passed without a second.
+const TRAY_CLICK: usize = 806;
 #[path = "input.rs"]
 mod input;
 #[path = "updater.rs"]
@@ -170,19 +179,24 @@ unsafe fn tray(cmd: u32) {
     data.uID = 1;
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = TRAY;
-    let resource = if PREFS.get().enabled {
-        2
+    let vietnamese = PREFS.get().enabled;
+    let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 64) as usize;
+    let (fill, edge) = tray_look(vietnamese);
+    let pixels = crate::trayicon::bitmap(if vietnamese { "V" } else { "E" }, size, fill, edge);
+    let drawn = crate::trayicon::icon(&pixels, size);
+    // If drawing fails, fall back to the icons built into the program.
+    data.hIcon = if drawn.is_null() {
+        LoadImageW(
+            GetModuleHandleW(null()),
+            std::ptr::without_provenance(if vietnamese { 2 } else { 3 }),
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_SHARED,
+        )
     } else {
-        3
+        drawn
     };
-    data.hIcon = LoadImageW(
-        GetModuleHandleW(null()),
-        std::ptr::without_provenance(resource),
-        IMAGE_ICON,
-        GetSystemMetrics(SM_CXSMICON),
-        GetSystemMetrics(SM_CYSMICON),
-        LR_SHARED,
-    );
     let tip = wide(if PREFS.get().enabled {
         "tKey • Tiếng Việt"
     } else {
@@ -192,6 +206,77 @@ unsafe fn tray(cmd: u32) {
     tooltip[..tip.len()].copy_from_slice(&tip);
     data.szTip = tooltip;
     Shell_NotifyIconW(cmd, &data);
+    // The tray keeps its own copy, so the one before this can go.
+    let before = TRAY_ICON.replace(drawn);
+    if !before.is_null() {
+        DestroyIcon(before);
+    }
+}
+// Whether the taskbar is light, which decides the color of its text.
+unsafe fn taskbar_light() -> bool {
+    let mut light = 0u32;
+    RegGetValueW(
+        HKEY_CURRENT_USER,
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        w!("SystemUsesLightTheme"),
+        RRF_RT_REG_DWORD,
+        null_mut(),
+        (&mut light as *mut u32).cast(),
+        &mut 4,
+    );
+    light != 0
+}
+// Fill and outline of the letter shown for a mode, chosen or the default.
+unsafe fn tray_look(vietnamese: bool) -> (u32, Option<u32>) {
+    let at = if vietnamese { 2 } else { 0 };
+    let [fill, edge] = [at, at + 1].map(|i| TRAY_COLORS.get()[i]);
+    (
+        fill.unwrap_or_else(|| crate::trayicon::default_fill(taskbar_light(), vietnamese)),
+        edge,
+    )
+}
+fn tray_colors_text(colors: [Option<u32>; 4]) -> String {
+    colors
+        .map(|c| c.map_or("-".to_owned(), |c| format!("{c:06x}")))
+        .join(",")
+}
+fn tray_colors_from(text: &str) -> [Option<u32>; 4] {
+    let mut colors = [None; 4];
+    for (slot, part) in colors.iter_mut().zip(text.split(',')) {
+        *slot = u32::from_str_radix(part, 16).ok().filter(|&c| c <= 0xffffff);
+    }
+    colors
+}
+// Ask for one color of the tray letters. True if the choice changed.
+unsafe fn pick_tray_color(slot: usize) -> bool {
+    let vietnamese = slot >= 2;
+    let (fill, edge) = tray_look(vietnamese);
+    let current = if slot % 2 == 0 { Some(fill) } else { edge }.unwrap_or(0xffffff);
+    let mut custom = TRAY_CUSTOM.get();
+    let mut dialog: CHOOSECOLORW = zeroed();
+    dialog.lStructSize = size_of::<CHOOSECOLORW>() as u32;
+    dialog.hwndOwner = WINDOW.get();
+    dialog.rgbResult = rgb(current);
+    dialog.lpCustColors = custom.as_mut_ptr();
+    dialog.Flags = CC_RGBINIT | CC_FULLOPEN | CC_ANYCOLOR;
+    let chosen = ChooseColorW(&mut dialog) != 0;
+    TRAY_CUSTOM.set(custom);
+    if !chosen {
+        return false;
+    }
+    let mut colors = TRAY_COLORS.get();
+    colors[slot] = Some(rgb(dialog.rgbResult));
+    set_tray_colors(colors)
+}
+unsafe fn set_tray_colors(colors: [Option<u32>; 4]) -> bool {
+    if !write_string(KEY, w!("TrayColors"), &tray_colors_text(colors)) {
+        message("Không lưu được màu biểu tượng.");
+        return false;
+    }
+    TRAY_COLORS.set(colors);
+    tray(NIM_MODIFY);
+    redraw();
+    true
 }
 unsafe fn play(vi: bool) {
     use windows_sys::Win32::Media::Audio::*;
@@ -496,6 +581,25 @@ unsafe fn action(id: usize) {
         CODE_LINK => return go(2),
         APPS_LINK => return go(4),
         VI | EN => return select_mode(id == VI),
+        TRAY_FILL..=TRAY_EDGE_LAST => {
+            // E fill, E outline, V fill, V outline.
+            let slot = if id < TRAY_EDGE {
+                (id - TRAY_FILL) * 2
+            } else {
+                (id - TRAY_EDGE) * 2 + 1
+            };
+            pick_tray_color(slot);
+            return;
+        }
+        TRAY_RESET..=TRAY_RESET_LAST => {
+            let mut colors = TRAY_COLORS.get();
+            let at = (id - TRAY_RESET) * 2;
+            colors[at] = None;
+            colors[at + 1] = None;
+            set_tray_colors(colors);
+            return;
+        }
+        TRAY_VIEW..=TRAY_VIEW_LAST => return,
         AUTO..=DARK => {
             let theme = id - AUTO;
             if !write_string(KEY, w!("Theme"), &theme.to_string()) {
@@ -1012,7 +1116,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             SetDCBrushColor(wp as HDC, bg);
             return GetStockObject(DC_BRUSH) as isize;
         }
-        WM_SETTINGCHANGE | WM_THEMECHANGED if !WINDOW.get().is_null() => update_theme(),
+        WM_SETTINGCHANGE | WM_THEMECHANGED if !WINDOW.get().is_null() => {
+            update_theme();
+            // The taskbar's colors may have changed with the theme.
+            tray(NIM_MODIFY);
+        }
         WM_COMMAND => {
             let id = wp & 65535;
             let event = (wp >> 16) as u32;
@@ -1064,6 +1172,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 action(id);
             }
         }
+        WM_TIMER if wp == TRAY_CLICK => {
+            KillTimer(hwnd, TRAY_CLICK);
+            action(MODE);
+        }
         WM_TIMER if wp == MOTION => move_frame(),
         WM_TIMER if wp == FADE => fade_frame(),
         WM_TIMER if wp == admin::POLL => admin::poll(),
@@ -1095,8 +1207,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             apply(p);
         }
         TRAY => {
-            if lp as u32 == WM_LBUTTONUP {
-                show(hwnd);
+            // Click once to switch E and V; click twice to open the settings.
+            match lp as u32 {
+                WM_LBUTTONUP if TRAY_SECOND.replace(false) => {}
+                WM_LBUTTONUP => {
+                    SetTimer(hwnd, TRAY_CLICK, GetDoubleClickTime(), None);
+                }
+                WM_LBUTTONDBLCLK => {
+                    KillTimer(hwnd, TRAY_CLICK);
+                    TRAY_SECOND.set(true);
+                    show(hwnd);
+                }
+                _ => {}
             }
             if lp as u32 == WM_RBUTTONUP {
                 let menu = CreatePopupMenu();
@@ -1199,6 +1321,7 @@ unsafe fn fit_client(hwnd: HWND, width: i32, height: i32) {
     );
 }
 unsafe fn setup(mut p: Prefs) {
+    TRAY_COLORS.set(tray_colors_from(&read_string(KEY, w!("TrayColors"))));
     THEME.set(
         read_string(KEY, w!("Theme"))
             .parse::<usize>()
