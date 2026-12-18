@@ -31,7 +31,7 @@ mod update;
 #[cfg(any(windows, test))]
 mod win_package;
 mod writing;
-pub use engine::Engine;
+pub use engine::{set_code_point_erase, Engine};
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_char, CStr},
@@ -282,6 +282,13 @@ pub unsafe extern "C" fn tk_features(
         return false;
     };
     INPUT.with_borrow_mut(|e| e.configure(method, encoding, flags, raw))
+}
+/// Backspace removes one code point (true) or a whole letter with its combining
+/// marks (false). Only the combining Unicode encoding is affected. Defaults to
+/// true on Windows and false elsewhere. Call it when the target changes.
+#[no_mangle]
+pub extern "C" fn tk_code_point_erase(on: bool) {
+    engine::set_code_point_erase(on);
 }
 #[no_mangle]
 pub extern "C" fn tk_suppress_expansion() {

@@ -46,6 +46,15 @@ private func asElement(_ value: Any?) -> AXUIElement? {
   return (value as! AXUIElement)
 }
 
+// Chromium text boxes remove one code point per Backspace, so a letter with
+// combining marks takes several. Cocoa ones remove the whole letter.
+private let chromiumIDs: Set<String> = [
+  "com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta",
+  "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
+  "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium",
+  "com.coccoc.Coccoc", "com.coccoc.CocCoc", TeamsAccessibility.host,
+]
+
 private let browserIDs: Set<String> = [
   "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome",
   "com.google.Chrome.canary", "com.google.Chrome.beta", "org.mozilla.firefox",
@@ -139,6 +148,7 @@ final class Input {
   // without a key or mouse event, never has old text erased.
   private var lastUnit: UInt16?
   private var keyGeneration = 0
+  private var codePointErase = false
 
   private static let tag: Int64 = 0x744b_6579
   var toggle: () -> Void = {}
@@ -147,6 +157,19 @@ final class Input {
       reset()
       if enabled { prepareFrontApp() }
     }
+  }
+
+  static func eraseByCodePoint(_ id: String, electron: Bool) -> Bool {
+    electron || chromiumIDs.contains(id)
+  }
+
+  static func eraseByCodePoint(inBar: Bool, target: Bool) -> Bool { target && !inBar }
+
+  static func isElectron(_ bundle: URL?) -> Bool {
+    bundle.map {
+      FileManager.default.fileExists(
+        atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+    } ?? false
   }
 
   static func webFlag(_ id: String, electron: Bool) -> String? {
@@ -682,6 +705,8 @@ final class Input {
       pid = app.processIdentifier
       searchPanel = app.bundleIdentifier == "com.apple.Spotlight"
       browser = browserIDs.contains(app.bundleIdentifier ?? "")
+      codePointErase = Self.eraseByCodePoint(
+        app.bundleIdentifier ?? "", electron: Self.isElectron(app.bundleURL))
     }
     if pid == getpid() { return false }
     if !modifiers.subtracting(.maskShift).isEmpty {
@@ -735,6 +760,9 @@ final class Input {
       }
     }
     let inBar = address || locationShortcut
+    // The address bar is a native text box, not web content: it removes a
+    // whole letter even in a Chromium browser.
+    tk_code_point_erase(Self.eraseByCodePoint(inBar: inBar, target: codePointErase))
     var out = [UInt16](repeating: 0, count: Int(TK_CAPACITY))
     var erase: Int32 = 0
     if special != nil && (inBar || searchPanel) {

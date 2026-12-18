@@ -22,6 +22,9 @@ bool tk_disable_rule(const char *key);
 bool tk_rule(const char *key,const char *value,bool install);
 // flags: 1 restore, 2 relaxed, 4 English, 8 case-sensitive, 16 punctuation, 32 capitalize, 64 autocorrect
 bool tk_features(size_t method, size_t encoding, uint32_t flags, const char *map);
+// Backspace removes one code point (true, Chromium) or a letter with its
+// combining marks (false, Cocoa). Matters only for the combining Unicode encoding.
+void tk_code_point_erase(bool on);
 void tk_suppress_expansion(void);
 bool tk_validate(const char *key,const char *value);
 const uint8_t *tk_sound(bool vi,size_t *len);
