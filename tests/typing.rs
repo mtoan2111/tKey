@@ -643,3 +643,85 @@ fn shortcuts_expand_in_english_mode() {
     let out = e.preview("as bk ");
     assert_eq!(String::from_utf16(&out).unwrap(), "as bách khoa hà nội ");
 }
+
+// A text field that applies the engine's edits, as an application would.
+fn field(e: &mut Engine, text: &mut String, keys: &str) {
+    for c in keys.chars() {
+        if c == ' ' && e.plain_space() {
+            text.push(c);
+        } else if let Some(edit) = e.key(c as u32, false, false) {
+            for _ in 0..edit.erase {
+                text.pop().expect("erased past the start of the field");
+            }
+            text.push_str(&String::from_utf16(&edit.units[..edit.count]).unwrap());
+        } else if c == '\x08' {
+            text.pop();
+        } else {
+            text.push(c);
+        }
+    }
+}
+
+fn restoring(method: usize) -> Engine {
+    let mut e = Engine::default();
+    e.options(true, false);
+    assert!(e.configure(method, 0, 1, ""));
+    e
+}
+
+#[test]
+fn deleting_a_restored_word_with_digits_leaves_the_left_word_alone() {
+    // Digits are plain keys in Telex and the other methods that do not use
+    // them as tones, so each method uses its own tone key afterwards.
+    for (method, tone) in [(0, "s"), (2, "s"), (3, "'"), (4, "'")] {
+        for token in ["ddang1", "user1", "test1", "wow3", "aa1", "ddos3", "a1b2c3", "dd11", "w1"] {
+            let mut e = restoring(method);
+            let mut text = String::new();
+            field(&mut e, &mut text, &format!("abc {token} "));
+            while text.chars().count() > 3 {
+                field(&mut e, &mut text, "\x08");
+            }
+            assert_eq!(text, "abc", "{method} {token}");
+            field(&mut e, &mut text, tone);
+            let mut fresh = restoring(method);
+            let mut expected = String::new();
+            field(&mut fresh, &mut expected, &format!("abc{tone}"));
+            assert_eq!(text, expected, "{method} {token}");
+        }
+    }
+}
+
+#[test]
+fn reopening_a_word_still_works_after_a_restored_word_with_digits() {
+    let mut e = restoring(0);
+    let mut text = String::new();
+    field(&mut e, &mut text, "ddang user1 ");
+    assert_eq!(text, "đang user1 ");
+    field(&mut e, &mut text, &"\x08".repeat(7));
+    assert_eq!(text, "đang");
+    // The word before the deleted token can still take a tone.
+    field(&mut e, &mut text, "s");
+    assert_eq!(text, "đáng");
+    // Same through the direct Space path.
+    let mut e = restoring(0);
+    let mut text = String::new();
+    field(&mut e, &mut text, "ddang \x08s");
+    assert_eq!(text, "đáng");
+}
+
+#[test]
+fn restored_digit_tokens_survive_history_compaction() {
+    let mut e = restoring(0);
+    let mut text = String::new();
+    for _ in 0..90 {
+        field(&mut e, &mut text, "xin chao ");
+    }
+    field(&mut e, &mut text, "abc user1 ");
+    let keep = text.chars().count() - "user1 ".chars().count();
+    while text.chars().count() > keep {
+        field(&mut e, &mut text, "\x08");
+    }
+    let before = text.clone();
+    field(&mut e, &mut text, "s");
+    assert_eq!(text, format!("{before}s"));
+}
