@@ -57,6 +57,24 @@ fn manual_and_one_time_commands() {
     assert_eq!(run(&engine(0, 0, 2), "blas"), "blá");
 }
 #[test]
+fn a_restore_that_does_nothing_keeps_the_word() {
+    // Nothing was converted, so there is nothing to restore: the word goes on.
+    let mut e = engine(0, 0, 0);
+    for c in "viet".chars() {
+        assert!(e.key(c as u32, false, false).is_none());
+    }
+    assert!(e.key(0x110000, false, false).is_none());
+    let edit = e.key('s' as u32, false, false).unwrap();
+    assert_eq!(String::from_utf16_lossy(&edit.units[..edit.count]), "ét");
+    // A restore that does work still ends the word.
+    let mut e = engine(0, 0, 0);
+    for c in "tieengs".chars() {
+        e.key(c as u32, false, false);
+    }
+    assert!(e.key(0x110000, false, false).is_some());
+    assert!(e.key('s' as u32, false, false).is_none());
+}
+#[test]
 fn no_restore_after_edit_or_target_change() {
     for (code, address, secure) in [
         (8, false, false),

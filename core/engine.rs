@@ -746,8 +746,12 @@ impl Engine {
             }
             match code {
                 0x110000 => {
+                    // Only a restore that happened ends the word; when there was
+                    // nothing to restore the writer is still in the same word.
                     let edit = self.restore();
-                    self.reset();
+                    if edit.is_some() {
+                        self.reset();
+                    }
                     return edit;
                 }
                 0x110001 => self.bypass = true,
