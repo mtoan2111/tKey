@@ -230,6 +230,8 @@ struct History {
     len: usize,
     keys: [u8; HISTORY],
     key_len: usize,
+    // Counts compactions, which invalidate any position taken earlier.
+    shifted: u32,
 }
 impl Default for History {
     fn default() -> Self {
@@ -238,6 +240,7 @@ impl Default for History {
             len: 0,
             keys: [0; HISTORY],
             key_len: 0,
+            shifted: 0,
         }
     }
 }
@@ -254,6 +257,9 @@ impl History {
             .find(|&i| self.symbols[i] == 0)
             .map(|i| i + 1);
         let remove = cut.unwrap_or(self.len);
+        if remove > 0 {
+            self.shifted = self.shifted.wrapping_add(1);
+        }
         self.symbols.copy_within(remove..self.len, 0);
         self.symbols[self.len - remove..self.len].fill(0);
         self.len -= remove;
@@ -281,6 +287,20 @@ impl History {
             }
         }
         self.keys[self.key_len..old].fill(0);
+    }
+    // Drop the last n finished words, or everything if their position is unknown.
+    fn rewind(&mut self, n: usize, known: bool) {
+        if n == 0 {
+            return;
+        }
+        if !known {
+            self.symbols.fill(0);
+            self.len = 0;
+            return;
+        }
+        for _ in 0..n {
+            self.backspace();
+        }
     }
     fn finish(&mut self, word: Word) {
         for i in 0..word.len {
@@ -381,6 +401,10 @@ pub struct Engine {
     macros: std::collections::BTreeMap<String, Vec<u16>>,
     typed: usize,
     visible: usize,
+    // Words that digits cut out of the current token, and the history
+    // compaction count when the first of them was saved.
+    splits: usize,
+    split_epoch: u32,
 }
 pub struct Edit {
     pub erase: usize,
@@ -452,6 +476,7 @@ impl Engine {
         self.shortcut = None;
         self.typed = 0;
         self.visible = 0;
+        self.splits = 0;
         self.changed = false;
         self.one_word = false;
         self.capitalized = false;
@@ -640,6 +665,10 @@ impl Engine {
             edit.units[edit.count] = code as u16;
             edit.count += 1;
             if restored {
+                // The restored text replaces the words that digits cut out of it.
+                // Forget those, or Backspace could reopen text that is gone.
+                let known = self.history.shifted == self.split_epoch;
+                self.history.rewind(self.splits, known);
                 // Preserve earlier words after an automatic English correction.
                 self.word = Word::default();
                 for &u in &edit.units[..edit.count - 1] {
@@ -977,6 +1006,12 @@ impl Engine {
             return None;
         }
         if action == Action::Plain && (code as u8).is_ascii_digit() {
+            if !self.in_address {
+                if self.splits == 0 {
+                    self.split_epoch = self.history.shifted;
+                }
+                self.splits += 1;
+            }
             self.boundary();
             return None;
         }
