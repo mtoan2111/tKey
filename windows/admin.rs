@@ -147,6 +147,64 @@ unsafe fn desktop_open(exe: &[u16], args: &str) -> windows::core::Result<()> {
     )
 }
 
+// Start `exe` with the token of the interactive shell, which is not elevated.
+// Needs the privilege an elevated process has. Err is the Windows error code.
+unsafe fn token_open(exe: &[u16], args: &str) -> Result<(), u32> {
+    let mut pid = 0;
+    let shell = GetShellWindow();
+    if shell.is_null() || GetWindowThreadProcessId(shell, &mut pid) == 0 {
+        return Err(GetLastError());
+    }
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if process.is_null() {
+        return Err(GetLastError());
+    }
+    let mut token = null_mut();
+    let opened = OpenProcessToken(process, TOKEN_DUPLICATE | TOKEN_QUERY, &mut token);
+    CloseHandle(process);
+    if opened == 0 {
+        return Err(GetLastError());
+    }
+    let mut primary = null_mut();
+    let duplicated = DuplicateTokenEx(
+        token,
+        TOKEN_ALL_ACCESS,
+        null(),
+        SecurityImpersonation,
+        TokenPrimary,
+        &mut primary,
+    );
+    CloseHandle(token);
+    if duplicated == 0 {
+        return Err(GetLastError());
+    }
+    let mut command: Vec<u16> = [&[34][..], exe, &[34, 32][..]].concat();
+    command.extend(args.encode_utf16());
+    command.push(0);
+    let mut info: STARTUPINFOW = zeroed();
+    info.cb = size_of::<STARTUPINFOW>() as u32;
+    let mut made: PROCESS_INFORMATION = zeroed();
+    let ok = CreateProcessWithTokenW(
+        primary,
+        0,
+        null(),
+        command.as_mut_ptr(),
+        0,
+        null(),
+        null(),
+        &info,
+        &mut made,
+    );
+    let error = GetLastError();
+    CloseHandle(primary);
+    if ok == 0 {
+        return Err(error);
+    }
+    CloseHandle(made.hThread);
+    CloseHandle(made.hProcess);
+    Ok(())
+}
+
 unsafe fn launch(admin: bool, login: bool, owner: usize) -> Result<bool, &'static str> {
     let path = std::env::current_exe().map_err(|_| FAILED)?;
     let mut exe: Vec<u16> = path.as_os_str().encode_wide().collect();
@@ -188,8 +246,17 @@ unsafe fn launch(admin: bool, login: bool, owner: usize) -> Result<bool, &'stati
         CloseHandle(ready);
         return result;
     }
-    desktop_open(&exe, &args)
-        .map_err(|_| "Không mở được tKey qua Windows Explorer. Hãy mở lại ở quyền thường.")?;
+    if let Err(first) = desktop_open(&exe, &args) {
+        // Explorer's scripting objects are not always reachable; start the
+        // program with the Explorer process's own (standard) token instead.
+        if let Err(second) = token_open(&exe, &args) {
+            let text = format!(
+                "Không mở được tKey ở quyền thường. Hãy mở lại tKey bằng tay. (Explorer {:#010x}, token {second})",
+                first.code().0
+            );
+            return Err(Box::leak(text.into_boxed_str()));
+        }
+    }
     for _ in 0..100 {
         let ready = OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
         if !ready.is_null() {
