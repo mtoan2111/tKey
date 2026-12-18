@@ -3,6 +3,9 @@
 #[path = "../windows/admin_policy.rs"]
 mod admin_policy;
 #[cfg(any(windows, test))]
+#[path = "../windows/files.rs"]
+mod files;
+#[cfg(any(windows, test))]
 #[path = "../windows/soft.rs"]
 mod soft;
 #[cfg(windows)]

@@ -65,21 +65,9 @@ pub(super) unsafe fn load_text(map: bool) {
         KEYMAP.replace(input);
         p.method = 5;
     } else {
-        let mut pairs = PAIRS.with_borrow(Clone::clone);
-        for line in input
-            .trim_start_matches('\u{feff}')
-            .lines()
-            .filter(|l| !l.is_empty())
-        {
-            let Some((key, value)) = line
-                .split_once('\t')
-                .filter(|(k, v)| crate::engine::valid_macro(k, v))
-            else {
-                return message("Mỗi dòng cần mã, một phím Tab và nội dung. Tệp chưa được nhập.");
-            };
-            pairs.retain(|(k, _)| k != key);
-            pairs.push((key.to_owned(), value.to_owned()));
-        }
+        let Some(pairs) = PAIRS.with_borrow(|list| crate::files::merge(list, &input)) else {
+            return message("Mỗi dòng cần mã, một phím Tab và nội dung. Tệp chưa được nhập.");
+        };
         if pair_text(&pairs).encode_utf16().count() >= 524288 {
             return message("Danh sách quá lớn.");
         }
@@ -92,7 +80,6 @@ pub(super) unsafe fn load_text(map: bool) {
         {
             return;
         }
-        pairs.sort();
         PAIRS.replace(pairs);
         sync_pairs(true);
         p.expand = true;
@@ -104,7 +91,7 @@ pub(super) fn pair_text(pairs: &[(String, String)]) -> String {
 }
 pub(super) unsafe fn export() {
     if let Some(path) = choose(true, "Xuất gõ tắt dưới dạng UTF-8") {
-        if fs::write(path, PAIRS.with_borrow(|p| pair_text(p))).is_err() {
+        if crate::files::replace(&path, PAIRS.with_borrow(|p| pair_text(p)).as_bytes()).is_err() {
             message("Không ghi được tệp.")
         }
     }
@@ -131,7 +118,7 @@ pub(super) unsafe fn file() {
     {
         return message("Hãy chọn tệp khác để giữ bản gốc.");
     }
-    if fs::write(dest, data).is_err() {
+    if crate::files::replace(&dest, &data).is_err() {
         message("Không ghi được tệp.")
     }
 }
