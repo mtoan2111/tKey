@@ -5,6 +5,9 @@ mod admin_policy;
 #[cfg(any(windows, test))]
 #[path = "../windows/soft.rs"]
 mod soft;
+#[cfg(any(windows, test))]
+#[path = "../windows/trayicon.rs"]
+mod trayicon;
 #[cfg(windows)]
 #[path = "../windows/text.rs"]
 mod dwrite;
