@@ -134,6 +134,11 @@ final class Input {
   private var locationShortcut = false
   private var address = false
   private var focus: AXUIElement?
+  // The last unit that tKey delivered to the field. It is compared with the
+  // character before the caret so an app that moved the caret on its own,
+  // without a key or mouse event, never has old text erased.
+  private var lastUnit: UInt16?
+  private var keyGeneration = 0
 
   private static let tag: Int64 = 0x744b_6579
   var toggle: () -> Void = {}
@@ -209,9 +214,14 @@ final class Input {
     }
   }
 
+  private func forget() {
+    tk_reset()
+    lastUnit = nil
+  }
+
   func reset() {
     tk_ctrl_shift(false, false, true)
-    tk_reset()
+    forget()
     locationShortcut = false
     address = false
     focus = nil
@@ -403,7 +413,7 @@ final class Input {
     if searchPanel && (budget.attribute(field, "AXFocused") as? Bool) != true { return false }
     if let focus, CFEqual(field, focus) { return true }
     if focus != nil {
-      tk_reset()
+      forget()
       locationShortcut = false
     }
     address = false
@@ -430,9 +440,13 @@ final class Input {
     case position(Int, Int)
   }
 
+  // confirm(start) says whether the text before the caret still ends with
+  // what tKey last delivered: nil when that cannot be read. A mismatch is
+  // retried like a short caret, because a slow provider may lag behind.
   static func allowErase(
     _ erase: Int, inBar: Bool,
-    read: () -> Caret, retry: (Int) -> Bool
+    read: () -> Caret, retry: (Int) -> Bool,
+    confirm: (Int) -> Bool? = { _ in nil }
   ) -> Bool {
     guard erase > 0 else { return true }
     for attempt in 0...3 {
@@ -447,7 +461,7 @@ final class Input {
         guard start >= 0, start != NSNotFound, length >= 0,
           inBar || length == 0
         else { return false }
-        if start >= erase { return true }
+        if start >= erase && confirm(start) != false { return true }
         guard attempt < 3, retry(attempt) else { return false }
       }
     }
@@ -468,6 +482,29 @@ final class Input {
     var range = CFRange()
     guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return .invalid }
     return .position(range.location, range.length)
+  }
+
+  private func unit(before start: Int, in field: AXUIElement, _ budget: AXBudget) -> UInt16? {
+    guard start >= 1 else { return nil }
+    var range = CFRange(location: start - 1, length: 1)
+    guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
+    var value: CFTypeRef?
+    let success = budget.query(field) {
+      value = nil
+      return AXUIElementCopyParameterizedAttributeValue(
+        field, "AXStringForRange" as CFString, parameter, &value)
+    }
+    guard success, let text = value as? String else { return nil }
+    let units = Array(text.utf16)
+    return units.count == 1 ? units[0] : nil
+  }
+
+  // Composed or surrogate units can be normalized by the target, so only
+  // plain units are compared.
+  static func comparable(_ unit: UInt16?) -> UInt16? {
+    guard let unit, !(0x300...0x36f).contains(unit), !(0xd800...0xdfff).contains(unit)
+    else { return nil }
+    return unit
   }
 
   private func stillFocused(_ budget: AXBudget, erase: Int32, inBar: Bool) -> Bool {
@@ -491,12 +528,40 @@ final class Input {
         guard budget.canWait(delay) else { return false }
         Thread.sleep(forTimeInterval: delay)
         return sameTarget()
+      },
+      confirm: { start in
+        guard let expected = Self.comparable(lastUnit),
+          let actual = unit(before: start, in: focus, budget)
+        else { return nil }
+        return actual == expected
       })
     guard safe, !IsSecureEventInputEnabled() else { return false }
     if searchPanel {
       return (budget.attribute(focus, "AXFocused") as? Bool) == true
     }
     return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+  }
+
+  // A search panel can rewrite its field after our events were posted, for
+  // example when results for the previous letters arrive late and select a
+  // completion. The Backspaces are then lost and the old letter stays. Given
+  // the field before the edit and what it holds afterwards, return the text
+  // the edit should have produced when the field shows an under-erased copy.
+  static func panelRepair(
+    actual: [UInt16], before: [UInt16], start: Int, length: Int, erase: Int, text: [UInt16]
+  ) -> [UInt16]? {
+    func combining(_ units: ArraySlice<UInt16>) -> Bool {
+      units.contains { (0x300...0x36f).contains($0) }
+    }
+    guard erase > 0, start >= erase, length >= 0, start + length <= before.count,
+      !combining(before[(start - erase)..<start]), !combining(text[...])
+    else { return nil }
+    let tail = Array(before[(start + length)...])
+    for kept in 0..<erase
+    where actual == Array(before[..<(start - kept)]) + text + tail {
+      return Array(before[..<(start - erase)]) + text + tail
+    }
+    return nil
   }
 
   // Deliver the last text through the original physical key. This keeps
@@ -573,13 +638,14 @@ final class Input {
     }
     if modifierShortcut(type, code: code, flags: event.flags) { toggle() }
     guard type == .keyDown else { return false }
+    keyGeneration &+= 1
     if code == shortcut.code && modifiers == shortcut.flags {
       if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { toggle() }
       return true
     }
 
     if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 && code != kVK_Delete {
-      tk_reset()
+      forget()
       return false
     }
     var special: UInt32?
@@ -645,7 +711,7 @@ final class Input {
     // Finish the word before the next key, without blocking on the target
     // app. A matching expansion still goes through all focus checks below.
     if c == 32 && searchPanel {
-      tk_reset()
+      forget()
       return false
     }
     if code != kVK_Space && c == 32 && tk_plain_space() { return false }
@@ -663,7 +729,7 @@ final class Input {
         reset()
         return false
       case .position(let start, let length) where start <= 1 || length > 0:
-        tk_reset()
+        forget()
         return false
       default: break
       }
@@ -679,17 +745,31 @@ final class Input {
     let result = tk_key(special ?? UInt32(c), inBar, false, &erase, &out)
     if result == 0 && special != nil { return true }
     let n = result == TK_DELETE ? 0 : result
-    if n == TK_CONSUMED { return true }
-    guard n > 0 || result == TK_DELETE else { return false }
+    if n == TK_CONSUMED {
+      lastUnit = nil
+      return true
+    }
+    guard n > 0 || result == TK_DELETE else {
+      lastUnit = c == 8 ? nil : c
+      return false
+    }
     var seq = [UInt16](repeating: 0, count: 2 * Int(TK_CAPACITY) + 2)
     // A selected completion absorbs the first Backspace. Use the same
     // protection as an address bar, without changing browser preferences.
     let completion = inBar || searchPanel
     let total = tk_sequence(completion, erase, out, n, &seq)
+    var repair: ([UInt16], Int, Int)?
+    if searchPanel, erase > 0, let field = focus,
+      let value = budget.attribute(field, "AXValue") as? String,
+      case .position(let start, let length) = caret(field, budget)
+    {
+      repair = (Array(value.utf16), start, length)
+    }
     guard total > 0, stillFocused(budget, erase: erase, inBar: completion) else {
       reset()
       return false
     }
+    lastUnit = n > 0 ? out[Int(n) - 1] : nil
     let split =
       browser || app.bundleIdentifier == TeamsAccessibility.host
       || app.bundleIdentifier == "com.openai.codex"
@@ -703,6 +783,41 @@ final class Input {
       reset()
       return false
     }
+    if let field = focus, let (before, start, length) = repair {
+      verifyPanel(
+        field, generation: keyGeneration, before: before, start: start, length: length,
+        erase: Int(erase), text: Array(out.prefix(Int(n))))
+    }
     return consumed
+  }
+
+  // Check shortly after the events were delivered, and again later, that the
+  // panel did not undo the erase. Give up as soon as another key arrives.
+  private func verifyPanel(
+    _ field: AXUIElement, generation: Int, before: [UInt16], start: Int, length: Int,
+    erase: Int, text: [UInt16]
+  ) {
+    for milliseconds in [40, 110] {
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds)) {
+        [weak self] in
+        guard let self, self.keyGeneration == generation, self.focus.map({ CFEqual($0, field) }) == true
+        else { return }
+        let budget = AXBudget()
+        guard let value = budget.attribute(field, "AXValue") as? String,
+          let fixed = Self.panelRepair(
+            actual: Array(value.utf16), before: before, start: start, length: length,
+            erase: erase, text: text)
+        else { return }
+        var range = CFRange(location: fixed.count, length: 0)
+        guard
+          AXUIElementSetAttributeValue(
+            field, "AXValue" as CFString, String(decoding: fixed, as: UTF16.self) as CFString)
+            == .success
+        else { return }
+        if let position = AXValueCreate(.cfRange, &range) {
+          _ = AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, position)
+        }
+      }
+    }
   }
 }
