@@ -288,7 +288,14 @@ pub(super) unsafe fn change(clicked: bool, login: bool) {
             return;
         }
         Action::AskAdmin => true,
-        Action::ReturnToDesktop => false,
+        Action::ReturnToDesktop => {
+            // Turning this off is the user's decision: record it first, so a
+            // failed restart cannot leave tKey asking for rights at every start.
+            if SAVED.get() && !save(false) {
+                return message("Không lưu được lựa chọn.");
+            }
+            false
+        }
     };
     if updater::busy() {
         return message("Hãy chờ tKey kiểm tra hoặc cài cập nhật xong.");
@@ -329,6 +336,9 @@ pub(super) unsafe fn poll() {
         }
         Ok(true) => message("Không lưu được quyền khởi động. tKey giữ nguyên phiên hiện tại."),
         Ok(false) => (),
+        Err(note) if !SAVED.get() && active() => message(&format!(
+            "{note}\nLần mở sau tKey sẽ không hỏi quyền quản trị nữa."
+        )),
         Err(note) => message(note),
     }
     redraw();
