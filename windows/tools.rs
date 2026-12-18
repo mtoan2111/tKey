@@ -164,7 +164,7 @@ pub(super) unsafe fn clipboard() -> Option<()> {
     let data = std::slice::from_raw_parts(ptr, n);
     let input = String::from_utf16(&data[..data.iter().position(|&c| c == 0).unwrap_or(n)]);
     GlobalUnlock(handle);
-    let output = wide(&crate::codec::convert(&input.ok()?, FROM.get(), TO.get()));
+    let output = wide(&crate::codec::convert(&input.ok()?, FROM.get(), TO.get())?);
     let mem = GlobalAlloc(GMEM_MOVEABLE, output.len() * 2);
     if mem.is_null() {
         return None;

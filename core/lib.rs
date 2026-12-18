@@ -322,7 +322,8 @@ pub unsafe extern "C" fn tk_convert(
     } else {
         std::str::from_utf8(bytes)
             .ok()
-            .map(|s| codec::convert(s, from, to).into_bytes())
+            .and_then(|s| codec::convert(s, from, to))
+            .map(String::into_bytes)
     };
     let Some(result) = result else {
         return usize::MAX;
