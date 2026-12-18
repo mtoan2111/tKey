@@ -8,6 +8,9 @@ mod files;
 #[cfg(any(windows, test))]
 #[path = "../windows/soft.rs"]
 mod soft;
+#[cfg(any(windows, test))]
+#[path = "../windows/trayicon.rs"]
+mod trayicon;
 #[cfg(windows)]
 #[path = "../windows/text.rs"]
 mod dwrite;
@@ -327,7 +330,8 @@ pub unsafe extern "C" fn tk_convert(
     } else {
         std::str::from_utf8(bytes)
             .ok()
-            .map(|s| codec::convert(s, from, to).into_bytes())
+            .and_then(|s| codec::convert(s, from, to))
+            .map(String::into_bytes)
     };
     let Some(result) = result else {
         return usize::MAX;

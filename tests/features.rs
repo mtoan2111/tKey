@@ -56,6 +56,77 @@ fn manual_and_one_time_commands() {
     }
     assert_eq!(run(&engine(0, 0, 2), "blas"), "blá");
 }
+// A text box that erases `erase` times, a code point each on Windows and a
+// whole letter with its marks elsewhere.
+fn typed(e: &mut Engine, keys: &str) -> String {
+    let mut text: Vec<char> = Vec::new();
+    for c in keys.chars() {
+        match e.key(c as u32, false, false) {
+            Some(edit) => {
+                for _ in 0..edit.erase {
+                    let mark = |c: &char| ('\u{300}'..='\u{36f}').contains(c);
+                    if !cfg!(windows) && text.last().is_some_and(mark) {
+                        text.pop();
+                    }
+                    text.pop();
+                }
+                text.extend(String::from_utf16_lossy(&edit.units[..edit.count]).chars());
+            }
+            None => text.push(c),
+        }
+    }
+    text.into_iter().collect()
+}
+#[test]
+fn changing_a_tone_in_combining_unicode_leaves_no_extra_letter() {
+    let nfc = |text: &str| codec::convert(text, 1, 0);
+    for (keys, want) in [
+        ("asf", "à"),
+        ("asa", "ấ"),
+        ("asw", "ắ"),
+        ("hoafn", "hoàn"),
+        ("tieengs", "tiếng"),
+        ("Aasf", "Ầ"),
+        ("uwowf", "ườ"),
+        ("thuowrn", "thưởn"),
+    ] {
+        let mut e = engine(0, 1, 0);
+        assert_eq!(nfc(&typed(&mut e, keys)), want, "{keys}");
+    }
+}
+#[test]
+fn combining_unicode_types_what_precomposed_does() {
+    let alphabet: Vec<char> = "aaeeoouuwwdsfrxjz ".chars().collect();
+    let mut seed = 12345u32;
+    for _ in 0..3000 {
+        let mut keys = String::new();
+        for _ in 0..12 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            keys.push(alphabet[(seed >> 16) as usize % alphabet.len()]);
+        }
+        let plain = typed(&mut engine(0, 0, 0), &keys);
+        let combining = typed(&mut engine(0, 1, 0), &keys);
+        assert_eq!(codec::convert(&combining, 1, 0), plain, "{keys}");
+    }
+}
+#[test]
+fn a_restore_that_does_nothing_keeps_the_word() {
+    // Nothing was converted, so there is nothing to restore: the word goes on.
+    let mut e = engine(0, 0, 0);
+    for c in "viet".chars() {
+        assert!(e.key(c as u32, false, false).is_none());
+    }
+    assert!(e.key(0x110000, false, false).is_none());
+    let edit = e.key('s' as u32, false, false).unwrap();
+    assert_eq!(String::from_utf16_lossy(&edit.units[..edit.count]), "ét");
+    // A restore that does work still ends the word.
+    let mut e = engine(0, 0, 0);
+    for c in "tieengs".chars() {
+        e.key(c as u32, false, false);
+    }
+    assert!(e.key(0x110000, false, false).is_some());
+    assert!(e.key('s' as u32, false, false).is_none());
+}
 #[test]
 fn no_restore_after_edit_or_target_change() {
     for (code, address, secure) in [

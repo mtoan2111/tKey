@@ -605,7 +605,8 @@ unsafe fn control_surfaces(canvas: &mut Canvas, page: usize) {
                 accent_tile(canvas, pill, (8, 18, -8));
             }
             MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | MACRO_LINK
-            | LICENSES | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE | SOURCE | DEST | HOTKEY => {
+            | LICENSES | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE | SOURCE | DEST | HOTKEY
+            | TRAY_FILL..=TRAY_EDGE_LAST | TRAY_RESET..=TRAY_RESET_LAST => {
                 chip(canvas, pill, g.edge);
             }
             METHOD_ROW..=LAST_METHOD_ROW | ENCODING_ROW..=LAST_ENCODING_ROW => {
@@ -697,6 +698,8 @@ unsafe fn compose() -> Canvas {
                 hairline(canvas, 281, 211 + i * 55, 806);
             }
             card_at(canvas, 280, 554, 808, 62);
+            card_at(canvas, 280, 628, 808, 128);
+            hairline(canvas, 281, 692, 806);
         }
         6 => {
             card_at(canvas, 280, 125, 808, 142);
@@ -978,6 +981,20 @@ unsafe fn paint(dc: HDC) {
                 500,
                 "Gõ tắt",
                 "Quản lý từ viết tắt và nội dung thay thế",
+            );
+            row(
+                368,
+                642,
+                400,
+                "Biểu tượng khay · E",
+                "Chữ E khi gõ nguyên văn, không có nền",
+            );
+            row(
+                368,
+                706,
+                400,
+                "Biểu tượng khay · V",
+                "Chữ V khi gõ tiếng Việt, không có nền",
             );
         }
         6 => {
@@ -1304,6 +1321,54 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             line(20, h / 2 + 2, w - 130, 16, note, 9, c.muted);
             let state = if active { "Bật" } else { "Tắt" };
             label(dc, rect(w - 110, 0, 26, h), state, 9, c.muted, DT_RIGHT);
+        }
+        TRAY_FILL..=TRAY_EDGE_LAST => {
+            let edge = id >= TRAY_EDGE;
+            let (fill, outline) = tray_look(id % 2 == 1);
+            let shown = if edge { outline } else { Some(fill) };
+            if pressed {
+                canvas.fill(face(R_PILL), g.soft.0, g.soft.1);
+            }
+            // A square of the color in use, or an empty frame for no outline.
+            let swatch = part(11, (h - 18) / 2, 18, 18, 5);
+            match shown {
+                Some(color) => {
+                    canvas.fill(swatch, color, 1.0);
+                    canvas.border(swatch, scaled(1), 0x808080, 0.5);
+                }
+                None => canvas.border(swatch, scaled(1), 0x808080, 0.8),
+            }
+            present(item, &mut canvas, face(R_PILL));
+            line(38, 0, w - 42, h, if edge { "Viền" } else { "Chữ" }, 13, c.ink);
+        }
+        TRAY_RESET..=TRAY_RESET_LAST => {
+            if pressed {
+                canvas.fill(face(R_PILL), g.soft.0, g.soft.1);
+            }
+            present(item, &mut canvas, face(R_PILL));
+            center("Mặc định", 13, c.ink);
+        }
+        TRAY_VIEW..=TRAY_VIEW_LAST => {
+            // The icon as the taskbar will show it, on the taskbar's own color.
+            let vietnamese = id == TRAY_VIEW_LAST;
+            let light = taskbar_light();
+            let tile = part(0, 0, w, h, 10);
+            canvas.fill(tile, if light { 0xf3f3f3 } else { 0x202020 }, 1.0);
+            canvas.border(tile, scaled(1), if light { 0xcccccc } else { 0x4a4a4a }, 1.0);
+            let size = px(32) as usize;
+            let (fill, edge) = tray_look(vietnamese);
+            let pixels = crate::trayicon::bitmap(if vietnamese { "V" } else { "E" }, size, fill, edge);
+            let (x0, y0) = ((canvas.width as usize - size) / 2, (canvas.height as usize - size) / 2);
+            for y in 0..size {
+                for x in 0..size {
+                    let p = pixels[y * size + x];
+                    if p >> 24 != 0 {
+                        let at = (y0 + y) * canvas.width as usize + x0 + x;
+                        canvas.pixels[at] = mix(canvas.pixels[at], p & 0xffffff, (p >> 24) as f32 / 255.0);
+                    }
+                }
+            }
+            present(item, &mut canvas, face(10));
         }
         HIDE | MINIMIZE => {
             let close = id == HIDE;
