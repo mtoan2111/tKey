@@ -37,11 +37,17 @@ const RESUME_AUTOMATIC: usize = 18;
 pub(super) const WATCHDOG: usize = 803;
 pub(super) const WATCHDOG_MS: u32 = 5000;
 thread_local! {
+    static EDIT_CARET:Cell<Option<(HWND, usize)>>=const {Cell::new(None)};
     static REHOOK:Cell<bool>=const {Cell::new(false)};
     static PREVIOUS:Cell<HWND>=const {Cell::new(null_mut())};
     static SHORTCUT:Cell<bool>=const {Cell::new(false)};
     static BROWSER:Cell<bool>=const {Cell::new(false)};
     static EXTRA_KEYS:Cell<u16>=const{Cell::new(0)};
+    // Qt and browser editors do not implement EM_GETSEL. Remember only an
+    // immediately preceding Ctrl+A in this focus generation, never field text.
+    static SELECT_ALL: Cell<Option<usize>> = const { Cell::new(None) };
+    static SHIFT_TAP: Cell<Option<u16>> = const { Cell::new(None) };
+    static EXPANDED_ENTER: Cell<bool> = const { Cell::new(false) };
     static HOT:Cell<bool>=const {Cell::new(false)};
 }
 
@@ -135,6 +141,25 @@ pub(super) unsafe fn refresh_target() {
     reset(false);
 }
 
+// A focus notification can arrive before the accessibility provider is ready.
+// Retry an inconclusive result on the worker. New focus events take priority.
+// Never wait in the keyboard callback or reuse a previous field classification.
+#[derive(Default)]
+struct FocusRetry {
+    attempts: usize,
+}
+
+impl FocusRetry {
+    fn after(&mut self, kind: usize, published: bool) -> Option<Duration> {
+        if !published || kind != UNKNOWN {
+            return None;
+        }
+        let delay = [8, 24].get(self.attempts).copied()?;
+        self.attempts += 1;
+        Some(Duration::from_millis(delay))
+    }
+}
+
 fn observe(rx: mpsc::Receiver<()>) {
     // UIA providers can block. Do not run COM queries on the hook thread or read field values.
     unsafe {
@@ -144,7 +169,22 @@ fn observe(rx: mpsc::Receiver<()>) {
         if let Ok(client) =
             CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
         {
-            while rx.recv().is_ok() {
+            let mut retry = FocusRetry::default();
+            let mut delay = None;
+            loop {
+                match delay.take() {
+                    Some(wait) => match rx.recv_timeout(wait) {
+                        Ok(()) => retry = FocusRetry::default(),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    },
+                    None => {
+                        if rx.recv().is_err() {
+                            break;
+                        }
+                        retry = FocusRetry::default();
+                    }
+                }
                 let stamp = FIELD.load(Acquire);
                 let hwnd = GetForegroundWindow();
                 let mut kind = UNKNOWN;
@@ -168,15 +208,20 @@ fn observe(rx: mpsc::Receiver<()>) {
                         kind = ADDRESS;
                     }
                 }
-                if GetForegroundWindow() == hwnd {
-                    let _ = FIELD.compare_exchange(stamp, (stamp & !3) | kind, AcqRel, Acquire);
-                }
+                let published = GetForegroundWindow() == hwnd
+                    && FIELD
+                        .compare_exchange(stamp, (stamp & !3) | kind, AcqRel, Acquire)
+                        .is_ok();
+                delay = retry.after(kind, published);
             }
         }
         CoUninitialize();
     }
 }
 fn reset(keep: bool) {
+    SELECT_ALL.set(None);
+    SHIFT_TAP.set(None);
+    EDIT_CARET.set(None);
     crate::tk_ctrl_shift(false, false, true);
     crate::tk_reset();
     if !keep {
@@ -233,17 +278,76 @@ unsafe fn ctrl_shift(vk: u16, up: bool) -> bool {
     )
 }
 
+// Only a standard Edit control implements this message reliably. Never
+// request field text or wait for UI Automation on the hook thread.
+unsafe fn edit_selection(field: HWND) -> Option<(usize, usize)> {
+    use windows_sys::Win32::UI::Controls::EM_GETSEL;
+    // Use the full 32-bit output parameters. The packed return value
+    // loses the selection in documents longer than 65,535 units.
+    let (mut start, mut end) = (u32::MAX, u32::MAX);
+    let ok = SendMessageTimeoutW(
+        field,
+        EM_GETSEL,
+        (&mut start as *mut u32) as usize,
+        (&mut end as *mut u32) as isize,
+        SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+        4,
+        null_mut(),
+    );
+    (ok != 0 && start <= end && end != u32::MAX).then_some((start as usize, end as usize))
+}
+
+fn moved(field: HWND, expected: Option<(HWND, usize)>, start: usize, end: usize) -> bool {
+    start != end || expected.is_some_and(|pos| pos != (field, start))
+}
+
+// A Shift used with another key must never expand a word on release.
+fn shift_tap(vk: u16, up: bool, solo: bool) -> bool {
+    let shift = matches!(vk, VK_LSHIFT | VK_RSHIFT | VK_SHIFT);
+    if !up {
+        SHIFT_TAP.set((shift && solo).then_some(vk));
+        false
+    } else {
+        shift && SHIFT_TAP.take() == Some(vk) && solo
+    }
+}
+
 unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if event.dwExtraInfo == TAG {
         return false;
     }
     if event.flags & LLKHF_INJECTED != 0 {
+        SELECT_ALL.set(None);
+        SHIFT_TAP.set(None);
         crate::tk_ctrl_shift(false, false, true);
         crate::tk_reset();
         return false;
     }
     let vk = event.vkCode as u16;
-    let (_, hot, control, shift, option) = HOTKEYS[PREFS.get().hot];
+    let selected_all = if up { None } else { SELECT_ALL.take() };
+    let prefs = PREFS.get();
+    let (_, hot, control, shift, option) = HOTKEYS[prefs.hot];
+    // Suppress auto-repeat and the matching key-up after a successful replacement.
+    if vk == VK_RETURN && EXPANDED_ENTER.get() {
+        if up {
+            EXPANDED_ENTER.set(false);
+        }
+        return true;
+    }
+    let macros = prefs.expand && (prefs.enabled || prefs.english_macros);
+    let solo = macros
+        && prefs.macro_key == 2
+        && matches!(vk, VK_LSHIFT | VK_RSHIFT | VK_SHIFT)
+        && match vk {
+            VK_LSHIFT => !down(VK_RSHIFT),
+            VK_RSHIFT => !down(VK_LSHIFT),
+            _ => up || !down(VK_SHIFT),
+        }
+        && !down(VK_CONTROL)
+        && !down(VK_MENU)
+        && !down(VK_LWIN)
+        && !down(VK_RWIN);
+    let tapped = shift_tap(vk, up, solo);
     if (VK_F5..=VK_F10).contains(&vk) {
         let bit = 1 << (vk - VK_F5);
         if EXTRA_KEYS.get() & bit != 0 {
@@ -256,7 +360,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if vk == hot && up && HOT.replace(false) {
         return true;
     }
-    if up && hot != MODIFIERS_ONLY {
+    if up && !tapped && hot != MODIFIERS_ONLY {
         return false;
     }
     let active = GetForegroundWindow();
@@ -270,9 +374,10 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if hot == MODIFIERS_ONLY && ctrl_shift(vk, up) {
         PostMessageW(WINDOW.get(), TOGGLE, 0, 0);
     }
-    if up || matches!(vk, VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_CAPITAL) {
+    if !tapped && (up || matches!(vk, VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_CAPITAL)) {
         return false;
     }
+    let expected = EDIT_CARET.take();
     let ctrl = down(VK_CONTROL);
     let alt = down(VK_MENU);
     if hot != MODIFIERS_ONLY
@@ -288,7 +393,6 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         }
         return true;
     }
-    let prefs = PREFS.get();
     let extra = prefs.extended
         && !ctrl
         && !alt
@@ -311,13 +415,32 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         return false;
     }
     if ctrl || alt || down(VK_LWIN) || down(VK_RWIN) {
+        if macros
+            && vk == VK_A
+            && ctrl
+            && !alt
+            && !down(VK_SHIFT)
+            && !down(VK_LWIN)
+            && !down(VK_RWIN)
+            && active != WINDOW.get()
+        {
+            let stamp = FIELD.load(Acquire);
+            if stamp & 3 == 0 {
+                SELECT_ALL.set(Some(stamp));
+            }
+        }
         crate::tk_reset();
         SHORTCUT.set(
             BROWSER.get() && ((ctrl && matches!(vk, VK_L | VK_T | VK_E)) || (alt && vk == VK_D)),
         );
         return false;
     }
-    if matches!(vk, VK_TAB | VK_RETURN | VK_ESCAPE | VK_F6) {
+    let enter = vk == VK_RETURN
+        && macros
+        && prefs.macro_key == 1
+        && !down(VK_SHIFT)
+        && active != WINDOW.get();
+    if matches!(vk, VK_TAB | VK_ESCAPE | VK_F6) || (vk == VK_RETURN && !enter) {
         reset(false);
         return false;
     }
@@ -361,22 +484,43 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         crate::tk_reset();
         return false;
     }
+    let mut caret = None;
+    let mut cleared = selected_all == Some(stamp);
     {
         let mut cls = [0; 64];
         let size = GetClassNameW(info.hwndFocus, cls.as_mut_ptr(), 64);
-        if size == 4
-            && cls[..4] == [69, 100, 105, 116]
-            && GetWindowLongW(info.hwndFocus, GWL_STYLE) & ES_PASSWORD != 0
-        {
-            crate::tk_reset();
-            return false;
+        if size == 4 && cls[..4] == [69, 100, 105, 116] {
+            let field = info.hwndFocus;
+            if GetWindowLongW(field, GWL_STYLE) & ES_PASSWORD != 0 {
+                crate::tk_reset();
+                return false;
+            }
+            if !prefs.completion && kind != ADDRESS {
+                if let Some((start, end)) = edit_selection(field) {
+                    // A real selection range is stronger evidence than Ctrl+A.
+                    cleared = start == 0 || (start == 1 && end == 1);
+                    if moved(field, expected, start, end) {
+                        // A selection or programmatic move invalidates the old word.
+                        crate::tk_reset();
+                    }
+                    caret = Some(start);
+                } else {
+                    crate::tk_reset();
+                    return false;
+                }
+            }
         }
+    }
+    if macros && vk == VK_BACK && cleared && active != WINDOW.get() && kind == 0 {
+        crate::tk_reset();
+        EDIT_CARET.set(caret.map(|_| (info.hwndFocus, 0)));
+        return false;
     }
     let mut state = [0; 256];
     state[VK_SHIFT as usize] = if down(VK_SHIFT) { 128 } else { 0 };
     state[VK_CAPITAL as usize] = (GetKeyState(VK_CAPITAL as i32) & 1) as u8;
     let mut text = [0; 8];
-    if special {
+    if special || enter || tapped {
     } else if vk == VK_BACK {
         text[0] = 8;
     } else if ToUnicodeEx(
@@ -397,15 +541,38 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         crate::tk_reset();
         return false;
     }
-    let code = if special {
+    let code = if enter {
+        crate::MACRO_ENTER
+    } else if tapped {
+        crate::MACRO_SHIFT
+    } else if special {
         EXTRA_KEYS.set(EXTRA_KEYS.get() | (1 << (vk - VK_F5)));
         0x110000 + (vk - VK_F8) as u32
     } else {
         text[0] as u32
     };
     let Some(edit) = crate::INPUT.with_borrow_mut(|e| e.key(code, address, false)) else {
+        if enter {
+            reset(false);
+        } else if tapped {
+            EDIT_CARET.set(caret.map(|start| (info.hwndFocus, start)));
+        } else if !special && vk != VK_BACK {
+            EDIT_CARET.set(caret.map(|start| (info.hwndFocus, start + 1)));
+        }
         return special;
     };
+    // Once Enter has matched, never forward it as a chat send, even if
+    // the target moves or refuses the replacement.
+    if enter {
+        EXPANDED_ENTER.set(true);
+    }
+    if let Some(start) = caret {
+        let Some(left) = start.checked_sub(edit.erase) else {
+            crate::tk_reset();
+            return enter;
+        };
+        EDIT_CARET.set(Some((info.hwndFocus, left + edit.count)));
+    }
     if edit.count == 0 && edit.erase == 0 {
         return true;
     }
@@ -436,13 +603,13 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         || FIELD.load(Acquire) != stamp
     {
         crate::tk_reset();
-        return false;
+        return enter;
     }
     let sent = SendInput((2 * n) as u32, batch.as_ptr(), size_of::<INPUT>() as i32);
     if sent != 2 * n as u32 {
         crate::tk_reset();
     }
-    sent != 0
+    enter || (sent != 0 && !tapped)
 }
 unsafe extern "system" fn key(code: i32, msg: usize, data: isize) -> isize {
     if code == 0 && data != 0 {

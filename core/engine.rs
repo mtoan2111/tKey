@@ -370,6 +370,9 @@ impl Sentence {
         }
     }
 }
+pub const MACRO_ENTER: u32 = 0x110003;
+pub const MACRO_SHIFT: u32 = 0x110004;
+
 #[derive(Default)]
 pub struct Engine {
     word: Word,
@@ -391,6 +394,7 @@ pub struct Engine {
     english: bool,
     exact: bool,
     punctuation: bool,
+    macro_command: Option<u32>,
     changed: bool,
     phrases: bool,
     prefix: Vec<(String, usize)>,
@@ -401,6 +405,10 @@ pub struct Engine {
     macros: std::collections::BTreeMap<String, Vec<u16>>,
     typed: usize,
     visible: usize,
+    // A partially erased token cannot expand. Track only how much is left.
+    erase_to_start: Option<usize>,
+    // Kept separately so a suffix typed after expanding can be deleted first.
+    expansion_width: usize,
     // Words that digits cut out of the current token, and the history
     // compaction count when the first of them was saved.
     splits: usize,
@@ -427,6 +435,7 @@ impl Engine {
         sample.english = self.english;
         sample.exact = self.exact;
         sample.punctuation = self.punctuation;
+        sample.macro_command = self.macro_command;
         sample.phrases = self.phrases;
         sample.strict = self.strict;
         sample.expand = self.expand;
@@ -464,6 +473,7 @@ impl Engine {
     pub fn reset(&mut self) {
         self.writing.reset();
         self.history = History::default();
+        self.expansion_width = 0;
         self.in_address = false;
         self.bypass = false;
         self.sentence = Sentence::Text;
@@ -476,6 +486,7 @@ impl Engine {
         self.shortcut = None;
         self.typed = 0;
         self.visible = 0;
+        self.erase_to_start = None;
         self.splits = 0;
         self.changed = false;
         self.one_word = false;
@@ -510,6 +521,11 @@ impl Engine {
         self.english = flags & 4 != 0;
         self.exact = flags & 8 != 0;
         self.punctuation = flags & 16 != 0;
+        self.macro_command = match (flags >> 7) & 3 {
+            1 => Some(MACRO_ENTER),
+            2 => Some(MACRO_SHIFT),
+            _ => None, // Space, including older configurations
+        };
         self.capitalize = flags & 32 != 0;
         self.writing.configure(flags & 64 != 0);
         true
@@ -534,6 +550,8 @@ impl Engine {
         self.writing.block();
         self.sentence = Sentence::Text;
         self.typed = RAW + 1;
+        self.erase_to_start = None;
+        self.expansion_width = 0;
         self.prefix.clear();
     }
     pub fn english(&mut self, value: bool) {
@@ -547,7 +565,7 @@ impl Engine {
         macro_units(value, self.encoding) < CAPACITY
     }
     pub fn add(&mut self, key: &str, value: &str) -> bool {
-        if !valid_macro(key, value) {
+        if !valid_macro(key, value) || !self.macro_fits(value) {
             return false;
         }
         let value = value.encode_utf16().collect();
@@ -611,32 +629,33 @@ impl Engine {
             && self.raw().is_some()
             && (self.word.extra > 0 || self.word.parse(false).is_none())
     }
+    fn macro_edit(&self) -> Option<Edit> {
+        let (erase, value) = self.expansion()?;
+        if erase > CAPACITY {
+            return None;
+        }
+        let mut edit = Edit::text(&String::from_utf16_lossy(value), self.encoding)?;
+        edit.erase = erase;
+        Some(edit)
+    }
+    fn finish_expansion(&mut self, edit: &Edit) {
+        self.reset();
+        // The replacement is opaque to composition. Remember only its erase
+        // width, including the separator if one was emitted.
+        self.expansion_width = edit.width(self.encoding);
+    }
     fn separator(&mut self, code: u32) -> Option<Edit> {
         let next = if self.capitalize && !self.in_address {
             self.sentence.next(code, self.raw())
         } else {
             Sentence::Text
         };
-        let mut out = if code == 32 || self.punctuation {
-            self.expansion().and_then(|(erase, value)| {
-                let encoded = codec::encode(&String::from_utf16_lossy(value), self.encoding);
-                let count = encoded.encode_utf16().count();
-                if count >= CAPACITY || erase > CAPACITY {
-                    return None;
-                }
-                let mut edit = Edit {
-                    erase,
-                    count,
-                    units: [0; CAPACITY],
-                };
-                for (dst, u) in edit.units.iter_mut().zip(encoded.encode_utf16()) {
-                    *dst = u
-                }
-                Some(edit)
-            })
+        let expand = if code == 32 {
+            self.macro_command.is_none()
         } else {
-            None
+            self.punctuation
         };
+        let mut out = if expand { self.macro_edit() } else { None };
         if out.is_none() && !self.in_address && matches!(code, 32 | 33 | 44 | 59 | 63) {
             if let Some((original, fixed)) = self.writing.correction(code) {
                 let encoding = if self.english { 0 } else { self.encoding };
@@ -686,7 +705,7 @@ impl Engine {
                 self.prepare();
                 self.end_word();
             } else {
-                self.reset();
+                self.finish_expansion(edit);
             }
         } else {
             self.writing.finish(code);
@@ -728,6 +747,7 @@ impl Engine {
         }
     }
     fn end_word(&mut self) {
+        self.expansion_width = 0;
         if !self.in_address {
             // Only keep key boundaries for past words, never old abbreviation text.
             let end = self.history.key_len;
@@ -749,7 +769,10 @@ impl Engine {
             return true;
         }
         self.writing.undo = None;
-        if self.expansion().is_some() || self.auto() || self.writing.correction(32).is_some() {
+        if (self.macro_command.is_none() && self.expansion().is_some())
+            || self.auto()
+            || self.writing.correction(32).is_some()
+        {
             return false;
         }
         self.prepare();
@@ -766,6 +789,20 @@ impl Engine {
         if address != self.in_address {
             self.reset();
             self.in_address = address
+        }
+        if matches!(code, MACRO_ENTER | MACRO_SHIFT) {
+            let edit = if self.macro_command == Some(code) && !self.bypass && !address {
+                self.macro_edit()
+            } else {
+                None
+            };
+            // An unmatched Shift is transparent, even to the undo history.
+            if let Some(change) = &edit {
+                self.finish_expansion(change);
+            } else if code == MACRO_ENTER {
+                self.reset();
+            }
+            return edit;
         }
         if let Some(edit) = self.writing.undo.take() {
             if code == 8 {
@@ -798,26 +835,10 @@ impl Engine {
             self.reset();
             return None;
         }
-        if code != 8 {
-            self.prepare()
-        }
         if code == 8 {
-            self.writing.block();
-            self.sentence = Sentence::Text;
-            self.prefix.clear();
-            self.typed = RAW + 1;
-            self.history
-                .undo_key(self.word.len == 1 && self.word.extra == 0);
-            if self.word.len == 0 {
-                self.clear_word();
-                if let Some(word) = self.history.backspace() {
-                    self.word = word;
-                    self.reopened = true;
-                }
-                self.typed = RAW + 1;
-                return None;
-            }
+            return self.backspace(address);
         }
+        self.prepare();
         if code > 127 {
             let cap = std::mem::take(&mut self.sentence) == Sentence::AfterSpace;
             let original = code;
@@ -831,6 +852,7 @@ impl Engine {
             };
             self.shortcut = None;
             self.typed = RAW + 1;
+            self.erase_to_start = None;
             if !address {
                 self.writing.track(code, None);
                 self.history.record(1);
@@ -895,24 +917,10 @@ impl Engine {
                 edit = Some(Edit::letter(c.to_ascii_uppercase() as u16));
             }
         }
-        if !address && code != 8 {
+        if !address {
             self.writing.track(code, edit.as_ref());
         }
-        if self.encoding != 0 {
-            if let Some(delta) = &mut edit {
-                delta.erase = old.width(delta.erase, self.encoding);
-                delta.encode(self.encoding);
-            } else if code == 8 && old.extra == 0 {
-                let width = old.width(1, self.encoding);
-                if width > 1 {
-                    edit = Some(Edit {
-                        erase: width,
-                        count: 0,
-                        units: [0; CAPACITY],
-                    })
-                }
-            }
-        }
+        self.encode_edit(old, &mut edit);
         if c.is_ascii_punctuation()
             && matches!(action, Action::Direct(..))
             && self.shortcut.is_none()
@@ -920,7 +928,7 @@ impl Engine {
             self.prefix.clear();
             return edit;
         }
-        if !address && code != 8 {
+        if !address {
             if self.typed < RAW {
                 self.typed += 1;
                 self.history.record(c);
@@ -928,13 +936,81 @@ impl Engine {
                 self.typed = RAW + 1;
                 self.history.record(1);
             }
-            if let Some(delta) = &edit {
+            let (removed, added) = edit.as_ref().map_or((0, 1), |delta| {
                 self.changed |= composed;
-                self.visible =
-                    self.visible.saturating_sub(delta.erase) + delta.width(self.encoding);
-            } else {
-                self.visible = self.visible.saturating_add(1);
+                (delta.erase, delta.width(self.encoding))
+            });
+            self.visible = self.visible.saturating_sub(removed) + added;
+            // After a partial deletion even newly typed letters belong to the
+            // same untrusted token until it has been completely erased.
+            if self.typed > RAW {
+                self.erase_to_start = self
+                    .erase_to_start
+                    .and_then(|n| n.checked_sub(removed))
+                    .map(|n| n + added);
             }
+        }
+        edit
+    }
+
+    fn encode_edit(&self, old: Word, edit: &mut Option<Edit>) {
+        if self.encoding != 0 {
+            if let Some(delta) = edit {
+                delta.erase = old.width(delta.erase, self.encoding);
+                delta.encode(self.encoding);
+            }
+        }
+    }
+
+    fn backspace(&mut self, address: bool) -> Option<Edit> {
+        let remaining = if !self.expand || address || self.macros.is_empty() {
+            None
+        } else if self.typed == 0 && self.expansion_width > 0 {
+            Some(std::mem::take(&mut self.expansion_width))
+        } else if self.raw().is_some() {
+            Some(self.visible)
+        } else {
+            self.erase_to_start
+        };
+        self.writing.block();
+        self.sentence = Sentence::Text;
+        self.prefix.clear();
+        let old = self.word;
+        self.history.undo_key(old.len == 1 && old.extra == 0);
+        let mut edit = None;
+        if old.len == 0 {
+            self.clear_word();
+            if let Some(word) = self.history.backspace() {
+                self.word = word;
+                self.reopened = true;
+            }
+        } else if !self.english {
+            let reopened = std::mem::take(&mut self.reopened);
+            edit = self.compose(8, reopened, address, Action::Plain);
+            self.encode_edit(old, &mut edit);
+            if edit.is_none() && old.extra == 0 && self.encoding != 0 {
+                let width = old.width(1, self.encoding);
+                if width > 1 {
+                    edit = Some(Edit {
+                        erase: width,
+                        count: 0,
+                        units: [0; CAPACITY],
+                    });
+                }
+            }
+        }
+        self.typed = RAW + 1;
+        // A surviving tone may move on deletion. Account for the replacement
+        // as well as the characters it erases, in the target's own units.
+        self.erase_to_start = remaining.and_then(|n| match &edit {
+            Some(delta) => n
+                .checked_sub(delta.erase)
+                .map(|left| left + delta.width(self.encoding)),
+            None => n.checked_sub(1),
+        });
+        if self.erase_to_start == Some(0) && self.word.len == 0 && self.word.extra == 0 {
+            // Preserve previous words for a further Backspace across a space.
+            self.clear_word();
         }
         edit
     }
@@ -1152,6 +1228,9 @@ impl Engine {
 // UTF-16 units that an expansion writes in this encoding. The engine appends
 // the key that ended the word, so at most CAPACITY - 1 are usable.
 pub fn macro_units(value: &str, encoding: usize) -> usize {
+    if encoding == 0 || value.is_ascii() {
+        return value.encode_utf16().count();
+    }
     codec::encode(value, encoding).encode_utf16().count()
 }
 

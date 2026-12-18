@@ -115,9 +115,13 @@ mod gdi {
             DeleteDC(dc);
             return vec![0; size * size];
         }
+        // Transparent text only paints the glyph. Initialise all other pixels.
+        std::ptr::write_bytes(bits.cast::<u32>(), 0, size * size);
         let old = SelectObject(dc, dib);
         // A capital is about 0.7 em tall. Leave room for the outline.
-        let room = size as f32 * 0.92 - if edge { 2.0 * edge_width(size) as f32 } else { 0.0 };
+        // Reserve at least one whole pixel on each side at small sizes.
+        let margin = (size as f32 * 0.04).ceil() as usize + if edge { edge_width(size) } else { 0 };
+        let room = size.saturating_sub(2 * margin).max(1) as f32;
         let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
         let font = CreateFontW(
             -((room / 0.7).round() as i32),
@@ -152,6 +156,8 @@ mod gdi {
             &mut area,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
+        // Finish any batched GDI work before reading the DIB directly.
+        GdiFlush();
         let pixels = std::slice::from_raw_parts(bits as *const u32, size * size);
         let mask = pixels.iter().map(|p| (p & 255) as u8).collect();
         SelectObject(dc, old_font);

@@ -31,7 +31,7 @@ mod update;
 #[cfg(any(windows, test))]
 mod win_package;
 mod writing;
-pub use engine::{set_code_point_erase, Engine};
+pub use engine::{set_code_point_erase, Engine, MACRO_ENTER, MACRO_SHIFT};
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_char, CStr},

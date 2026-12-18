@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "tkey"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "ring",
  "rustls",

@@ -37,104 +37,60 @@ pub fn encode(s: &str, encoding: usize) -> String {
     result
 }
 
-// Longest code the decoder reads at the start of s, in bytes. Plain a, d, e...
-// are in the table too but are not codes.
-fn longest(s: &str, decode: &Table) -> Option<usize> {
-    (1..=6).rev().find(|&n| {
-        s.get(..n)
-            .is_some_and(|key| decode.get(key).is_some_and(|&ch| ch != key))
-    })
-}
-
-enum Piece<'a> {
-    // What the table writes for one letter.
-    Code(&'static str),
-    // A character the table does not know, written as it is.
-    Literal(&'a str),
-    // A literal that VIQR writes after a backslash.
-    Escaped(&'a str),
-}
-impl Piece<'_> {
-    fn text(&self) -> &str {
-        match self {
-            Piece::Code(s) | Piece::Literal(s) => s,
-            Piece::Escaped(_) => "\\",
-        }
-    }
-}
-
-// Convert Unicode text so that reading it back gives the same text, or None
-// if the target encoding cannot hold it. Unlike encode this looks at
-// neighbours: "add" must not turn into "ađ" and "ai?" must not turn into "aỉ".
-// VIQR escapes the character that would join a neighbour with a backslash.
-// TCVN3 and VNI Windows have no escape, so they refuse the text instead.
+// Every multi-character code has a prefix that is itself a code or
+// a plain letter. Detect joins when appending the next output character.
+// Track only the last unescaped unit, regardless of the input size.
 pub fn text(s: &str, encoding: usize) -> Option<String> {
     if encoding == 0 || encoding == COMBINING {
         return Some(encode(s, encoding));
     }
-    let (encode, decode) = &TABLES[encoding];
-    let mut pieces: Vec<Piece> = s
-        .char_indices()
-        .map(|(i, c)| {
-            let key = &s[i..i + c.len_utf8()];
-            match encode.get(key) {
-                // Plain a, d, e... are in the table but stay as they are.
-                Some(&code) if code != key => Piece::Code(code),
-                _ => Piece::Literal(key),
-            }
-        })
-        .collect();
-    let legacy = encoding != VIQR;
-    let mut i = 0;
-    while i < pieces.len() {
-        if matches!(pieces[i], Piece::Escaped(_)) {
-            i += 1;
+    let (encode, decode) = TABLES.get(encoding)?;
+    let viqr = encoding == VIQR;
+    let mut result = String::with_capacity(s.len());
+    let mut previous = 0;
+    for (i, c) in s.char_indices() {
+        let key = &s[i..i + c.len_utf8()];
+        let code = if c.is_ascii() {
+            key
+        } else if let Some(&code) = encode.get(key) {
+            code
+        } else if viqr {
+            key
+        } else {
+            return None;
+        };
+        let start = result.len();
+        if viqr && c == '\\' {
+            result.push_str(r"\\");
+            previous = result.len();
             continue;
         }
-        if let Piece::Literal(l) = pieces[i] {
-            // The VIQR decoder reads a backslash as an escape, so a real one is escaped too.
-            if legacy && !l.is_ascii() {
-                return None;
-            }
-            if !legacy && l == "\\" {
-                pieces[i] = Piece::Escaped(l);
-                i += 1;
+        result.push_str(code);
+        // VNI suffixes are non-ASCII. TCVN has no multi-character codes.
+        let first = code.as_bytes()[0];
+        let may_join = if viqr {
+            b"dD^(+'`?~.".contains(&first)
+        } else {
+            encoding == VNI && !first.is_ascii()
+        };
+        if may_join && previous < start {
+            let end = start + code.chars().next()?.len_utf8();
+            if decode.contains_key(&result[previous..end]) {
+                if !viqr {
+                    return None;
+                }
+                if code == key {
+                    result.insert(start, '\\');
+                    previous = result.len();
+                } else {
+                    // dđ must escape the first d, keeping the code dd intact.
+                    result.insert(previous, '\\');
+                    previous = start + 1;
+                }
                 continue;
             }
         }
-        let mut tail = String::new();
-        for piece in &pieces[i..] {
-            if tail.len() >= 6 {
-                break;
-            }
-            tail.push_str(piece.text());
-        }
-        let read = longest(&tail, decode);
-        let expected = match pieces[i] {
-            Piece::Code(code) => Some(code.len()),
-            _ => None,
-        };
-        if read == expected {
-            i += 1;
-        } else if legacy {
-            return None;
-        } else if let Some(&Piece::Literal(l)) = pieces.get(i + 1) {
-            pieces[i + 1] = Piece::Escaped(l);
-        } else if let Piece::Literal(l) = pieces[i] {
-            pieces[i] = Piece::Escaped(l);
-        } else {
-            return None;
-        }
-    }
-    let mut result = String::with_capacity(s.len());
-    for piece in &pieces {
-        match piece {
-            Piece::Escaped(l) => {
-                result.push('\\');
-                result.push_str(l);
-            }
-            piece => result.push_str(piece.text()),
-        }
+        previous = start;
     }
     Some(result)
 }

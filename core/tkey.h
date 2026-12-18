@@ -13,7 +13,8 @@ int tk_update_download(const char *version, void *context,
     void (*receive)(void *, const uint8_t *, size_t));
 // Single input thread. tk_key returns zero to pass the original event through,
 // TK_CONSUMED for suppression, TK_DELETE for erase only, or the replacement length.
-enum { TK_CONSUMED = -1, TK_DELETE = -2, TK_RESTORE = 0x110000, TK_BYPASS = 0x110001, TK_RELAX = 0x110002 };
+enum { TK_CONSUMED = -1, TK_DELETE = -2, TK_RESTORE = 0x110000, TK_BYPASS = 0x110001, TK_RELAX = 0x110002,
+       TK_MACRO_ENTER = 0x110003, TK_MACRO_SHIFT = 0x110004 };
 void tk_configure(bool vni, bool modern, bool literal_address);
 void tk_options(bool free_marking, bool expand);
 bool tk_add(const char *key, const char *value);
@@ -21,6 +22,7 @@ const char *tk_dictionary(void);
 bool tk_disable_rule(const char *key);
 bool tk_rule(const char *key,const char *value,bool install);
 // flags: 1 restore, 2 relaxed, 4 English, 8 case-sensitive, 16 punctuation, 32 capitalize, 64 autocorrect
+// Bits 7-8 select the expansion key: 0 Space, 1 Enter, 2 standalone Shift.
 bool tk_features(size_t method, size_t encoding, uint32_t flags, const char *map);
 // Backspace removes one code point (true, Chromium) or a letter with its
 // combining marks (false, Cocoa). Matters only for the combining Unicode encoding.

@@ -123,11 +123,35 @@ enum InputStatus: Equatable {
   }
 }
 
+// Track both Shift keys as a single gesture. A chord stays cancelled
+// until all Shift keys have been released.
+struct ShiftGesture {
+  private var held = false
+  private var candidate: Int?
+
+  mutating func tap(side: Int?, down: Bool, solo: Bool) -> Bool {
+    defer { held = down }
+    guard let side, solo else {
+      candidate = nil
+      return false
+    }
+    if down {
+      candidate = held ? nil : side
+      return false
+    }
+    defer { candidate = nil }
+    return candidate == side
+  }
+}
+
 final class Input {
   var hot = 0
   var frontChanged: (String?) -> Void = { _ in }
   var command: (Int) -> Void = { _ in }
   var extended = false
+  var macroKey = 0 { didSet { shiftGesture = ShiftGesture() } }
+  private var shiftGesture = ShiftGesture()
+  private var expandedEnter: Int?
   var vietnamese = true
 
   private var tap: CFMachPort?
@@ -143,10 +167,9 @@ final class Input {
   private var locationShortcut = false
   private var address = false
   private var focus: AXUIElement?
-  // The last unit that tKey delivered to the field. It is compared with the
-  // character before the caret so an app that moved the caret on its own,
-  // without a key or mouse event, never has old text erased.
-  private var lastUnit: UInt16?
+  // Keep only the comparable suffix of our own recent output. Never cache
+  // text read from the application, or carry it across a focus change.
+  private var delivered = DeliveredSuffix()
   private var keyGeneration = 0
   private var codePointErase = false
 
@@ -239,10 +262,11 @@ final class Input {
 
   private func forget() {
     tk_reset()
-    lastUnit = nil
+    delivered.clear()
   }
 
   func reset() {
+    shiftGesture = ShiftGesture()
     tk_ctrl_shift(false, false, true)
     forget()
     locationShortcut = false
@@ -295,6 +319,7 @@ final class Input {
       let port = CGEvent.tapCreate(
         tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
         eventsOfInterest: (CGEventMask(1) << CGEventType.keyDown.rawValue)
+          | (CGEventMask(1) << CGEventType.keyUp.rawValue)
           | (CGEventMask(1) << CGEventType.flagsChanged.rawValue),
         callback: { proxy, type, event, info in
           guard let info else { return Unmanaged.passUnretained(event) }
@@ -472,6 +497,7 @@ final class Input {
     confirm: (Int) -> Bool? = { _ in nil }
   ) -> Bool {
     guard erase > 0 else { return true }
+    var mismatched = false
     for attempt in 0...3 {
       switch read() {
       case .unavailable:
@@ -484,7 +510,14 @@ final class Input {
         guard start >= 0, start != NSNotFound, length >= 0,
           inBar || length == 0
         else { return false }
-        if start >= erase && confirm(start) != false { return true }
+        if start >= erase {
+          if let matches = confirm(start) {
+            if matches { return true }
+            mismatched = true
+          } else if !mismatched {
+            return true
+          }
+        }
         guard attempt < 3, retry(attempt) else { return false }
       }
     }
@@ -507,9 +540,11 @@ final class Input {
     return .position(range.location, range.length)
   }
 
-  private func unit(before start: Int, in field: AXUIElement, _ budget: AXBudget) -> UInt16? {
-    guard start >= 1 else { return nil }
-    var range = CFRange(location: start - 1, length: 1)
+  private func units(
+    before start: Int, count: Int, in field: AXUIElement, _ budget: AXBudget
+  ) -> [UInt16]? {
+    guard count > 0, start >= count else { return nil }
+    var range = CFRange(location: start - count, length: count)
     guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
     var value: CFTypeRef?
     let success = budget.query(field) {
@@ -519,7 +554,7 @@ final class Input {
     }
     guard success, let text = value as? String else { return nil }
     let units = Array(text.utf16)
-    return units.count == 1 ? units[0] : nil
+    return units.count == count ? units : nil
   }
 
   // Composed or surrogate units can be normalized by the target, so only
@@ -528,6 +563,32 @@ final class Input {
     guard let unit, !(0x300...0x36f).contains(unit), !(0xd800...0xdfff).contains(unit)
     else { return nil }
     return unit
+  }
+
+  struct DeliveredSuffix {
+    private var plain: [UInt16] = []
+
+    mutating func clear() { plain.removeAll(keepingCapacity: true) }
+
+    mutating func record(_ unit: UInt16) {
+      guard Input.comparable(unit) != nil else {
+        clear()
+        return
+      }
+      if plain.count == Int(TK_CAPACITY) { plain.removeFirst() }
+      plain.append(unit)
+    }
+
+    mutating func replace(erase: Int, with text: ArraySlice<UInt16>) {
+      plain.removeLast(min(erase, plain.count))
+      for unit in text { record(unit) }
+    }
+
+    func matches(erase: Int, read: (Int) -> [UInt16]?) -> Bool? {
+      let expected = plain.suffix(erase)
+      guard !expected.isEmpty, let actual = read(expected.count) else { return nil }
+      return expected.elementsEqual(actual)
+    }
   }
 
   private func stillFocused(_ budget: AXBudget, erase: Int32, inBar: Bool) -> Bool {
@@ -553,10 +614,9 @@ final class Input {
         return sameTarget()
       },
       confirm: { start in
-        guard let expected = Self.comparable(lastUnit),
-          let actual = unit(before: start, in: focus, budget)
-        else { return nil }
-        return actual == expected
+        delivered.matches(erase: Int(erase)) { count in
+          units(before: start, count: count, in: focus, budget)
+        }
       })
     guard safe, !IsSecureEventInputEnabled() else { return false }
     if searchPanel {
@@ -648,8 +708,9 @@ final class Input {
       if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
       return false
     }
+    if type == .keyUp && expandedEnter == nil { return false }
     let shortcut = hotkeys[hot]
-    if type == .flagsChanged && shortcut.code != nil { return false }
+    if type == .flagsChanged && shortcut.code != nil && macroKey != 2 { return false }
     if event.getIntegerValueField(.eventSourceUserData) == Self.tag { return false }
     let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
     let modifiers = event.flags.intersection([
@@ -659,15 +720,31 @@ final class Input {
       reset()
       return false
     }
+    if type == .keyUp {
+      guard expandedEnter == code else { return false }
+      expandedEnter = nil
+      return true
+    }
     if modifierShortcut(type, code: code, flags: event.flags) { toggle() }
-    guard type == .keyDown else { return false }
+    let shiftSide = type == .flagsChanged && [kVK_Shift, kVK_RightShift].contains(code)
+    let tapped = macroKey == 2 && shiftGesture.tap(
+      side: shiftSide ? code : nil, down: modifiers.contains(.maskShift),
+      solo: modifiers.subtracting(.maskShift).isEmpty && !event.flags.contains(.maskSecondaryFn))
+    guard type == .keyDown || tapped else { return false }
+    let isEnter = code == kVK_Return || code == kVK_ANSI_KeypadEnter
+    let repeated = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+    if isEnter {
+      if repeated && expandedEnter == code { return true }
+      expandedEnter = nil
+    }
+    let enter = isEnter && macroKey == 1 && modifiers.isEmpty && !event.flags.contains(.maskSecondaryFn)
     keyGeneration &+= 1
     if code == shortcut.code && modifiers == shortcut.flags {
       if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { toggle() }
       return true
     }
 
-    if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 && code != kVK_Delete {
+    if repeated && code != kVK_Delete {
       forget()
       return false
     }
@@ -691,6 +768,7 @@ final class Input {
     if code == kVK_Space && pid != getpid() && modifiers.subtracting(.maskShift).isEmpty
       && tk_plain_space()
     {
+      delivered.record(32)
       return false
     }
     // Do not disturb the local test editor, which shares the thread-local
@@ -717,7 +795,10 @@ final class Input {
     }
     var c: UniChar = 0
     var length = 0
-    if special != nil {
+    var command = special
+    if enter { command = UInt32(TK_MACRO_ENTER) }
+    if tapped { command = UInt32(TK_MACRO_SHIFT) }
+    if command != nil {
       c = 0
     } else if code == kVK_Delete {
       c = 8
@@ -739,7 +820,10 @@ final class Input {
       forget()
       return false
     }
-    if code != kVK_Space && c == 32 && tk_plain_space() { return false }
+    if code != kVK_Space && c == 32 && tk_plain_space() {
+      delivered.record(32)
+      return false
+    }
     // Let the engine track visible separators after checking focus, so
     // deleting punctuation can reopen the word before it.
     guard updateFocus(budget) else {
@@ -770,15 +854,20 @@ final class Input {
       return false
     }
     if searchPanel { tk_suppress_expansion() }
-    let result = tk_key(special ?? UInt32(c), inBar, false, &erase, &out)
+    let result = tk_key(command ?? UInt32(c), inBar, false, &erase, &out)
+    if result == 0 && (enter || tapped) {
+      if enter { reset() }
+      return false
+    }
+    if enter { expandedEnter = code }
     if result == 0 && special != nil { return true }
     let n = result == TK_DELETE ? 0 : result
     if n == TK_CONSUMED {
-      lastUnit = nil
+      delivered.clear()
       return true
     }
     guard n > 0 || result == TK_DELETE else {
-      lastUnit = c == 8 ? nil : c
+      if c == 8 { delivered.clear() } else { delivered.record(c) }
       return false
     }
     var seq = [UInt16](repeating: 0, count: 2 * Int(TK_CAPACITY) + 2)
@@ -795,28 +884,39 @@ final class Input {
     }
     guard total > 0, stillFocused(budget, erase: erase, inBar: completion) else {
       reset()
-      return false
+      return enter
     }
-    lastUnit = n > 0 ? out[Int(n) - 1] : nil
     let split =
       browser || app.bundleIdentifier == TeamsAccessibility.host
       || app.bundleIdentifier == "com.openai.codex"
     guard
       let consumed = Self.replace(
         event, units: seq.prefix(Int(total)), count: Int(n),
-        direct: special == nil && c != 8 && c != 32 && !inBar && n <= 12
+        direct: command == nil && c != 8 && c != 32 && !inBar && n <= 12
           && !out.prefix(Int(n)).contains(where: { (0xd800...0xdfff).contains($0) })
           && !event.flags.contains(.maskShift), split: split, post: { $0.tapPostEvent(proxy) })
     else {
       reset()
-      return false
+      return enter
     }
+    delivered.replace(erase: Int(erase), with: out.prefix(Int(n)))
     if let field = focus, let (before, start, length) = repair {
       verifyPanel(
         field, generation: keyGeneration, before: before, start: start, length: length,
         erase: Int(erase), text: Array(out.prefix(Int(n))))
     }
-    return consumed
+    return consumed && !tapped
+  }
+
+  // An under-erased edit leaves the same tail to the right of the caret.
+  // Skip delayed repairs if the user has since moved or selected text.
+  static func repairCaret(
+    _ caret: Caret, actualCount: Int, fixedCount: Int, tail: Int
+  ) -> Int? {
+    guard case .position(let start, 0) = caret, tail >= 0, tail <= fixedCount,
+      start == actualCount - tail
+    else { return nil }
+    return fixedCount - tail
   }
 
   // Check shortly after the events were delivered, and again later, that the
@@ -831,12 +931,18 @@ final class Input {
         guard let self, self.keyGeneration == generation, self.focus.map({ CFEqual($0, field) }) == true
         else { return }
         let budget = AXBudget()
-        guard let value = budget.attribute(field, "AXValue") as? String,
+        guard !IsSecureEventInputEnabled(), self.searchPanel,
+          self.target(budget)?.processIdentifier == self.pid,
+          (budget.attribute(field, "AXFocused") as? Bool) == true,
+          let value = budget.attribute(field, "AXValue") as? String,
           let fixed = Self.panelRepair(
             actual: Array(value.utf16), before: before, start: start, length: length,
-            erase: erase, text: text)
+            erase: erase, text: text),
+          let location = Self.repairCaret(
+            self.caret(field, budget), actualCount: value.utf16.count,
+            fixedCount: fixed.count, tail: before.count - start - length)
         else { return }
-        var range = CFRange(location: fixed.count, length: 0)
+        var range = CFRange(location: location, length: 0)
         guard
           AXUIElementSetAttributeValue(
             field, "AXValue" as CFString, String(decoding: fixed, as: UTF16.self) as CFString)

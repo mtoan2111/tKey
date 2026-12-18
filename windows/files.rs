@@ -66,6 +66,51 @@ pub fn merge(
     Ok(merged.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())
 }
 
+// RegGetValueW reports bytes, including the terminating UTF-16 NUL.
+pub const PAIR_BYTES: u32 = 1024 * 1024;
+
+// A size-only RegGetValueW call may include space for one extra NUL.
+// Bound the allocation, but apply the storage limit to the actual byte count.
+pub fn read_reg_sz(
+    hint: u32,
+    limit: u32,
+    read: impl FnOnce(&mut [u16]) -> Result<u32, ()>,
+) -> Result<String, ()> {
+    let capacity = hint.min(limit.saturating_add(2)) / 2;
+    if capacity == 0 {
+        return Err(());
+    }
+    let mut buf = vec![0u16; capacity as usize];
+    let bytes = read(&mut buf)?;
+    if bytes > limit || bytes % 2 != 0 {
+        return Err(());
+    }
+    let units = buf.get(..(bytes / 2) as usize).ok_or(())?;
+    let text = units.strip_suffix(&[0]).ok_or(())?;
+    if text.contains(&0) {
+        return Err(());
+    }
+    String::from_utf16(text).map_err(|_| ())
+}
+
+pub fn pair_text(pairs: &[(String, String)]) -> String {
+    pairs.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect()
+}
+
+pub fn save_pairs(
+    pairs: &[(String, String)],
+    write: impl FnOnce(&str) -> bool,
+) -> Result<(), &'static str> {
+    let text = pair_text(pairs);
+    if text.encode_utf16().count() >= PAIR_BYTES as usize / 2 {
+        return Err("Danh sách gõ tắt quá lớn. Hãy rút ngắn nội dung hoặc bớt mục.");
+    }
+    if !write(&text) {
+        return Err("Không lưu được danh sách gõ tắt. Danh sách cũ được giữ nguyên.");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

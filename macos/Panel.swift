@@ -31,12 +31,12 @@ enum SectionID: Int, CaseIterable {
   func matches(_ query: String) -> Bool {
     let tags = [
       "gõ thử trạng thái Việt English",
-      "telex simple viqr vni chính tả khôi phục tự định nghĩa dấu tự do gõ tắt viết tắt",
+      "telex simple viqr vni chính tả khôi phục tự định nghĩa dấu tự do gõ tắt viết tắt phím gõ tắt space enter shift",
       "unicode dựng sẵn tổ hợp tcvn3 vni windows viqr chuyển mã clipboard tệp",
       "ctrl shift alt option chuyển chế độ âm thanh",
       "ứng dụng loại trừ tiếng anh việt ghi nhớ danh sách chương trình",
       "từ điển viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace",
-      "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập trợ năng gõ tắt phân biệt hoa thường dấu câu",
+      "trình duyệt địa chỉ màu sáng tối khởi động đăng nhập trợ năng gõ tắt phân biệt hoa thường dấu câu sao chép tự dán mật khẩu clipboard",
       "tkey phiên bản giấy phép thoát cập nhật github",
     ]
     return query.isEmpty
@@ -259,6 +259,7 @@ struct Panel: View {
   @State private var key = ""
   @State private var value = ""
   @State private var error = ""
+  @State private var copiedKey: String?
   @State private var appError = ""
   @State private var running: [String: String] = [:]
   @FocusState private var searching: Bool
@@ -674,11 +675,34 @@ struct Panel: View {
           Toggle("Tự khôi phục", isOn: $s.restore)
         }
         divider
-        row("Gõ tắt", "Nhấn Space sau từ viết tắt để thay thế") {
+        row("Gõ tắt", "Thay từ viết tắt khi nhấn phím đã chọn") {
           Toggle("Gõ tắt", isOn: $s.expand)
+        }
+        Group {
+          divider
+          row("Phím gõ tắt", [
+            "Giữ dấu cách sau khi thay", "Khớp thì không gửi Enter", "Nhấn rồi thả Shift riêng",
+          ][s.macroKey]) {
+            segment("Phím gõ tắt", ["Space", "Enter", "Shift"], $s.macroKey)
+          }
         }
       }.tile(p)
       macros
+    }
+  }
+
+  private func copyPair(_ key: String) {
+    guard s.macroCopy, let text = s.pairs[key] else { return }
+    let board = NSPasteboard.general
+    board.clearContents()
+    guard board.setString(text, forType: .string) else {
+      copiedKey = nil
+      error = "Không thể sao chép. Hãy thử lại."
+      return
+    }
+    copiedKey = key
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+      if copiedKey == key { copiedKey = nil }
     }
   }
 
@@ -711,8 +735,14 @@ struct Panel: View {
           Text(k).font(.system(size: 14, weight: .semibold, design: .monospaced)).foregroundColor(
             p.tint
           ).frame(width: 116, alignment: .leading)
+          if s.pausedPairs.contains(k) {
+            Text("Tạm ngừng").font(.caption).foregroundColor(p.tint)
+          }
           Text(s.pairs[k] ?? "").lineLimit(1)
           Spacer()
+          if s.macroCopy {
+            Button(copiedKey == k ? "Đã chép" : "Sao chép") { copyPair(k) }
+          }
           Button("Sửa") {
             key = k
             value = s.pairs[k] ?? ""
@@ -880,6 +910,10 @@ struct Panel: View {
     Group {
       VStack(alignment: .leading, spacing: 6) {
         heading("Bảng mã đầu ra")
+        if !s.pausedPairs.isEmpty {
+          Text("\(s.pausedPairs.count) gõ tắt tạm ngừng vì vượt 255 đơn vị UTF-16.")
+            .font(.caption).foregroundColor(p.tint)
+        }
         ForEach(encodingNames.indices, id: \.self) { i in
           choice(
             encodingNames[i],
@@ -1374,6 +1408,12 @@ struct Panel: View {
         divider
         row("Gõ tắt trước dấu câu", "Giữ dấu câu sau cụm được thay thế") {
           Toggle("Gõ tắt trước dấu câu", isOn: $s.punctuation)
+        }
+        Group {
+          divider
+          row("Sao chép gõ tắt để tự dán", "Dùng clipboard. Không lưu mật khẩu thật trong từ điển.") {
+            Toggle("Sao chép gõ tắt để tự dán", isOn: $s.macroCopy)
+          }
         }
       }.tile(p)
       if !s.ready { AccessHelp(s: s).foregroundColor(Color(rgb: 0x72441a)) }

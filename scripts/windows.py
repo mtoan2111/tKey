@@ -14,6 +14,18 @@ folder = dist / ('Windows' if arch=='x64' else 'Windows-'+arch)
 folder.mkdir(exist_ok=True)
 
 
+def version_header():
+    # Generate both the numeric and display versions from the Cargo manifest.
+    version = json.loads(subprocess.check_output(
+        ['cargo', 'metadata', '--locked', '--no-deps', '--format-version=1']))['packages'][0]['version']
+    parts = version.split('-')[0].split('+')[0].split('.')
+    if len(parts) != 3 or any(not n.isdecimal() or int(n) > 65535 for n in parts):
+        raise ValueError(f'Invalid Windows version: {version}')
+    (build / 'tkey-version.h').write_text(
+        '#define TKEY_VERSION ' + ','.join(parts + ['0']) + '\n'
+        f'#define TKEY_VERSION_TEXT "{version}"\n', encoding='ascii')
+
+
 def msvc():
     target = 'x86_64-pc-windows-msvc'
     # Prefer the project-local toolchain when installed for offline builds.
@@ -40,7 +52,8 @@ def msvc():
             if key.upper() in {'PATH', 'LIB', 'LIBPATH', 'INCLUDE'}:
                 os.environ[key] = value
 
-    run('rc.exe', '/nologo', '/iwindows', '/fobuild/tKey.res', 'windows/tKey.rc')
+    version_header()
+    run('rc.exe', '/nologo', '/iwindows', '/ibuild', '/fobuild/tKey.res', 'windows/tKey.rc')
     os.environ['RUSTFLAGS'] = (os.getenv('RUSTFLAGS', '') + ' -C target-feature=+crt-static').strip()
     run('cargo', 'build', '--locked', '--lib', '--release', '--target', target)
     metadata = json.loads(subprocess.check_output([
@@ -58,7 +71,8 @@ def msvc():
 def cross_compile():
     os.environ.setdefault('ZIG_GLOBAL_CACHE_DIR',str(build / 'zig-cache'))
     zig = os.environ.get('ZIG','zig')
-    run(zig,'rc','/iwindows','windows/tKey.rc','build/tKey.res')
+    version_header()
+    run(zig,'rc','/iwindows','/ibuild','windows/tKey.rc','build/tKey.res')
     # ring uses the target's C compiler and archiver.
     for tool,command in [('CC','cc -target '+zig_target), ('AR','ar')]:
         wrapper = build / ('zig-' + tool.lower() + ('' if arch=='x64' else '-'+arch))
@@ -78,7 +92,7 @@ def cross_compile():
         run(zig,'ar','d',archive,*probes)
     run(zig,'cc','-target',zig_target,'-Os',archive,'build/tKey.res',
         '-Wl,--subsystem,windows','-s','-lwinmm','-luser32','-lshell32','-lgdi32','-lole32','-loleaut32','-lcomdlg32',
-        '-lpropsys','-ld2d1','-ldwrite','-lcomctl32','-lapi-ms-win-core-winrt-error-l1-1-0','-lapi-ms-win-core-winrt-l1-1-0','-lapi-ms-win-core-com-l1-1-0','-lunwind','-ladvapi32','-lws2_32','-luserenv','-lntdll','-lbcrypt','-lkernel32','-o',str(build / 'tKey.exe'))
+        '-lpropsys','-ld2d1','-ldwrite','-lcomctl32','-lapi-ms-win-core-winrt-error-l1-1-0','-lapi-ms-win-core-winrt-l1-1-0','-lapi-ms-win-core-com-l1-1-0','-lunwind','-lapi-ms-win-core-synch-l1-2-0','-ladvapi32','-lws2_32','-luserenv','-lntdll','-lbcrypt','-lkernel32','-o',str(build / 'tKey.exe'))
 
 
 if sys.platform == 'win32':

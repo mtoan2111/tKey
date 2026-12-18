@@ -604,8 +604,8 @@ unsafe fn control_surfaces(canvas: &mut Canvas, page: usize) {
             ADD | CLIP | EXCLUSIONS | SAVE_RULE | CHECK_UPDATE => {
                 accent_tile(canvas, pill, (8, 18, -8));
             }
-            MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | MACRO_LINK
-            | LICENSES | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE | SOURCE | DEST | HOTKEY
+            MAP | IMPORT | EXPORT | REMOVE | COPY_PAIR | CONVERT | FORGET | MACRO_LINK
+            | LICENSES | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE | SOURCE | DEST | HOTKEY | MACRO_KEY
             | TRAY_FILL..=TRAY_EDGE_LAST | TRAY_RESET..=TRAY_RESET_LAST => {
                 chip(canvas, pill, g.edge);
             }
@@ -665,8 +665,8 @@ unsafe fn compose() -> Canvas {
             card_at(canvas, 280, 606, 808, 118);
         }
         1 => {
-            card_at(canvas, 692, 155, 396, 277);
-            for i in 1..5 {
+            card_at(canvas, 692, 155, 396, 360);
+            for i in 1..=5 {
                 hairline(canvas, 693, 155 + i * 55, 394);
             }
             card_at(canvas, 280, 529, 808, 235);
@@ -869,22 +869,45 @@ unsafe fn paint(dc: HDC) {
         1 => {
             line(285, 126, 260, 19, "Chọn kiểu gõ", 5, c.ink);
             line(697, 126, 300, 19, "Tuỳ chọn", 5, c.ink);
+            line(713, 452, 196, 20, "Phím gõ tắt", 8, c.ink);
+            let hint = match p.macro_key {
+                1 => "Khớp thì không gửi Enter",
+                2 => "Nhấn rồi thả Shift riêng",
+                _ => "Giữ dấu cách sau khi thay",
+            };
+            line(713, 475, 196, 18, hint, 9, c.muted);
             let count = PAIRS.with_borrow(Vec::len);
+            let paused = PAUSED_PAIRS.get();
+            let title = if PAIR_READ_ERROR.get() {
+                "Lỗi đọc gõ tắt · Xuất để sao lưu".to_owned()
+            } else if paused > 0 {
+                format!("Gõ tắt ({count}) · {paused} mục tạm ngừng")
+            } else {
+                format!("Danh sách gõ tắt ({count})")
+            };
             line(
                 304,
                 541,
                 500,
                 32,
-                &format!("Danh sách gõ tắt ({count})"),
+                &title,
                 5,
                 c.ink,
             );
-            if count == 0 {
+            if count == 0 && !PAIR_READ_ERROR.get() {
                 line(304, 637, 540, 28, "Chưa có từ gõ tắt", 9, c.muted);
             }
         }
         2 => {
             line(285, 126, 260, 19, "Bảng mã đầu ra", 5, c.ink);
+            let paused = PAUSED_PAIRS.get();
+            if paused > 0 {
+                line(
+                    450, 126, 226, 19,
+                    &format!("{paused} gõ tắt tạm ngừng"),
+                    9, c.muted,
+                );
+            }
             line(697, 126, 300, 19, "Công cụ", 5, c.ink);
             line(717, 176, 346, 19, "Chuyển mã văn bản", 5, c.ink);
             line(
@@ -974,13 +997,6 @@ unsafe fn paint(dc: HDC) {
                 480,
                 "Giao diện",
                 "Màu nhấn burgundy giữ nguyên ở cả hai chế độ",
-            );
-            row(
-                301,
-                587,
-                500,
-                "Gõ tắt",
-                "Quản lý từ viết tắt và nội dung thay thế",
             );
             row(
                 368,
@@ -1257,7 +1273,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 );
             }
         }
-        SOUND | SPELL | RESTORE | REMEMBER | EXTENDED | CASE | EN_MACRO | PUNCT | FREE | MODERN
+        SOUND | SPELL | RESTORE | REMEMBER | EXTENDED | CASE | EN_MACRO | PUNCT | MACRO_COPY | FREE | MODERN
         | EXPAND | CAPITALIZE | AUTOCORRECT | ADMIN | LOGIN | LOCATION | AUTO_CHECK | PRELOAD
         | COMPLETION => {
             let (active, note) = match id {
@@ -1285,7 +1301,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 PRELOAD => (p.preload, "Xác minh chữ ký và hỏi trước khi cài đặt"),
                 FREE => (p.free, "Cho phép nhập dấu sau phụ âm cuối"),
                 MODERN => (p.modern, "Viết hoà, thuý, khoẻ thay cho hòa, thúy, khỏe"),
-                EXPAND => (p.expand, "Nhấn Space sau từ viết tắt để thay thế"),
+                EXPAND => (p.expand, "Thay từ viết tắt khi nhấn phím đã chọn"),
+                MACRO_COPY => (p.macro_copy, "Dùng clipboard. Không lưu mật khẩu thật trong từ điển."),
                 CAPITALIZE => (
                     p.capitalize,
                     "Viết hoa chữ đầu tiên sau dấu chấm và khoảng trắng",
@@ -1396,7 +1413,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             present(item, &mut canvas, face(R_PILL));
             center(&name, 15, WHITE);
         }
-        MAP | IMPORT | EXPORT | REMOVE | CONVERT | FORGET | MACRO_LINK | LICENSES
+        MAP | IMPORT | EXPORT | REMOVE | COPY_PAIR | CONVERT | FORGET | MACRO_LINK | LICENSES
         | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE => {
             if pressed {
                 canvas.fill(face(R_PILL), g.soft.0, g.soft.1);
@@ -1420,10 +1437,11 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 center(&name, 13, c.ink);
             }
         }
-        SOURCE | DEST | HOTKEY => {
+        SOURCE | DEST | HOTKEY | MACRO_KEY => {
             let selected = match id {
                 SOURCE => ENCODINGS[FROM.get()],
                 DEST => ENCODINGS[TO.get()],
+                MACRO_KEY => MACRO_KEYS[p.macro_key],
                 _ => HOTKEYS[p.hot].0,
             };
             if pressed {

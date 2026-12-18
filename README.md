@@ -1,6 +1,6 @@
 # tKey · Bộ gõ tiếng Việt cho macOS và Windows
 
-**Tải tKey 0.3.7** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.7/tKey-0.3.7-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.7/tKey-0.3.7-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.7/tKey-0.3.7-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.7/tKey-0.3.7-Windows-x86.zip) · [Bản mới nhất](https://github.com/mtoan2111/tKey/releases/latest)
+**Tải tKey 0.3.8** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.8/tKey-0.3.8-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.8/tKey-0.3.8-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.8/tKey-0.3.8-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.8/tKey-0.3.8-Windows-x86.zip) · [Bản mới nhất](https://github.com/mtoan2111/tKey/releases/latest)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/tkey-macos-dark.png">
@@ -60,9 +60,25 @@ Trong cửa sổ tKey, nhấn **⌘ F** trên Mac hoặc **Ctrl + F** trên Wind
 
 1. Vào **Kiểu gõ → Danh sách gõ tắt**.
 2. Nhập `tp` vào ô **Viết tắt** và `Thành phố` vào ô **Nội dung thay thế** rồi bấm **Thêm** hoặc **Lưu**.
-3. Gõ `tp` rồi nhấn Space để nhập **Thành phố**.
+3. Trong **Kiểu gõ → Phím gõ tắt**, chọn một phím rồi thử gõ `tp` trong ứng dụng soạn thảo.
 
-Gõ tắt chạy ở cả chế độ V và E. Trong **Nâng cao**, bạn có thể tắt gõ tắt ở chế độ Anh, phân biệt chữ hoa và chữ thường hoặc cho phép gõ tắt trước dấu câu.
+| Phím | Khi khớp `tp` |
+| --- | --- |
+| **Space** (mặc định) | Chèn **Thành phố** và một dấu cách. |
+| **Enter** | Chèn **Thành phố**. Nhấn Enter lần nữa để xuống dòng hoặc gửi tin. |
+| **Shift** | Nhấn rồi thả riêng Shift trái hoặc phải để chèn **Thành phố**. Tổ hợp như Shift+A vẫn hoạt động bình thường. |
+
+Khi không khớp, phím vẫn có tác dụng bình thường. Đặc biệt, **Enter có thể gửi tin nhắn nếu mã không khớp**. Tuỳ chọn **Gõ tắt trước dấu câu** hoạt động độc lập với phím đã chọn.
+
+Nội dung gõ tắt được phép dài tối đa 255 đơn vị UTF-16 sau khi chuyển mã. Nếu đổi bảng mã khiến một mục vượt giới hạn, tKey giữ lại nội dung và đánh dấu **Tạm ngừng**. Đổi lại bảng mã phù hợp hoặc rút ngắn mục để dùng lại.
+
+Gõ tắt mặc định chạy ở cả chế độ V và E khi được bật. Trong **Nâng cao**, bạn có thể tắt gõ tắt ở chế độ Anh, phân biệt chữ hoa và chữ thường hoặc cho phép gõ tắt trước dấu câu.
+
+**Tự dán vào ô mật khẩu web**
+
+Bật **Nâng cao → Sao chép gõ tắt để tự dán** (mặc định tắt). Mở **Kiểu gõ → Danh sách gõ tắt**. Trên Windows, chọn một dòng rồi bấm **Sao chép**. Trên macOS, bấm **Sao chép** ở dòng cần dùng. Khi thấy **Đã chép**, chuyển về ô web và nhấn **Ctrl+V** hoặc **⌘V** nếu trang cho phép dán.
+
+tKey chỉ sao chép nội dung thay thế Unicode, không kèm mã hay dấu cách. Ô mật khẩu vẫn được bảo vệ. **Không lưu mật khẩu thật trong danh sách gõ tắt.** Từ điển lưu ở dạng văn bản thường. Clipboard có thể được lưu lịch sử hoặc đồng bộ giữa các thiết bị. Tắt tuỳ chọn sẽ ẩn nút sao chép, nội dung đã chép vẫn còn trong clipboard.
 
 ### Tự sửa chính tả
 
@@ -88,6 +104,8 @@ Danh sách từ bản trước được chuyển sang tự động: ứng dụng
 
 Trong **Bảng mã → Chuyển mã văn bản**, chọn bảng mã gốc ở **Từ** và **Unicode** ở **Sang**. Chọn **Chuyển tệp…** để lưu thành tệp mới. Nếu bạn chuyển nội dung vừa sao chép, kết quả sẽ thay thế nội dung trong clipboard.
 
+Khi chuyển sang TCVN3 rồi chuyển ngược về Unicode, một số chữ hoa có dấu có thể trở thành chữ thường do dùng chung mã. Hãy giữ bản Unicode gốc.
+
 ## Khi gặp sự cố
 
 | Hiện tượng | Cách xử lý |
@@ -102,7 +120,17 @@ Vào **Giới thiệu** để xem phiên bản và kiểm tra cập nhật. Khi 
 
 Nếu không mở được trang **Giới thiệu**, thoát tKey từ thanh menu hoặc khay hệ thống rồi cài lại từ [GitHub Releases](https://github.com/mtoan2111/tKey/releases/latest).
 
-**Quyền riêng tư.** tKey xử lý phím trên máy, không lưu lịch sử gõ ra đĩa hay gửi nội dung gõ lên mạng. Cài đặt, từ gõ tắt và quy tắc riêng được lưu trên máy.
+## Privacy policy
+
+tKey xử lý phím trên máy, không lưu lịch sử gõ ra đĩa hay gửi nội dung gõ lên mạng. Cài đặt, từ gõ tắt và quy tắc riêng được lưu trên máy.
+
+Khi kiểm tra và tải bản cập nhật, tKey kết nối đến GitHub. GitHub có thể nhận địa chỉ IP và phiên bản tKey trong yêu cầu. Bạn có thể tắt **Tự kiểm tra mỗi ngày** và **Tải sẵn bản mới** trong **Giới thiệu**. Cả hai tùy chọn mặc định bật. Xem [chính sách quyền riêng tư của GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+
+## Code signing policy
+
+Bản Windows 0.3.8 trên GitHub Releases chưa có chữ ký Authenticode. Tệp `.sig` dùng để tKey xác thực gói cập nhật bằng Ed25519.
+
+Dự án đang chuẩn bị đăng ký [SignPath Foundation](https://signpath.org/) cho các bản Windows sau. Người duy trì [mtoan2111](https://github.com/mtoan2111) chịu trách nhiệm rà soát mã và phê duyệt từng yêu cầu ký. Xem [chính sách quyền riêng tư](#privacy-policy).
 
 ---
 

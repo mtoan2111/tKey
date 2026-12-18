@@ -74,9 +74,6 @@ pub(super) unsafe fn load_text(map: bool) {
                 ));
             }
         };
-        if pair_text(&pairs).encode_utf16().count() >= 524288 {
-            return message("Danh sách quá lớn.");
-        }
         if MessageBoxW(
             WINDOW.get(),
             w!("Nhập danh sách và thay thế các mã trùng?"),
@@ -86,19 +83,29 @@ pub(super) unsafe fn load_text(map: bool) {
         {
             return;
         }
-        PAIRS.replace(pairs);
-        sync_pairs(true);
+        if !commit_pairs(pairs) {
+            return;
+        }
         p.expand = true;
     }
     apply(p)
 }
-pub(super) fn pair_text(pairs: &[(String, String)]) -> String {
-    pairs.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect()
-}
 pub(super) unsafe fn export() {
+    let data = if PAIR_READ_ERROR.get() {
+        // Only read a larger, previously saved value for an explicit recovery export.
+        match read_checked(KEY, w!("Pairs"), 16 * crate::files::PAIR_BYTES) {
+            Ok(Some(data)) => data,
+            _ => return message("Không đọc được bản gốc. Hãy sao lưu khóa Pairs trong Registry."),
+        }
+    } else {
+        PAIRS.with_borrow(|p| crate::files::pair_text(p))
+    };
     if let Some(path) = choose(true, "Xuất gõ tắt dưới dạng UTF-8") {
-        if crate::files::replace(&path, PAIRS.with_borrow(|p| pair_text(p)).as_bytes()).is_err() {
+        if crate::files::replace(&path, data.as_bytes()).is_err() {
             message("Không ghi được tệp.")
+        } else if PAIR_READ_ERROR.get() {
+            PAIR_BACKUP_SAVED.set(true);
+            message("Đã sao lưu. Hãy rút gọn tệp rồi dùng Nhập để khôi phục danh sách.");
         }
     }
 }
@@ -158,6 +165,17 @@ pub(super) unsafe fn clipboard() -> Option<()> {
     let input = String::from_utf16(&data[..data.iter().position(|&c| c == 0).unwrap_or(n)]);
     GlobalUnlock(handle);
     let output = wide(&crate::codec::convert(&input.ok()?, FROM.get(), TO.get())?);
+    write_clipboard(&output)
+}
+pub(super) unsafe fn copy_pair(value: &str) -> Option<()> {
+    if OpenClipboard(WINDOW.get()) == 0 {
+        return None;
+    }
+    let _board = Board;
+    write_clipboard(&wide(value))
+}
+unsafe fn write_clipboard(output: &[u16]) -> Option<()> {
+    const TEXT: u32 = 13; // CF_UNICODETEXT
     let mem = GlobalAlloc(GMEM_MOVEABLE, output.len() * 2);
     if mem.is_null() {
         return None;

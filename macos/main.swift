@@ -66,6 +66,8 @@ final class Settings: ObservableObject {
   @Published var spelling = true { didSet { apply() } }
   @Published var englishMacros = true { didSet { apply() } }
   @Published var exact = false { didSet { apply() } }
+  @Published var macroKey = 0 { didSet { apply() } }
+  @Published var macroCopy = false { didSet { apply() } }
   @Published var punctuation = false { didSet { apply() } }
   @Published var extended = false { didSet { apply() } }
   @Published var sound = true { didSet { apply() } }
@@ -80,6 +82,7 @@ final class Settings: ObservableObject {
   @Published var literal = false { didSet { apply() } }
   @Published var free = true { didSet { apply() } }
   @Published var expand = false { didSet { apply() } }
+  @Published private(set) var pausedPairs: Set<String> = []
   @Published var pairs: [String: String] = [:] { didSet { apply() } }
   @Published var apps: [String: AppPreset] = [:] {
     didSet {
@@ -129,6 +132,9 @@ final class Settings: ObservableObject {
     restore = prefs.bool(forKey: "restore")
     exact = prefs.bool(forKey: "exact")
     englishMacros = prefs.bool(forKey: "englishShortcuts")
+    let trigger = prefs.integer(forKey: "macroKey")
+    macroKey = (0...2).contains(trigger) ? trigger : 0
+    macroCopy = prefs.bool(forKey: "macroCopy")
     punctuation = prefs.bool(forKey: "punctuation")
     extended = prefs.bool(forKey: "extended")
     modern = prefs.bool(forKey: "modern")
@@ -232,10 +238,11 @@ final class Settings: ObservableObject {
       "spelling": spelling, "englishShortcuts": englishMacros, "exact": exact,
       "punctuation": punctuation, "extended": extended, "modern": modern, "literal": literal,
       "free": free,
-      "expand": expand,
+      "expand": expand, "macroCopy": macroCopy,
     ] {
       prefs.set(value, forKey: key)
     }
+    prefs.set(macroKey, forKey: "macroKey")
     prefs.set(method, forKey: "method")
     prefs.set(keymap, forKey: "keymap")
     prefs.set(encoding, forKey: "encoding")
@@ -253,17 +260,24 @@ final class Settings: ObservableObject {
     input.vietnamese = enabled
     input.extended = extended
     tk_configure(false, modern, literal)
-    tk_options(free, expand && (enabled || englishMacros))
+    let allowMacros = expand && (enabled || englishMacros)
+    input.macroKey = allowMacros ? macroKey : 0
+    tk_options(free, allowMacros)
     var flags: UInt32 =
       (restore ? 1 : 0) | (spelling ? 0 : 2) | (enabled ? 0 : 4) | (exact ? 8 : 0)
       | (punctuation ? 16 : 0)
     if capitalize { flags |= 32 }
     if autocorrect { flags |= 64 }
+    flags |= UInt32(macroKey) << 7
     _ = tk_features(method, encoding, flags, keymap)
     for (key, value) in rules {
       if value.isEmpty { _ = tk_disable_rule(key) } else { _ = tk_rule(key, value, true) }
     }
-    for k in pairs.keys.sorted() { _ = tk_add(k, pairs[k]!) }
+    var paused = Set<String>()
+    for k in pairs.keys.sorted() {
+      if !tk_add(k, pairs[k]!) { paused.insert(k) }
+    }
+    if paused != pausedPairs { pausedPairs = paused }
     refresh()
   }
   func check() {

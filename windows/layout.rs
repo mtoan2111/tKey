@@ -35,6 +35,9 @@ const METHOD_LINK: usize = 210;
 const CODE_LINK: usize = 211;
 const APPS_LINK: usize = 212;
 const MACRO_LINK: usize = 213;
+const MACRO_KEY: usize = 214;
+const MACRO_COPY: usize = 215;
+const COPY_PAIR: usize = 216;
 // Shared controls must never use a real page index.
 const ALL: usize = usize::MAX;
 const _: () = assert!(LAST_NAV - NAV + 1 == PAGES.len());
@@ -50,7 +53,7 @@ const PAGES: [(&str, &str, &str, &str); 8] = [
         "Kiểu gõ",
         "Chọn cách bạn nhập dấu tiếng Việt",
         "\u{e765}",
-        "Telex VNI Simple VIQR đặt dấu tự do khôi phục chính tả gõ tắt viết tắt",
+        "Telex VNI Simple VIQR đặt dấu tự do khôi phục chính tả gõ tắt viết tắt phím gõ tắt Space Enter Shift",
     ),
     (
         "Bảng mã",
@@ -74,7 +77,7 @@ const PAGES: [(&str, &str, &str, &str); 8] = [
         "Nâng cao",
         "Giao diện, khởi động và tương thích",
         "\u{e9e9}",
-        "ô tự điền gợi ý excel hoàn thành quyền quản trị admin administrator uac game trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu biểu tượng khay tray icon màu chữ viền",
+        "ô tự điền gợi ý excel hoàn thành quyền quản trị admin administrator uac game trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu sao chép tự dán mật khẩu clipboard biểu tượng khay tray icon màu chữ viền",
     ),
     (
         "Giới thiệu",
@@ -106,6 +109,7 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (1, MODERN, "Đặt dấu kiểu mới", 693, 266, 394, 55),
     (1, FREE, "Đặt dấu tự do", 693, 321, 394, 55),
     (1, EXPAND, "Gõ tắt", 693, 376, 394, 55),
+    (1, MACRO_KEY, "Phím gõ tắt", 921, 455, 147, 36),
     (1, IMPORT, "Nhập…", 824, 541, 116, 32),
     (1, EXPORT, "Xuất…", 952, 541, 116, 32),
     (1, ABBR, "Viết tắt", 310, 592, 112, 22),
@@ -113,6 +117,7 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (1, ADD, "Lưu", 978, 585, 90, 36),
     (1, LIST, "Danh sách gõ tắt", 300, 633, 663, 116),
     (1, REMOVE, "Xoá", 978, 633, 90, 36),
+    (1, COPY_PAIR, "Sao chép", 978, 680, 90, 36),
     (2, ENCODING_ROW, "Unicode", 280, 155, 396, 55),
     (2, ENCODING_ROW + 1, "Unicode tổ hợp", 280, 216, 396, 55),
     (2, ENCODING_ROW + 2, "TCVN3", 280, 277, 396, 55),
@@ -163,6 +168,7 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (5, PUNCT, "Gõ tắt trước dấu câu", 281, 412, 806, 50),
     (5, ADMIN, "Chạy với quyền quản trị", 281, 462, 806, 50),
     (5, COMPLETION, "Ô tự điền gợi ý", 281, 512, 806, 50),
+    (5, MACRO_COPY, "Sao chép gõ tắt để tự dán", 281, 580, 617, 50),
     (5, MACRO_LINK, "Mở Kiểu gõ", 918, 587, 150, 36),
     (5, TRAY_VIEW, "Biểu tượng khay E", 300, 654, 44, 44),
     (5, TRAY_VIEW + 1, "Biểu tượng khay V", 300, 710, 44, 44),

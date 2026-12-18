@@ -108,6 +108,8 @@ struct Prefs {
     exact: bool,
     english_macros: bool,
     punctuation: bool,
+    macro_key: usize,
+    macro_copy: bool,
     modern: bool,
     literal: bool,
     completion: bool,
@@ -119,6 +121,8 @@ struct Prefs {
 }
 
 const RUN: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const COPY_FEEDBACK: usize = 806;
+const MACRO_KEYS: [&str; 3] = ["Space", "Enter", "Shift"];
 const MODIFIERS_ONLY: u16 = 0;
 const HOTKEYS: [(&str, u16, bool, bool, bool); 7] = [
     ("Ctrl + Shift + Space", VK_SPACE, true, true, false),
@@ -133,6 +137,9 @@ thread_local! {
     static AUTOSTART:Cell<bool>=const{Cell::new(false)};
     static ROWS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static RULES:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
+    static PAIR_BACKUP_SAVED:Cell<bool>=const{Cell::new(false)};
+    static PAIR_READ_ERROR:Cell<bool>=const{Cell::new(false)};
+    static PAUSED_PAIRS:Cell<usize>=const{Cell::new(0)};
     static PAIRS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     // Listed applications and the mode each was given; None follows tKey.
     static PRESETS:RefCell<BTreeMap<String,Option<bool>>>=const{RefCell::new(BTreeMap::new())};
@@ -158,7 +165,7 @@ fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
         bottom: px(y + h),
     }
 }
-unsafe fn load(name: &str, fallback: bool) -> bool {
+unsafe fn load_number(name: &str, fallback: u32) -> u32 {
     let mut v = 0u32;
     let rc = RegGetValueW(
         HKEY_CURRENT_USER,
@@ -170,10 +177,17 @@ unsafe fn load(name: &str, fallback: bool) -> bool {
         &mut 4,
     );
     if rc == 0 {
-        v != 0
+        v
     } else {
         fallback
     }
+}
+unsafe fn load_macro_key() -> usize {
+    let key = load_number("MacroKey", 0) as usize;
+    if key < MACRO_KEYS.len() { key } else { 0 }
+}
+unsafe fn load(name: &str, fallback: bool) -> bool {
+    load_number(name, fallback as u32) != 0
 }
 unsafe fn tray(cmd: u32) {
     let mut data: NOTIFYICONDATAW = zeroed();
@@ -373,7 +387,8 @@ unsafe fn apply(p: Prefs) {
         | (p.exact as u32) << 3
         | (p.punctuation as u32) << 4
         | (p.capitalize as u32) << 5
-        | (p.autocorrect as u32) << 6;
+        | (p.autocorrect as u32) << 6
+        | (p.macro_key as u32) << 7;
     KEYMAP.with_borrow(|map| {
         crate::INPUT.with_borrow_mut(|e| e.configure(p.method, p.encoding, flags, map))
     });
@@ -395,9 +410,13 @@ unsafe fn apply(p: Prefs) {
     });
     PAIRS.with_borrow(|pairs| {
         crate::INPUT.with_borrow_mut(|e| {
+            let mut paused = 0;
             for (k, v) in pairs {
-                e.add(k, v);
+                if !e.add(k, v) {
+                    paused += 1;
+                }
             }
+            PAUSED_PAIRS.set(paused);
         })
     });
     for (name, value) in [
@@ -414,6 +433,8 @@ unsafe fn apply(p: Prefs) {
         ("Exact", p.exact as u32),
         ("MacrosInEnglish", p.english_macros as u32),
         ("Punctuation", p.punctuation as u32),
+        ("MacroKey", p.macro_key as u32),
+        ("MacroCopy", p.macro_copy as u32),
         ("Modern", p.modern as u32),
         ("Literal", p.literal as u32),
         ("Completion", p.completion as u32),
@@ -429,6 +450,14 @@ unsafe fn apply(p: Prefs) {
             (&value as *const u32).cast(),
             4,
         );
+    }
+    let label = format!("Phím gõ tắt {}", MACRO_KEYS[p.macro_key]);
+    SetWindowTextW(child(MACRO_KEY), wide(&label).as_ptr());
+    if old.macro_copy != p.macro_copy {
+        show_pairs();
+    }
+    if old.encoding != p.encoding {
+        refresh_pairs();
     }
     tray(NIM_MODIFY);
     show_methods();
@@ -563,6 +592,31 @@ unsafe fn action(id: usize) {
         CASE => p.exact = !p.exact,
         EN_MACRO => p.english_macros = !p.english_macros,
         PUNCT => p.punctuation = !p.punctuation,
+        MACRO_COPY => p.macro_copy = !p.macro_copy,
+        MACRO_KEY => {
+            let Some(choice) = select_option(MACRO_KEY, &MACRO_KEYS, p.macro_key) else {
+                return;
+            };
+            p = PREFS.get();
+            p.macro_key = choice;
+        }
+        COPY_PAIR => {
+            if !p.macro_copy {
+                return;
+            }
+            let index = SendMessageW(child(LIST), LB_GETCURSEL, 0, 0) as usize;
+            let Some(value) = PAIRS.with_borrow(|items| items.get(index).map(|v| v.1.clone()))
+            else {
+                return message("Chọn một mục gõ tắt để sao chép.");
+            };
+            if tools::copy_pair(&value).is_none() {
+                return message("Không thể sao chép. Hãy thử lại.");
+            }
+            if SetTimer(hwnd, COPY_FEEDBACK, 1500, None) != 0 {
+                SetWindowTextW(child(COPY_PAIR), w!("Đã chép"));
+            }
+            return;
+        }
         IMPORT => return tools::load_text(false),
         EXPORT => return tools::export(),
         CLIP | CONVERT if FROM.get() == TO.get() => return message("Chọn hai bảng mã khác nhau."),
@@ -682,21 +736,25 @@ unsafe fn action(id: usize) {
                     ENCODINGS[p.encoding]
                 ));
             }
-            PAIRS.with_borrow_mut(|items| {
-                items.retain(|(k, _)| k != &key);
-                items.push((key, val));
-                items.sort();
-            });
+            let mut items = PAIRS.with_borrow(Clone::clone);
+            items.retain(|(k, _)| k != &key);
+            items.push((key, val));
+            items.sort();
+            if !commit_pairs(items) {
+                return;
+            }
             p.expand = true;
-            sync_pairs(true);
         }
         REMOVE => {
             let selected = SendMessageW(child(LIST), LB_GETCURSEL, 0, 0) as usize;
-            if PAIRS.with_borrow(|pairs| selected >= pairs.len()) {
+            let mut items = PAIRS.with_borrow(Clone::clone);
+            if selected >= items.len() {
                 return;
             }
-            PAIRS.with_borrow_mut(|pairs| pairs.remove(selected));
-            sync_pairs(true);
+            items.remove(selected);
+            if !commit_pairs(items) {
+                return;
+            }
             SetFocus(child(ABBR));
         }
         OPEN => return show(hwnd),
@@ -736,8 +794,21 @@ unsafe fn text(id: usize) -> String {
     String::from_utf16_lossy(&buf[..len as usize])
 }
 unsafe fn read_string(subkey: *const u16, name: *const u16) -> String {
+    read_checked(subkey, name, 1024 * 1024)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+// A missing value is normal on first launch. Never mistake a failed read
+// for an empty list that can safely be overwritten.
+unsafe fn read_checked(
+    subkey: *const u16,
+    name: *const u16,
+    limit: u32,
+) -> Result<Option<String>, ()> {
     let mut size = 0;
-    if RegGetValueW(
+    let status = RegGetValueW(
         HKEY_CURRENT_USER,
         subkey,
         name,
@@ -745,27 +816,31 @@ unsafe fn read_string(subkey: *const u16, name: *const u16) -> String {
         null_mut(),
         null_mut(),
         &mut size,
-    ) != 0
-        || size > 1024 * 1024
-    {
-        return String::new();
+    );
+    if status == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
     }
-    let mut buf = vec![0u16; (size as usize / 2) + 1];
-    if RegGetValueW(
-        HKEY_CURRENT_USER,
-        subkey,
-        name,
-        RRF_RT_REG_SZ,
-        null_mut(),
-        buf.as_mut_ptr().cast(),
-        &mut size,
-    ) != 0
-    {
-        return String::new();
+    if status != ERROR_SUCCESS {
+        return Err(());
     }
-    String::from_utf16_lossy(&buf[..size as usize / 2])
-        .trim_end_matches('\0')
-        .to_string()
+    crate::files::read_reg_sz(size, limit, |buf| {
+        let mut bytes = std::mem::size_of_val(buf) as u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey,
+            name,
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut bytes,
+        );
+        if status == ERROR_SUCCESS {
+            Ok(bytes)
+        } else {
+            Err(())
+        }
+    })
+    .map(Some)
 }
 unsafe fn write_string(subkey: *const u16, name: *const u16, value: &str) -> bool {
     let data = wide(value);
@@ -996,30 +1071,60 @@ unsafe fn sync_rules() {
 }
 unsafe fn show_pairs() {
     let visible = PAGE.get() == 1 && PAIRS.with_borrow(|items| !items.is_empty());
+    ShowWindow(
+        child(COPY_PAIR),
+        if visible && PREFS.get().macro_copy {
+            SW_SHOW
+        } else {
+            SW_HIDE
+        },
+    );
     for id in [LIST, REMOVE] {
         ShowWindow(child(id), if visible { SW_SHOW } else { SW_HIDE });
     }
 }
 
-unsafe fn sync_pairs(save: bool) {
+unsafe fn commit_pairs(next: Vec<(String, String)>) -> bool {
+    if PAIR_READ_ERROR.get() && !PAIR_BACKUP_SAVED.get() {
+        message("Không thể ghi đè. Hãy dùng Xuất để sao lưu bản gốc trước.");
+        return false;
+    }
+    if PAIR_READ_ERROR.get() && MessageBoxW(
+        WINDOW.get(),
+        w!("Thay toàn bộ danh sách gõ tắt cũ bằng danh sách mới? Có thể khôi phục từ tệp đã xuất."),
+        w!("tKey"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+    ) != IDYES {
+        return false;
+    }
+    if let Err(error) = crate::files::save_pairs(&next, |s| write_string(KEY, w!("Pairs"), s)) {
+        message(error);
+        return false;
+    }
+    PAIR_READ_ERROR.set(false);
+    PAIR_BACKUP_SAVED.set(false);
+    PAIRS.replace(next);
+    refresh_pairs();
+    SetWindowTextW(child(ABBR), w!(""));
+    SetWindowTextW(child(VALUE), w!(""));
+    true
+}
+
+unsafe fn refresh_pairs() {
     let list = child(LIST);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
-    let pairs = PAIRS.with_borrow(Clone::clone);
-    let mut value = String::new();
-    for (k, v) in pairs {
-        value.push_str(&format!("{k}\t{v}\n"));
+    for (k, v) in PAIRS.with_borrow(Clone::clone) {
+        let paused = if crate::engine::valid_macro_for(&k, &v, PREFS.get().encoding) {
+            ""
+        } else {
+            "[Tạm ngừng] "
+        };
         SendMessageW(
             list,
             LB_ADDSTRING,
             0,
-            wide(&format!("{k}   →   {v}")).as_ptr() as isize,
+            wide(&format!("{paused}{k}   →   {v}")).as_ptr() as isize,
         );
     }
-    if save && !write_string(KEY, w!("Pairs"), &value) {
-        message("Không lưu được danh sách gõ tắt.");
-    }
-    SetWindowTextW(child(ABBR), w!(""));
-    SetWindowTextW(child(VALUE), w!(""));
     show_pairs();
 }
 
@@ -1186,6 +1291,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             } else if event == 0 {
                 action(id);
             }
+        }
+        WM_TIMER if wp == COPY_FEEDBACK => {
+            KillTimer(hwnd, COPY_FEEDBACK);
+            SetWindowTextW(child(COPY_PAIR), w!("Sao chép"));
         }
         WM_TIMER if wp == MOTION => move_frame(),
         WM_TIMER if wp == FADE => fade_frame(),
@@ -1354,7 +1463,14 @@ unsafe fn setup(mut p: Prefs) {
     rules.retain(|(k, v)| crate::writing::valid(k, v) || v.is_empty() && builtin(k).is_some());
     RULES.replace(rules);
     sync_rules();
-    let dict = read_string(KEY, w!("Pairs"));
+    let dict = match read_checked(KEY, w!("Pairs"), crate::files::PAIR_BYTES) {
+        Ok(value) => value.unwrap_or_default(),
+        Err(()) => {
+            PAIR_READ_ERROR.set(true);
+            message("Không đọc được danh sách gõ tắt hoặc dữ liệu vượt 1 MiB. Đã chặn ghi đè. Dùng Xuất để sao lưu bản gốc.");
+            String::new()
+        }
+    };
     PAIRS.with_borrow_mut(|items| {
         for line in dict.lines() {
             if let Some((k, v)) = line.split_once('\t') {
@@ -1362,7 +1478,7 @@ unsafe fn setup(mut p: Prefs) {
             }
         }
     });
-    sync_pairs(false);
+    refresh_pairs();
     let default = DEFAULT_MODE.get();
     load_presets();
     if default != DEFAULT_MODE.get() {
@@ -1473,16 +1589,8 @@ pub unsafe extern "system" fn WinMain(
     }
     WINDOW.set(hwnd);
     fit_client(hwnd, width, height);
-    let mut hot = 0u32;
-    RegGetValueW(
-        HKEY_CURRENT_USER,
-        KEY,
-        w!("Hot"),
-        RRF_RT_REG_DWORD,
-        null_mut(),
-        (&mut hot as *mut u32).cast(),
-        &mut 4,
-    );
+    let hot = load_number("Hot", 0);
+    let macro_key = load_macro_key();
     let map = read_string(KEY, w!("Keymap"));
     if crate::method::Method::parse(&map).is_some() {
         KEYMAP.replace(map);
@@ -1511,6 +1619,8 @@ pub unsafe extern "system" fn WinMain(
         exact: load("Exact", false),
         english_macros: load("MacrosInEnglish", true),
         punctuation: load("Punctuation", false),
+        macro_key,
+        macro_copy: load("MacroCopy", false),
         literal: load("Literal", false),
         completion: load("Completion", false),
         hot: (hot as usize).min(HOTKEYS.len() - 1),
