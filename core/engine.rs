@@ -414,6 +414,7 @@ impl Engine {
             if let Some(edit) = sample.key(c as u32, false, false) {
                 for _ in 0..edit.erase {
                     if self.encoding == codec::COMBINING
+                        && !CODE_POINT_ERASE
                         && result.last().is_some_and(|c| (0x300..=0x36f).contains(c))
                     {
                         result.pop();
@@ -1166,9 +1167,14 @@ fn reshape(w: &mut Word, n: Nucleus, key: u8) -> Option<bool> {
     None
 }
 
+// Backspace in Windows text boxes removes one code point, so a combining mark
+// is erased on its own and each part of a letter takes a Backspace. Elsewhere
+// a letter with its marks is erased as one.
+const CODE_POINT_ERASE: bool = cfg!(windows);
+
 impl Word {
     fn width(&self, n: usize, encoding: usize) -> usize {
-        if encoding <= codec::COMBINING {
+        if encoding < codec::COMBINING || encoding == codec::COMBINING && !CODE_POINT_ERASE {
             return n;
         }
         (self.len.saturating_sub(n)..self.len)
@@ -1218,7 +1224,7 @@ impl Edit {
         }
     }
     fn width(&self, encoding: usize) -> usize {
-        if encoding == codec::COMBINING {
+        if encoding == codec::COMBINING && !CODE_POINT_ERASE {
             self.units[..self.count]
                 .iter()
                 .filter(|&&c| !(0x300..=0x36f).contains(&c))
