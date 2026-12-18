@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// File writing and list merging for the tools page, kept apart from the
+// window code so that tests can run them anywhere.
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+fn sibling(path: &Path, attempt: u32) -> PathBuf {
+    let name = path.file_name().map_or_else(Default::default, |n| n.to_owned());
+    let mut temp = std::ffi::OsString::from(".");
+    temp.push(name);
+    temp.push(format!(".tkey-{}-{attempt}.tmp", std::process::id()));
+    path.with_file_name(temp)
+}
+
+// Write the whole file next to the target and swap it in. Writing straight to
+// the target would also change every other name of the same file, such as a
+// hard link to the source, and would leave half a file if the disk filled up.
+pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut attempt = 0;
+    let (temp, mut file) = loop {
+        let temp = sibling(path, attempt);
+        match fs::OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Ok(file) => break (temp, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => attempt += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let result = file
+        .write_all(data)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            fs::rename(&temp, path)
+        });
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+// Add the lines of a TSV file to a list. A later line replaces an earlier one
+// with the same code. None if a line is not a code, a tab and a text.
+pub fn merge(list: &[(String, String)], input: &str) -> Option<Vec<(String, String)>> {
+    let mut merged: BTreeMap<&str, &str> = list.iter().map(|(k, v)| (&**k, &**v)).collect();
+    for line in input
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|l| !l.is_empty())
+    {
+        let (key, value) = line
+            .split_once('\t')
+            .filter(|(k, v)| crate::engine::valid_macro(k, v))?;
+        merged.insert(key, value);
+    }
+    Some(merged.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tkey-files-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn writes_new_and_existing_files() {
+        let dir = scratch("new");
+        let path = dir.join("out.txt");
+        replace(&path, b"one").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one");
+        replace(&path, b"two two").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"two two");
+        assert_eq!(names(&dir), ["out.txt"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_hard_link_to_the_source_leaves_the_source_alone() {
+        let dir = scratch("link");
+        let source = dir.join("source.txt");
+        let alias = dir.join("alias.txt");
+        fs::write(&source, "Tiếng Việt").unwrap();
+        if fs::hard_link(&source, &alias).is_err() {
+            fs::remove_dir_all(dir).unwrap();
+            return;
+        }
+        replace(&alias, b"converted").unwrap();
+        assert_eq!(fs::read_to_string(&source).unwrap(), "Tiếng Việt");
+        assert_eq!(fs::read(&alias).unwrap(), b"converted");
+        assert_eq!(names(&dir), ["alias.txt", "source.txt"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_old_target_and_leaves_no_temporary_file() {
+        let dir = scratch("fail");
+        // A directory cannot be replaced by a file.
+        let target = dir.join("target");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("keep.txt"), "keep").unwrap();
+        assert!(replace(&target, b"data").is_err());
+        assert_eq!(fs::read_to_string(target.join("keep.txt")).unwrap(), "keep");
+        assert_eq!(names(&dir), ["target"]);
+        // A missing folder fails without creating anything.
+        assert!(replace(&dir.join("missing").join("out.txt"), b"data").is_err());
+        assert_eq!(names(&dir), ["target"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn naive(list: &[(String, String)], input: &str) -> Option<Vec<(String, String)>> {
+        let mut pairs = list.to_vec();
+        for line in input.lines().filter(|l| !l.is_empty()) {
+            let (key, value) = line
+                .split_once('\t')
+                .filter(|(k, v)| crate::engine::valid_macro(k, v))?;
+            pairs.retain(|(k, _)| k != key);
+            pairs.push((key.to_owned(), value.to_owned()));
+        }
+        pairs.sort();
+        Some(pairs)
+    }
+
+    #[test]
+    fn merging_matches_the_old_rules_and_scales() {
+        let list = vec![("tp".to_owned(), "Thành phố".to_owned()), ("vn".into(), "Việt Nam".into())];
+        let input = "tp\tTP\nab\tfirst\nab\tsecond\n\nzz\tlast\n";
+        assert_eq!(merge(&list, input), naive(&list, input));
+        assert_eq!(
+            merge(&list, input).unwrap(),
+            [("ab", "second"), ("tp", "TP"), ("vn", "Việt Nam"), ("zz", "last")]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        );
+        assert!(merge(&list, "bad line\n").is_none());
+        assert!(merge(&list, "ok\tfine\nno tab here\n").is_none());
+        assert_eq!(merge(&list, "\u{feff}a\tb\n").unwrap().len(), 3);
+        let big: String = (0..40_000).map(|i| format!("tp{i}\tvalue\n")).collect();
+        let start = std::time::Instant::now();
+        assert_eq!(merge(&[], &big).unwrap().len(), 40_000);
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+    }
+}
