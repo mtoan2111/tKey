@@ -354,11 +354,65 @@ private func caretTest() {
   precondition(!permits([.invalid]))
   precondition(permits([.unavailable]))
   precondition(permits([.position(3, 1)], bar: true))
+  // The text before the caret must still end with the last delivered unit.
+  func confirmed(_ answers: [Bool?], carets: Int = 5) -> Bool {
+    var index = 0
+    return Input.allowErase(
+      2, inBar: false,
+      read: { .position(carets, 0) }, retry: { _ in true },
+      confirm: { _ in
+        defer { index += 1 }
+        return answers[min(index, answers.count - 1)]
+      })
+  }
+  precondition(confirmed([true]))
+  precondition(confirmed([nil]))
+  precondition(!confirmed([false]))
+  precondition(confirmed([false, true]))
+  precondition(!confirmed([false, false, false, false]))
+  precondition(Input.comparable(0x61) == 0x61)
+  precondition(Input.comparable(0x301) == nil)
+  precondition(Input.comparable(0xd83d) == nil)
+  precondition(Input.comparable(nil) == nil)
 }
 
-// Search providers can preselect an inline completion after the first
-// typed letter. Deleting that selection must not leave the old vowel.
+// Search providers select an inline completion and can rewrite the field
+// after our events, so the erase is lost. The repair must only recognise an
+// under-erased copy of the intended result.
 private func panelTest() {
+  func units(_ text: String) -> [UInt16] { Array(text.utf16) }
+  func repair(_ actual: String, _ before: String, _ erase: Int, _ text: String) -> String? {
+    let old = units(before)
+    return Input.panelRepair(
+      actual: units(actual), before: old, start: old.count, length: 0, erase: erase,
+      text: units(text)
+    ).map { String(decoding: $0, as: UTF16.self) }
+  }
+  // "vie" + e: the old e stayed.
+  precondition(repair("vieê", "vie", 1, "ê") == "viê")
+  precondition(repair("viê", "vie", 1, "ê") == nil)
+  precondition(repair("vieêt", "viêt", 2, "êt") == nil)
+  // One of two Backspaces was lost.
+  precondition(repair("viêêt", "viet", 2, "êt") == nil)
+  precondition(repair("vieêt", "vieet", 2, "êt") == nil)
+  precondition(repair("vieêt", "viet", 2, "êt") == "viêt")
+  precondition(repair("caác", "cac", 2, "ác") == "các")
+  precondition(repair("cacác", "cac", 2, "ác") == "các")
+  precondition(repair("các", "cac", 2, "ác") == nil)
+  // Text typed after the edit, or a different result, is left alone.
+  precondition(repair("viêt", "vie", 1, "ê") == nil)
+  precondition(repair("tê suggestion", "te", 1, "ê") == nil)
+  // Selection (inline completion) after the caret is dropped by the edit.
+  let before = units("vie suggestion")
+  precondition(
+    Input.panelRepair(
+      actual: units("vieê"), before: before, start: 3, length: 11, erase: 1, text: units("ê"))
+      .map { String(decoding: $0, as: UTF16.self) } == "viê")
+  // Combining marks can be erased by grapheme, so they are never repaired.
+  precondition(
+    Input.panelRepair(
+      actual: units("e\u{302}\u{323}e\u{302}"), before: units("e\u{302}\u{323}"), start: 3,
+      length: 0, erase: 1, text: units("e\u{302}")) == nil)
   for (prefix, erase, insert, expected) in [
     ("te", 1, "ê", "tê"), ("tê", 1, "ễ", "tễ"), ("cac", 2, "ác", "các"),
   ] {
