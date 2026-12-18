@@ -672,6 +672,13 @@ unsafe fn action(id: usize) {
                     "Mã tối đa 64 chữ cái A–Z, số và dấu cách. Nội dung tối đa 255 đơn vị UTF-16.",
                 );
             }
+            let units = crate::engine::macro_units(&val, p.encoding);
+            if !crate::engine::valid_macro_for(&key, &val, p.encoding) {
+                return message(&format!(
+                    "Nội dung dài {units} đơn vị UTF-16 khi viết bằng bảng mã {}, tối đa 255. Hãy rút ngắn hoặc đổi bảng mã.",
+                    ENCODINGS[p.encoding]
+                ));
+            }
             PAIRS.with_borrow_mut(|items| {
                 items.retain(|(k, _)| k != &key);
                 items.push((key, val));

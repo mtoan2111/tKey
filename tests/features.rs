@@ -79,7 +79,7 @@ fn typed(e: &mut Engine, keys: &str) -> String {
 }
 #[test]
 fn changing_a_tone_in_combining_unicode_leaves_no_extra_letter() {
-    let nfc = |text: &str| codec::convert(text, 1, 0);
+    let nfc = |text: &str| codec::convert(text, 1, 0).unwrap();
     for (keys, want) in [
         ("asf", "à"),
         ("asa", "ấ"),
@@ -106,7 +106,7 @@ fn combining_unicode_types_what_precomposed_does() {
         }
         let plain = typed(&mut engine(0, 0, 0), &keys);
         let combining = typed(&mut engine(0, 1, 0), &keys);
-        assert_eq!(codec::convert(&combining, 1, 0), plain, "{keys}");
+        assert_eq!(codec::convert(&combining, 1, 0).unwrap(), plain, "{keys}");
     }
 }
 #[test]

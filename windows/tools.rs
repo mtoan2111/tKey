@@ -65,8 +65,14 @@ pub(super) unsafe fn load_text(map: bool) {
         KEYMAP.replace(input);
         p.method = 5;
     } else {
-        let Some(pairs) = PAIRS.with_borrow(|list| crate::files::merge(list, &input)) else {
-            return message("Mỗi dòng cần mã, một phím Tab và nội dung. Tệp chưa được nhập.");
+        let merged = PAIRS.with_borrow(|list| crate::files::merge(list, &input, p.encoding));
+        let pairs = match merged {
+            Ok(pairs) => pairs,
+            Err(line) => {
+                return message(&format!(
+                    "Dòng {line} chưa hợp lệ: cần mã, một phím Tab và nội dung tối đa 255 đơn vị UTF-16 sau khi đổi sang bảng mã đang chọn. Tệp chưa được nhập."
+                ));
+            }
         };
         if pair_text(&pairs).encode_utf16().count() >= 524288 {
             return message("Danh sách quá lớn.");

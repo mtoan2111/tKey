@@ -542,6 +542,10 @@ impl Engine {
             self.english = value
         }
     }
+    // Whether an expansion still fits once written in the current encoding.
+    pub fn macro_fits(&self, value: &str) -> bool {
+        macro_units(value, self.encoding) < CAPACITY
+    }
     pub fn add(&mut self, key: &str, value: &str) -> bool {
         if !valid_macro(key, value) {
             return false;
@@ -1145,6 +1149,17 @@ impl Engine {
     }
 }
 
+// UTF-16 units that an expansion writes in this encoding. The engine appends
+// the key that ended the word, so at most CAPACITY - 1 are usable.
+pub fn macro_units(value: &str, encoding: usize) -> usize {
+    codec::encode(value, encoding).encode_utf16().count()
+}
+
+#[cfg(any(windows, test))]
+pub fn valid_macro_for(key: &str, value: &str, encoding: usize) -> bool {
+    valid_macro(key, value) && macro_units(value, encoding) < CAPACITY
+}
+
 pub fn valid_macro(key: &str, value: &str) -> bool {
     !key.is_empty()
         && key.len() <= RAW
@@ -1302,5 +1317,32 @@ mod history_tests {
             "Fixed history uses {} bytes",
             std::mem::size_of::<History>()
         );
+    }
+}
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    #[test]
+    fn macros_are_checked_in_the_encoding_they_are_written_in() {
+        // Table: encoding, how many ắ still fit, and the first count that does not.
+        for (encoding, fits, over) in [(0, 255, 256), (1, 127, 128), (3, 127, 128), (4, 85, 86)] {
+            let ok = "ắ".repeat(fits);
+            let long = "ắ".repeat(over);
+            assert!(valid_macro_for("tp", &ok, encoding), "{encoding}");
+            assert!(!valid_macro_for("tp", &long, encoding), "{encoding}");
+            let mut e = Engine::default();
+            e.options(true, true);
+            assert!(e.configure(0, encoding, 0, ""));
+            assert!(e.macro_fits(&ok) && !e.macro_fits(&long), "{encoding}");
+            // What passes the check really expands, with the key that ended the word.
+            assert!(e.add("tp", &ok));
+            e.key('t' as u32, false, false);
+            e.key('p' as u32, false, false);
+            assert!(!e.plain_space(), "{encoding} should expand");
+        }
+        // Emoji take two units each.
+        assert!(valid_macro_for("tp", &"🌏".repeat(127), 0));
+        assert!(!valid_macro_for("tp", &"🌏".repeat(128), 0));
+        assert_eq!(macro_units("ắ", 4), 3);
     }
 }

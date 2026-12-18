@@ -732,7 +732,7 @@ struct Panel: View {
     let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
     let k = s.exact ? trimmed : trimmed.lowercased()
     guard !k.contains("\0"), !value.contains("\0"), tk_validate(k, value) else {
-      error = "Mã tối đa 64 chữ cái A–Z, số và dấu cách. Nội dung tối đa 255 đơn vị UTF-16."
+      error = "Mã tối đa 64 chữ cái A–Z, số và dấu cách. Nội dung tối đa 255 đơn vị UTF-16, tính sau khi đổi sang bảng mã đang chọn."
       return
     }
     s.pairs[k] = value
@@ -770,7 +770,7 @@ struct Panel: View {
     for line in raw.split(whereSeparator: \.isNewline) {
       let parts = line.split(separator: "\t", maxSplits: 1)
       guard parts.count == 2, tk_validate(String(parts[0]), String(parts[1])) else {
-        report("Tệp chưa được nhập. Mỗi dòng cần mã, một phím Tab và nội dung.")
+        report("Tệp chưa được nhập. Mỗi dòng cần mã, một phím Tab và nội dung tối đa 255 đơn vị UTF-16 sau khi đổi sang bảng mã đang chọn.")
         return
       }
       updated[String(parts[0])] = String(parts[1])
