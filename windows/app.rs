@@ -567,7 +567,9 @@ unsafe fn action(id: usize) {
         CONVERT => return tools::file(),
         CLIP => {
             if tools::clipboard().is_none() {
-                return message("Không chuyển được văn bản trong clipboard.");
+                return message(
+                    "Không chuyển được văn bản. Kiểm tra bảng mã nguồn và các ký tự ngoài bảng mã đích. Clipboard được giữ nguyên.",
+                );
             }
             MessageBoxW(
                 hwnd,
