@@ -60,7 +60,7 @@ python3 scripts/package.py
 
 ```sh
 swiftc scripts/sign-update.swift -o build/tKey-sign
-version=0.3.6
+version=0.3.7
 ./build/tKey-sign "dist/$version/tKey-$version-macOS.pkg" dist/"$version"/tKey-"$version"-Windows-{x64,x86,arm64}.zip
 ```
 

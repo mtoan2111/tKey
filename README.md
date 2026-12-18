@@ -1,6 +1,6 @@
 # tKey · Bộ gõ tiếng Việt cho macOS và Windows
 
-**Tải tKey 0.3.6** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.6/tKey-0.3.6-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.6/tKey-0.3.6-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.6/tKey-0.3.6-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.6/tKey-0.3.6-Windows-x86.zip) · [Bản mới nhất](https://github.com/mtoan2111/tKey/releases/latest)
+**Tải tKey 0.3.7** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.7/tKey-0.3.7-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.7/tKey-0.3.7-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.7/tKey-0.3.7-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.7/tKey-0.3.7-Windows-x86.zip) · [Bản mới nhất](https://github.com/mtoan2111/tKey/releases/latest)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/tkey-macos-dark.png">
