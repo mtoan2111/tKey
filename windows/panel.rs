@@ -693,13 +693,13 @@ unsafe fn compose() -> Canvas {
         5 => {
             card_at(canvas, 280, 125, 808, 74);
             tray_box(canvas, 812, 141, 256);
-            card_at(canvas, 280, 211, 808, 332);
-            for i in 1..6 {
-                hairline(canvas, 281, 211 + i * 55, 806);
+            card_at(canvas, 280, 211, 808, 352);
+            for i in 1..7 {
+                hairline(canvas, 281, 211 + i * 50, 806);
             }
-            card_at(canvas, 280, 554, 808, 62);
-            card_at(canvas, 280, 628, 808, 128);
-            hairline(canvas, 281, 692, 806);
+            card_at(canvas, 280, 574, 808, 62);
+            card_at(canvas, 280, 648, 808, 112);
+            hairline(canvas, 281, 704, 806);
         }
         6 => {
             card_at(canvas, 280, 125, 808, 142);
@@ -977,21 +977,21 @@ unsafe fn paint(dc: HDC) {
             );
             row(
                 301,
-                567,
+                587,
                 500,
                 "Gõ tắt",
                 "Quản lý từ viết tắt và nội dung thay thế",
             );
             row(
                 368,
-                642,
+                658,
                 400,
                 "Biểu tượng khay · E",
                 "Chữ E khi gõ nguyên văn, không có nền",
             );
             row(
                 368,
-                706,
+                714,
                 400,
                 "Biểu tượng khay · V",
                 "Chữ V khi gõ tiếng Việt, không có nền",
@@ -1258,7 +1258,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             }
         }
         SOUND | SPELL | RESTORE | REMEMBER | EXTENDED | CASE | EN_MACRO | PUNCT | FREE | MODERN
-        | EXPAND | CAPITALIZE | AUTOCORRECT | ADMIN | LOGIN | LOCATION | AUTO_CHECK | PRELOAD => {
+        | EXPAND | CAPITALIZE | AUTOCORRECT | ADMIN | LOGIN | LOCATION | AUTO_CHECK | PRELOAD
+        | COMPLETION => {
             let (active, note) = match id {
                 SPELL => (p.spell, "Tắt để đặt dấu cả khi âm tiết chưa hợp lệ"),
                 RESTORE => (
@@ -1267,7 +1268,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 ),
                 SOUND => (
                     p.sound,
-                    "Hai nốt đi lên khi bật tiếng Việt, đi xuống khi chuyển sang Anh",
+                    "Phát âm báo của Windows khi chuyển Việt / Anh, như UniKey",
                 ),
                 REMEMBER => (
                     p.remember,
@@ -1294,6 +1295,10 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                     "Sửa lỗi phổ biến và áp dụng quy tắc riêng. Nhấn Backspace ngay để hoàn tác.",
                 ),
                 ADMIN => admin::setting(),
+                COMPLETION => (
+                    p.completion,
+                    "Cho ô tự chọn sẵn phần gợi ý, như Excel. Chèn rồi xoá một ký tự tạm.",
+                ),
                 LOGIN => (AUTOSTART.get(), "Mở tKey khi đăng nhập máy tính"),
                 _ => (
                     !p.literal,
