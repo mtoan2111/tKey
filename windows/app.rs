@@ -82,8 +82,6 @@ thread_local! {
     static TRAY_SWITCHED:Cell<Option<u32>>=const{Cell::new(None)};
     // Set while a switch is undone, so it makes no sound.
     static SILENT:Cell<bool>=const{Cell::new(false)};
-    // The two beeps, kept alive while they play asynchronously.
-    static BEEPS:[Vec<u8>;2]=[crate::beep::beep(false), crate::beep::beep(true)];
 }
 #[path = "input.rs"]
 mod input;
@@ -282,13 +280,14 @@ unsafe fn set_tray_colors(colors: [Option<u32>; 4]) -> bool {
     redraw();
     true
 }
-unsafe fn play(vi: bool) {
+// UniKey signals a switch with the system's "Asterisk" sound (MessageBeep with
+// MB_ICONASTERISK, the SystemAsterisk event), for either direction, so it follows the user's sound scheme.
+unsafe fn play(_vi: bool) {
     use windows_sys::Win32::Media::Audio::*;
-    let bytes = BEEPS.with(|beeps| beeps[vi as usize].as_ptr());
     PlaySoundW(
-        bytes.cast(),
+        w!("SystemAsterisk"),
         null_mut(),
-        SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        SND_ALIAS | SND_ASYNC | SND_NODEFAULT,
     );
 }
 fn method_count() -> usize {
