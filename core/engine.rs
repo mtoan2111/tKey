@@ -1115,6 +1115,7 @@ pub fn macro_units(value: &str, encoding: usize) -> usize {
     codec::encode(value, encoding).encode_utf16().count()
 }
 
+#[cfg(any(windows, test))]
 pub fn valid_macro_for(key: &str, value: &str, encoding: usize) -> bool {
     valid_macro(key, value) && macro_units(value, encoding) < CAPACITY
 }
