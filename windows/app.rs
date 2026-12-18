@@ -78,9 +78,13 @@ thread_local! {
     static TRAY_CUSTOM:Cell<[u32;16]>=const{Cell::new([0;16])};
     // The second click of a double click must not count as a single click.
     static TRAY_SECOND:Cell<bool>=const{Cell::new(false)};
+    // When the last single click switched the mode, to undo it on a double click.
+    static TRAY_SWITCHED:Cell<Option<u32>>=const{Cell::new(None)};
+    // Set while a switch is undone, so it makes no sound.
+    static SILENT:Cell<bool>=const{Cell::new(false)};
+    // The two beeps, kept alive while they play asynchronously.
+    static BEEPS:[Vec<u8>;2]=[crate::beep::beep(false), crate::beep::beep(true)];
 }
-// One click toggles E and V once the double click time has passed without a second.
-const TRAY_CLICK: usize = 806;
 #[path = "input.rs"]
 mod input;
 #[path = "updater.rs"]
@@ -280,9 +284,9 @@ unsafe fn set_tray_colors(colors: [Option<u32>; 4]) -> bool {
 }
 unsafe fn play(vi: bool) {
     use windows_sys::Win32::Media::Audio::*;
-    let bytes = &crate::SOUNDS[vi as usize];
+    let bytes = BEEPS.with(|beeps| beeps[vi as usize].as_ptr());
     PlaySoundW(
-        bytes.as_ptr().cast(),
+        bytes.cast(),
         null_mut(),
         SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
     );
@@ -355,7 +359,7 @@ unsafe fn select_option(id: usize, labels: &[&str], current: usize) -> Option<us
 }
 unsafe fn apply(p: Prefs) {
     let old = PREFS.replace(p);
-    if old.enabled != p.enabled && p.sound && old.sound {
+    if old.enabled != p.enabled && p.sound && old.sound && !SILENT.get() {
         play(p.enabled)
     }
     if old.method != p.method && SAMPLE.get() {
@@ -1172,10 +1176,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 action(id);
             }
         }
-        WM_TIMER if wp == TRAY_CLICK => {
-            KillTimer(hwnd, TRAY_CLICK);
-            action(MODE);
-        }
         WM_TIMER if wp == MOTION => move_frame(),
         WM_TIMER if wp == FADE => fade_frame(),
         WM_TIMER if wp == admin::POLL => admin::poll(),
@@ -1210,11 +1210,20 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             // Click once to switch E and V; click twice to open the settings.
             match lp as u32 {
                 WM_LBUTTONUP if TRAY_SECOND.replace(false) => {}
+                // Switch at once so there is no wait; a double click undoes it.
                 WM_LBUTTONUP => {
-                    SetTimer(hwnd, TRAY_CLICK, GetDoubleClickTime(), None);
+                    TRAY_SWITCHED.set(Some(GetMessageTime() as u32));
+                    action(MODE);
                 }
                 WM_LBUTTONDBLCLK => {
-                    KillTimer(hwnd, TRAY_CLICK);
+                    let quick = TRAY_SWITCHED
+                        .take()
+                        .is_some_and(|at| (GetMessageTime() as u32).wrapping_sub(at) <= GetDoubleClickTime());
+                    if quick {
+                        SILENT.set(true);
+                        action(MODE);
+                        SILENT.set(false);
+                    }
                     TRAY_SECOND.set(true);
                     show(hwnd);
                 }

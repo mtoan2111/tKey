@@ -8,6 +8,9 @@ mod soft;
 #[cfg(any(windows, test))]
 #[path = "../windows/trayicon.rs"]
 mod trayicon;
+#[cfg(any(windows, test))]
+#[path = "../windows/beep.rs"]
+mod beep;
 #[cfg(windows)]
 #[path = "../windows/text.rs"]
 mod dwrite;

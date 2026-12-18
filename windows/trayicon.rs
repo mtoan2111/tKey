@@ -9,7 +9,7 @@ pub fn default_fill(light_taskbar: bool, vietnamese: bool) -> u32 {
     match (light_taskbar, vietnamese) {
         (true, true) => 0x1a1a1a,
         (true, false) => 0x6e6e6e,
-        (false, true) => 0xffffff,
+        (false, true) => 0xe2e2e2,
         (false, false) => 0xa0a0a0,
     }
 }
