@@ -46,6 +46,15 @@ private func asElement(_ value: Any?) -> AXUIElement? {
   return (value as! AXUIElement)
 }
 
+// Chromium text boxes remove one code point per Backspace, so a letter with
+// combining marks takes several. Cocoa ones remove the whole letter.
+private let chromiumIDs: Set<String> = [
+  "com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta",
+  "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
+  "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium",
+  "com.coccoc.Coccoc", "com.coccoc.CocCoc", TeamsAccessibility.host,
+]
+
 private let browserIDs: Set<String> = [
   "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome",
   "com.google.Chrome.canary", "com.google.Chrome.beta", "org.mozilla.firefox",
@@ -147,6 +156,17 @@ final class Input {
       reset()
       if enabled { prepareFrontApp() }
     }
+  }
+
+  static func eraseByCodePoint(_ id: String, electron: Bool) -> Bool {
+    electron || chromiumIDs.contains(id)
+  }
+
+  static func isElectron(_ bundle: URL?) -> Bool {
+    bundle.map {
+      FileManager.default.fileExists(
+        atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+    } ?? false
   }
 
   static func webFlag(_ id: String, electron: Bool) -> String? {
@@ -682,6 +702,9 @@ final class Input {
       pid = app.processIdentifier
       searchPanel = app.bundleIdentifier == "com.apple.Spotlight"
       browser = browserIDs.contains(app.bundleIdentifier ?? "")
+      tk_code_point_erase(
+        Self.eraseByCodePoint(
+          app.bundleIdentifier ?? "", electron: Self.isElectron(app.bundleURL)))
     }
     if pid == getpid() { return false }
     if !modifiers.subtracting(.maskShift).isEmpty {

@@ -59,13 +59,18 @@ fn manual_and_one_time_commands() {
 // A text box that erases `erase` times, a code point each on Windows and a
 // whole letter with its marks elsewhere.
 fn typed(e: &mut Engine, keys: &str) -> String {
+    typed_with(e, keys, cfg!(windows))
+}
+// A text box whose Backspace removes one code point (Windows, Chromium) or a
+// whole letter with its combining marks (Cocoa).
+fn typed_with(e: &mut Engine, keys: &str, code_point: bool) -> String {
     let mut text: Vec<char> = Vec::new();
     for c in keys.chars() {
         match e.key(c as u32, false, false) {
             Some(edit) => {
                 for _ in 0..edit.erase {
                     let mark = |c: &char| ('\u{300}'..='\u{36f}').contains(c);
-                    if !cfg!(windows) && text.last().is_some_and(mark) {
+                    if !code_point && text.last().is_some_and(mark) {
                         text.pop();
                     }
                     text.pop();
@@ -357,4 +362,43 @@ fn builtin_overrides_and_disabling() {
     assert!(e.add_rule("teh", "tech"));
     assert_eq!(run(&e, "teh Teh! teh \x08 "), "tech Tech! teh ");
     assert_eq!(run(&engine(0, 0, 68), "teh "), "the ");
+}
+
+// Chromium on macOS removes one code point per Backspace, so the engine must
+// count the marks of a letter like it does on Windows. The mode is a runtime
+// switch because Cocoa text boxes on the same machine remove a whole letter.
+#[test]
+fn code_point_erase_mode_matches_a_chromium_text_box() {
+    let nfc = |text: &str| codec::convert(text, 1, 0).unwrap();
+    let alphabet: Vec<char> = "aaeeoouuwwdsfrxjz ".chars().collect();
+    for code_point in [false, true] {
+        tkey::set_code_point_erase(code_point);
+        for (keys, want) in [
+            ("vieetj", "việt"),
+            ("vieetjj", "viêtj"),
+            ("tieengs", "tiếng"),
+            ("hoafn", "hoàn"),
+            ("uwowf", "ườ"),
+            ("asa", "ấ"),
+        ] {
+            let got = typed_with(&mut engine(0, 1, 0), keys, code_point);
+            assert_eq!(nfc(&got), want, "{keys} code_point={code_point}");
+        }
+        let mut seed = 777u32;
+        for _ in 0..3000 {
+            let mut keys = String::new();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                keys.push(alphabet[(seed >> 16) as usize % alphabet.len()]);
+            }
+            let plain = typed_with(&mut engine(0, 0, 0), &keys, code_point);
+            let combining = typed_with(&mut engine(0, 1, 0), &keys, code_point);
+            assert_eq!(
+                codec::convert(&combining, 1, 0).unwrap(),
+                plain,
+                "{keys} code_point={code_point}"
+            );
+        }
+    }
+    tkey::set_code_point_erase(cfg!(windows));
 }

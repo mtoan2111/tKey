@@ -438,7 +438,7 @@ impl Engine {
             if let Some(edit) = sample.key(c as u32, false, false) {
                 for _ in 0..edit.erase {
                     if self.encoding == codec::COMBINING
-                        && !CODE_POINT_ERASE
+                        && !code_point_erase()
                         && result.last().is_some_and(|c| (0x300..=0x36f).contains(c))
                     {
                         result.pop();
@@ -1220,11 +1220,21 @@ fn reshape(w: &mut Word, n: Nucleus, key: u8) -> Option<bool> {
 // Backspace in Windows text boxes removes one code point, so a combining mark
 // is erased on its own and each part of a letter takes a Backspace. Elsewhere
 // a letter with its marks is erased as one.
-const CODE_POINT_ERASE: bool = cfg!(windows);
+thread_local! {
+    static CODE_POINT_ERASE: std::cell::Cell<bool> = const { std::cell::Cell::new(cfg!(windows)) };
+}
+/// Chromium text boxes remove one code point per Backspace on every system,
+/// while Cocoa ones remove a letter with its marks. The caller picks per target.
+pub fn set_code_point_erase(on: bool) {
+    CODE_POINT_ERASE.set(on);
+}
+fn code_point_erase() -> bool {
+    CODE_POINT_ERASE.get()
+}
 
 impl Word {
     fn width(&self, n: usize, encoding: usize) -> usize {
-        if encoding < codec::COMBINING || encoding == codec::COMBINING && !CODE_POINT_ERASE {
+        if encoding < codec::COMBINING || encoding == codec::COMBINING && !code_point_erase() {
             return n;
         }
         (self.len.saturating_sub(n)..self.len)
@@ -1274,7 +1284,7 @@ impl Edit {
         }
     }
     fn width(&self, encoding: usize) -> usize {
-        if encoding == codec::COMBINING && !CODE_POINT_ERASE {
+        if encoding == codec::COMBINING && !code_point_erase() {
             self.units[..self.count]
                 .iter()
                 .filter(|&&c| !(0x300..=0x36f).contains(&c))
