@@ -299,7 +299,9 @@ pub unsafe extern "C" fn tk_validate(key: *const c_char, value: *const c_char) -
     let (Ok(k), Ok(v)) = (CStr::from_ptr(key).to_str(), CStr::from_ptr(value).to_str()) else {
         return false;
     };
-    engine::valid_macro(k, v)
+    // A value must fit after conversion to the encoding in use, or it would be
+    // accepted and then never expand.
+    engine::valid_macro(k, v) && INPUT.with_borrow(|e| e.macro_fits(v))
 }
 /// # Safety
 /// data has len readable bytes. out has cap writable bytes. SIZE_MAX indicates failure.

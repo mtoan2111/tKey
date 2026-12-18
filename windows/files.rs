@@ -43,20 +43,27 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 // Add the lines of a TSV file to a list. A later line replaces an earlier one
-// with the same code. None if a line is not a code, a tab and a text.
-pub fn merge(list: &[(String, String)], input: &str) -> Option<Vec<(String, String)>> {
+// with the same code. Err holds the number of the first line that is not a
+// code, a tab and a text that fits in the encoding.
+pub fn merge(
+    list: &[(String, String)],
+    input: &str,
+    encoding: usize,
+) -> Result<Vec<(String, String)>, usize> {
     let mut merged: BTreeMap<&str, &str> = list.iter().map(|(k, v)| (&**k, &**v)).collect();
-    for line in input
+    for (number, line) in input
         .trim_start_matches('\u{feff}')
         .lines()
-        .filter(|l| !l.is_empty())
+        .enumerate()
+        .filter(|(_, l)| !l.is_empty())
     {
         let (key, value) = line
             .split_once('\t')
-            .filter(|(k, v)| crate::engine::valid_macro(k, v))?;
+            .filter(|(k, v)| crate::engine::valid_macro_for(k, v, encoding))
+            .ok_or(number + 1)?;
         merged.insert(key, value);
     }
-    Some(merged.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())
+    Ok(merged.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect())
 }
 
 #[cfg(test)]
@@ -140,18 +147,23 @@ mod tests {
     fn merging_matches_the_old_rules_and_scales() {
         let list = vec![("tp".to_owned(), "Thành phố".to_owned()), ("vn".into(), "Việt Nam".into())];
         let input = "tp\tTP\nab\tfirst\nab\tsecond\n\nzz\tlast\n";
-        assert_eq!(merge(&list, input), naive(&list, input));
+        assert_eq!(merge(&list, input, 0).ok(), naive(&list, input));
         assert_eq!(
-            merge(&list, input).unwrap(),
+            merge(&list, input, 0).unwrap(),
             [("ab", "second"), ("tp", "TP"), ("vn", "Việt Nam"), ("zz", "last")]
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
         );
-        assert!(merge(&list, "bad line\n").is_none());
-        assert!(merge(&list, "ok\tfine\nno tab here\n").is_none());
-        assert_eq!(merge(&list, "\u{feff}a\tb\n").unwrap().len(), 3);
+        assert_eq!(merge(&list, "bad line\n", 0), Err(1));
+        assert_eq!(merge(&list, "ok\tfine\n\nno tab here\n", 0), Err(3));
+        assert_eq!(merge(&list, "\u{feff}a\tb\n", 0).unwrap().len(), 3);
+        // A line that fits in Unicode can be too long once written in VIQR.
+        let long = format!("tp\t{}\n", "ắ".repeat(86));
+        assert!(merge(&list, &long, 0).is_ok());
+        assert_eq!(merge(&list, &long, 4), Err(1));
+        assert!(merge(&list, &format!("tp\t{}\n", "ắ".repeat(85)), 4).is_ok());
         let big: String = (0..40_000).map(|i| format!("tp{i}\tvalue\n")).collect();
         let start = std::time::Instant::now();
-        assert_eq!(merge(&[], &big).unwrap().len(), 40_000);
+        assert_eq!(merge(&[], &big, 0).unwrap().len(), 40_000);
         assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 }
