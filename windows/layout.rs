@@ -27,6 +27,8 @@ const TRAY_VIEW: usize = 176;
 const TRAY_EDGE_LAST: usize = TRAY_EDGE + 1;
 const TRAY_RESET_LAST: usize = TRAY_RESET + 1;
 const TRAY_VIEW_LAST: usize = TRAY_VIEW + 1;
+// Type through a temporary character so a selected completion is replaced.
+const COMPLETION: usize = 178;
 const NAV: usize = 200;
 const LAST_NAV: usize = NAV + 7;
 const METHOD_LINK: usize = 210;
@@ -72,7 +74,7 @@ const PAGES: [(&str, &str, &str, &str); 8] = [
         "Nâng cao",
         "Giao diện, khởi động và tương thích",
         "\u{e9e9}",
-        "quyền quản trị admin administrator uac game trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu biểu tượng khay tray icon màu chữ viền",
+        "ô tự điền gợi ý excel hoàn thành quyền quản trị admin administrator uac game trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu biểu tượng khay tray icon màu chữ viền",
     ),
     (
         "Giới thiệu",
@@ -146,29 +148,30 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (5, LIGHT, "Sáng", 817, 146, 65, 34),
     (5, DARK, "Tối", 884, 146, 54, 34),
     (5, AUTO, "Theo Windows", 939, 146, 124, 34),
-    (5, LOGIN, "Khởi động cùng Windows", 281, 212, 806, 55),
+    (5, LOGIN, "Khởi động cùng Windows", 281, 212, 806, 50),
     (
         5,
         LOCATION,
         "Tiếng Việt trên thanh địa chỉ",
         281,
-        267,
+        262,
         806,
-        55,
+        50,
     ),
-    (5, CASE, "Phân biệt hoa thường", 281, 322, 806, 55),
-    (5, EN_MACRO, "Gõ tắt trong chế độ Anh", 281, 377, 806, 55),
-    (5, PUNCT, "Gõ tắt trước dấu câu", 281, 432, 806, 55),
-    (5, ADMIN, "Chạy với quyền quản trị", 281, 487, 806, 55),
-    (5, MACRO_LINK, "Mở Kiểu gõ", 918, 567, 150, 36),
-    (5, TRAY_VIEW, "Biểu tượng khay E", 300, 636, 48, 48),
-    (5, TRAY_VIEW + 1, "Biểu tượng khay V", 300, 700, 48, 48),
-    (5, TRAY_FILL, "Màu chữ E", 800, 643, 96, 34),
-    (5, TRAY_FILL + 1, "Màu chữ V", 800, 707, 96, 34),
-    (5, TRAY_EDGE, "Màu viền E", 904, 643, 96, 34),
-    (5, TRAY_EDGE + 1, "Màu viền V", 904, 707, 96, 34),
-    (5, TRAY_RESET, "Mặc định E", 1008, 643, 72, 34),
-    (5, TRAY_RESET + 1, "Mặc định V", 1008, 707, 72, 34),
+    (5, CASE, "Phân biệt hoa thường", 281, 312, 806, 50),
+    (5, EN_MACRO, "Gõ tắt trong chế độ Anh", 281, 362, 806, 50),
+    (5, PUNCT, "Gõ tắt trước dấu câu", 281, 412, 806, 50),
+    (5, ADMIN, "Chạy với quyền quản trị", 281, 462, 806, 50),
+    (5, COMPLETION, "Ô tự điền gợi ý", 281, 512, 806, 50),
+    (5, MACRO_LINK, "Mở Kiểu gõ", 918, 587, 150, 36),
+    (5, TRAY_VIEW, "Biểu tượng khay E", 300, 654, 44, 44),
+    (5, TRAY_VIEW + 1, "Biểu tượng khay V", 300, 710, 44, 44),
+    (5, TRAY_FILL, "Màu chữ E", 800, 659, 96, 34),
+    (5, TRAY_FILL + 1, "Màu chữ V", 800, 715, 96, 34),
+    (5, TRAY_EDGE, "Màu viền E", 904, 659, 96, 34),
+    (5, TRAY_EDGE + 1, "Màu viền V", 904, 715, 96, 34),
+    (5, TRAY_RESET, "Mặc định E", 1008, 659, 72, 34),
+    (5, TRAY_RESET + 1, "Mặc định V", 1008, 715, 72, 34),
     (6, CHECK_UPDATE, "Kiểm tra cập nhật", 919, 178, 140, 36),
     (6, LICENSES, "Xem", 1007, 288, 60, 36),
     (6, FOLDER, "Mở thư mục", 955, 341, 112, 36),

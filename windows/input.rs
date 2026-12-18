@@ -410,7 +410,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         return true;
     }
     let mut units = [0; 2 * crate::CAPACITY + 2];
-    let n = crate::sequence(address, edit.erase, &edit.units[..edit.count], &mut units);
+    let n = crate::sequence(address || prefs.completion, edit.erase, &edit.units[..edit.count], &mut units);
     let mut batch: [INPUT; 4 * crate::CAPACITY + 4] = zeroed();
     for (i, &unit) in units[..n].iter().enumerate() {
         for release in 0..2 {

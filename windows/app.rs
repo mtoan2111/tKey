@@ -110,6 +110,7 @@ struct Prefs {
     punctuation: bool,
     modern: bool,
     literal: bool,
+    completion: bool,
     hot: usize,
     free: bool,
     expand: bool,
@@ -415,6 +416,7 @@ unsafe fn apply(p: Prefs) {
         ("Punctuation", p.punctuation as u32),
         ("Modern", p.modern as u32),
         ("Literal", p.literal as u32),
+        ("Completion", p.completion as u32),
         ("Hot", p.hot as u32),
         ("Free", p.free as u32),
         ("Expand", p.expand as u32),
@@ -580,6 +582,7 @@ unsafe fn action(id: usize) {
             return;
         }
         LOCATION => p.literal = !p.literal,
+        COMPLETION => p.completion = !p.completion,
         MODERN => p.modern = !p.modern,
         NAV..=LAST_NAV => return go(id - NAV),
         METHOD_LINK | MACRO_LINK => return go(1),
@@ -1509,6 +1512,7 @@ pub unsafe extern "system" fn WinMain(
         english_macros: load("MacrosInEnglish", true),
         punctuation: load("Punctuation", false),
         literal: load("Literal", false),
+        completion: load("Completion", false),
         hot: (hot as usize).min(HOTKEYS.len() - 1),
         free: load("Free", true),
         expand: load("Expand", false),
