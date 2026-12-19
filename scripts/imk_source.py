@@ -45,13 +45,13 @@ def main():
     if args.action != 'status' or installed:
         info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
         expected = {'CFBundleIdentifier': identifier, 'TISInputSourceID': identifier,
-                    'CFBundleVersion': '13', 'CFBundleExecutable': 'tKeyIMK'}
+                    'CFBundleVersion': '14', 'CFBundleExecutable': 'tKeyIMK'}
         if app.is_symlink() or any(info.get(k) != v for k, v in expected.items()):
-            raise SystemExit('Expected the installed E10 R4 bundle (build 13).')
+            raise SystemExit('Expected the installed E10 R5 bundle (build 14).')
         subprocess.run(['codesign', '--verify', '--strict', app], check=True)
-        print(f"Installed IMK build 13 ({identifier}).")
+        print(f"Installed IMK build 14 ({identifier}).")
     else:
-        print("No local E10 R4 bundle found. TIS status alone cannot verify the build.")
+        print("No local E10 R5 bundle found. TIS status alone cannot verify the build.")
     source = Path(__file__).resolve().parents[1] / 'macos/imk/source.c'
     with tempfile.TemporaryDirectory() as folder:
         tool = Path(folder) / 'source'

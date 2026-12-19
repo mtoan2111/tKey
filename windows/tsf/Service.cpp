@@ -9,7 +9,20 @@
 #include <msctf.h>
 #include <inputscope.h>
 #include <new>
+#include <wchar.h>
 #include "../../native/session.h"
+
+#if defined(__MINGW32__)
+// The MinGW headers in Zig 0.13 call DependentLoadFlags Reserved1.
+// Provide the same System32 dependency search policy as the MSVC build.
+constexpr IMAGE_LOAD_CONFIG_DIRECTORY loadConfig(){
+    IMAGE_LOAD_CONFIG_DIRECTORY value{};
+    value.Size=sizeof value;
+    value.Reserved1=LOAD_LIBRARY_SEARCH_SYSTEM32;
+    return value;
+}
+extern "C" const IMAGE_LOAD_CONFIG_DIRECTORY _load_config_used=loadConfig();
+#endif
 
 namespace {
 #ifdef TKEY_VNI
@@ -365,31 +378,38 @@ struct Factory final: IClassFactory,Lifetime {
 
 // Registration is an explicit operation, never part of loading the DLL.
 // Refuse to overwrite an existing registration or remove someone else's DLL.
-// Reject development/output directories for a machine-wide COM server.
-// Check the resolved filesystem path, including junctions. The installer
-// must additionally verify the signature and ACLs of its install directory.
+// Machine registrations must identify the actual file in a protected
+// installation directory. Do not persist a path through a junction.
+// Signature and directory ACL checks remain the installer's responsibility.
 bool machineLocation(const WCHAR *path){
     auto resolve=[](const WCHAR *input,WCHAR *out)->bool {
         HANDLE file=CreateFileW(input,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
                                 nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
         if(file==INVALID_HANDLE_VALUE) return false;
-        DWORD size=GetFinalPathNameByHandleW(file,out,MAX_PATH,FILE_NAME_NORMALIZED|VOLUME_NAME_NT);
+        DWORD size=GetFinalPathNameByHandleW(file,out,MAX_PATH,FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
         CloseHandle(file);
-        return size>0 && size<MAX_PATH;
+        return size>4 && size<MAX_PATH && !wcsncmp(out,L"\\\\?\\",4);
     };
-    WCHAR actual[MAX_PATH]{},folder[MAX_PATH]{},root[MAX_PATH]{};
-    if(!resolve(path,actual)) return false;
-    auto inside=[&]{
-        if(!resolve(folder,root)) return false;
+    WCHAR actual[MAX_PATH]{};
+    if(!resolve(path,actual) || lstrcmpiW(path,actual+4)) return false;
+    // Include both registry views for a 32-bit server installed under
+    // the native Program Files tree. Never accept arbitrary System32 paths.
+    const DWORD views[]={KEY_WOW64_64KEY,KEY_WOW64_32KEY,0};
+    for(DWORD view:views){
+        WCHAR folder[MAX_PATH]{},root[MAX_PATH]{};
+        DWORD bytes=sizeof folder;
+        HKEY location=nullptr;
+        if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
+                         0,KEY_QUERY_VALUE|view,&location)!=ERROR_SUCCESS) continue;
+        LONG status=RegGetValueW(location,nullptr,L"ProgramFilesDir",RRF_RT_REG_SZ,
+                                 nullptr,folder,&bytes);
+        RegCloseKey(location);
+        if(status!=ERROR_SUCCESS || !resolve(folder,root)) continue;
         int n=lstrlenW(root);
-        return n>0 && lstrlenW(actual)>n && actual[n]==L'\\' &&
-            CompareStringOrdinal(actual,n,root,n,TRUE)==CSTR_EQUAL;
-    };
-    UINT n=GetSystemDirectoryW(folder,MAX_PATH);
-    if(n && n<MAX_PATH && inside()) return true;
-    DWORD bytes=sizeof folder;
-    return RegGetValueW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
-        L"ProgramFilesDir",RRF_RT_REG_SZ,nullptr,folder,&bytes)==ERROR_SUCCESS && inside();
+        if(n>4 && lstrlenW(actual)>n && actual[n]==L'\\' &&
+            CompareStringOrdinal(actual,n,root,n,TRUE)==CSTR_EQUAL) return true;
+    }
+    return false;
 }
 
 struct Registration {
@@ -457,7 +477,11 @@ HRESULT registration(bool install,Registration &report,HKEY scope=HKEY_CURRENT_U
         // enumerates it. Report the exact phase for installer recovery.
         report.step=L"VerifyRemoval";
         hr=ensureAbsent();
-        if(hr!=S_OK) return hr;
+        if(hr!=S_OK){
+            // Profile removal may have succeeded only in part.
+            report.rollback=hr;
+            return hr;
+        }
         report.step=L"DeleteCOM";
         // MinGW may evaluate HRESULT_FROM_WIN32 arguments twice.
         error=RegDeleteTreeW(scope,key);
@@ -489,7 +513,12 @@ HRESULT registration(bool install,Registration &report,HKEY scope=HKEY_CURRENT_U
         report.step=L"RegisterProfile";
         hr=profiles->RegisterProfile(cls,language,profile,label,ARRAYSIZE(label)-1,
                                      path,size,0,nullptr,0,FALSE,0);
-        if(hr==S_OK){
+        if(hr!=S_OK){
+            // Failure can leave a partial TIP. Keep our COM entry for
+            // explicit recovery unless enumeration proves it is gone.
+            // Never unregister a service solely because its CLSID appeared.
+            report.rollback=ensureAbsent();
+        } else {
             report.step=L"RegisterCategory";
             hr=categories->RegisterCategory(cls,GUID_TFCAT_TIP_KEYBOARD,cls);
             if(hr!=S_OK) {

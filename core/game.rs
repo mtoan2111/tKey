@@ -11,7 +11,7 @@ pub const ESCAPE: u8 = 3;
 pub const COMPOSE: u8 = 1;
 pub const CHANGED: u8 = 2;
 pub const IN_CHAT: u8 = 4;
-/// Only a repeat from chat that would trigger a command after closing chat.
+/// A repeat from chat or from a manual transition. Always deliver key-up.
 pub const SUPPRESS_REPEAT: u8 = 8;
 
 #[derive(Default)]
@@ -22,6 +22,9 @@ struct Game {
     // Remember the origin of a press until the physical release. This
     // includes letters that went through the system input source.
     typed: [u64; 4],
+    // Windows async state is authoritative only for presses the hook passed.
+    #[cfg(windows)]
+    consumed: [u64; 4],
 }
 thread_local! {
     static GAME: RefCell<Game> = RefCell::new(Game::default());
@@ -41,10 +44,23 @@ pub(crate) fn tracked(key: u8) -> bool {
 }
 
 #[cfg(windows)]
+pub(crate) fn mark_consumed(key: u8) {
+    GAME.with_borrow_mut(|g| g.consumed[usize::from(key / 64)] |= 1u64 << (key % 64));
+}
+
+#[cfg(windows)]
+pub(crate) fn can_reconcile(key: u8) -> bool {
+    GAME.with_borrow(|g| {
+        let i = usize::from(key / 64);
+        (g.held[i] | g.typed[i]) & !g.consumed[i] & (1u64 << (key % 64)) != 0
+    })
+}
+
+#[cfg(windows)]
 pub(crate) fn reconcile(mut down: impl FnMut(u8) -> bool) {
     GAME.with_borrow_mut(|game| {
         for index in 0..4 {
-            let mut keys = game.held[index] | game.typed[index];
+            let mut keys = (game.held[index] | game.typed[index]) & !game.consumed[index];
             while keys != 0 {
                 let bit = keys.trailing_zeros();
                 if !down((index as u8) * 64 + bit as u8) {
@@ -59,7 +75,7 @@ pub(crate) fn reconcile(mut down: impl FnMut(u8) -> bool) {
 }
 
 // Called once for each physical down/up in a configured game. "action" is
-// zero for modified shortcuts except Shift+Enter. Never swallow delimiters.
+// zero for modified shortcuts except Shift+Enter. Only the first down of a manual delimiter changes chat.
 #[no_mangle]
 pub extern "C" fn tk_game_event(
     mode: u8,
@@ -77,6 +93,10 @@ pub extern "C" fn tk_game_event(
         if up {
             *held &= !mask;
             *typed &= !mask;
+            #[cfg(windows)]
+            {
+                g.consumed[usize::from(key / 64)] &= !mask;
+            }
             return 0;
         }
         let was_typed = *typed & mask != 0;
@@ -84,7 +104,7 @@ pub extern "C" fn tk_game_event(
         let delimiter = action == ESCAPE || action == RETURN_KEY;
         let opener = (mode == ENTER && action == RETURN_KEY) || (mode == T && action == T_KEY);
         if mode == AUTO {
-            g.chat = editable;
+            g.chat = editable && action != ESCAPE;
         } else if !repeat && !was_held && !was_typed {
             if delimiter && g.chat {
                 g.chat = false;
@@ -95,6 +115,9 @@ pub extern "C" fn tk_game_event(
         let mut result = if g.chat { IN_CHAT } else { 0 };
         if g.chat != prior || (delimiter && !was_held && !repeat) {
             result |= CHANGED;
+        }
+        if mode != AUTO && was_held && (delimiter || opener) {
+            return result | SUPPRESS_REPEAT;
         }
         if !g.chat && was_typed && !delimiter {
             return result | SUPPRESS_REPEAT;

@@ -145,6 +145,7 @@ thread_local! {
     static PAIRS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     // Listed applications and the mode each was given; None follows tKey.
     static PRESETS:RefCell<BTreeMap<String,AppMode>>=const{RefCell::new(BTreeMap::new())};
+    static PRESETS_READ_FAILED:Cell<bool>=const{Cell::new(false)};
     // tKey's own window is in front.
     static IN_PANEL:Cell<bool>=const{Cell::new(false)};
     static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};
@@ -1045,9 +1046,32 @@ unsafe fn write_presets(apps: &BTreeMap<String, AppMode>) -> bool {
 }
 unsafe fn load_presets() {
     type Data = BTreeMap<String, serde_json::Value>;
-    if let Ok(apps) = serde_json::from_str::<Data>(&read_string(KEY, w!("AppPresets"))) {
-        let mut games =
-            serde_json::from_str::<Data>(&read_string(KEY, w!("GameModes"))).unwrap_or_default();
+    let read_map = |name| -> Result<Option<Data>, ()> {
+        read_checked(KEY, name, 1024 * 1024)?
+            .map(|data| serde_json::from_str(&data).map_err(|_| ()))
+            .transpose()
+    };
+    let (Ok(apps), Ok(games)) = (read_map(w!("AppPresets")), read_map(w!("GameModes"))) else {
+        PRESETS_READ_FAILED.set(true);
+        return;
+    };
+    // A valid JSON object can still contain unsupported or damaged
+    // values. Do not rewrite those as Follow or silently prune games.
+    if apps
+        .as_ref()
+        .is_some_and(|map| map.values().any(|v| AppMode::read(v.clone()).value() != *v))
+        || games.as_ref().is_some_and(|map| {
+            map.values()
+                .any(|v| !matches!(AppMode::read(v.clone()), AppMode::Game(_)))
+        })
+        || (apps.is_none() && games.as_ref().is_some_and(|map| !map.is_empty()))
+    {
+        PRESETS_READ_FAILED.set(true);
+        return;
+    }
+    PRESETS_READ_FAILED.set(false);
+    if let Some(apps) = apps {
+        let mut games = games.unwrap_or_default();
         // A previous version can remove or change a game entry. Prune
         // overrides only when the legacy list proves they no longer apply.
         let before = games.len();
@@ -1075,7 +1099,12 @@ unsafe fn load_presets() {
     // A list from before each application had its own mode: it was either the
     // only place Vietnamese worked, or the places it did not.
     let allow_only = load("AllowOnly", false);
-    let apps: BTreeMap<String, AppMode> = read_string(KEY, w!("ExcludedApps"))
+    let Ok(legacy) = read_checked(KEY, w!("ExcludedApps"), 1024 * 1024) else {
+        PRESETS_READ_FAILED.set(true);
+        return;
+    };
+    let apps: BTreeMap<String, AppMode> = legacy
+        .unwrap_or_default()
         .lines()
         .filter(|line| !line.is_empty())
         .map(|name| (name.to_lowercase(), AppMode::Language(allow_only)))
@@ -1090,6 +1119,11 @@ unsafe fn load_presets() {
     PRESETS.replace(apps);
 }
 unsafe fn save_presets(apps: BTreeMap<String, AppMode>) {
+    if PRESETS_READ_FAILED.get() {
+        return message(
+            "Không đọc được cấu hình ứng dụng. Hãy kiểm tra dữ liệu và mở lại tKey trước khi lưu.",
+        );
+    }
     if !write_presets(&apps) {
         return message("Không lưu được danh sách ứng dụng.");
     }
@@ -1404,6 +1438,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             SetWindowTextW(child(COPY_PAIR), w!("Sao chép"));
         }
         WM_TIMER if wp == input::WATCHDOG => input::watchdog(),
+        WM_TIMER if wp == input::RECOVER_EDIT => input::recover_edit(),
         WM_TIMER if wp == MOTION => move_frame(),
         WM_TIMER if wp == FADE => fade_frame(),
         WM_TIMER if wp == admin::POLL => admin::poll(),

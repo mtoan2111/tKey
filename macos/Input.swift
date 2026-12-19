@@ -155,6 +155,7 @@ final class Input {
   private(set) var gameMode: UInt8 = 0
   private(set) var chatting = false
   private var blockGameRepeat = false
+  private var autoRecheck: TimeInterval = 0
   private var gamePID: pid_t = -1
 
   func selectGame(_ mode: UInt8) {
@@ -166,6 +167,7 @@ final class Input {
 
   private func clearGame() {
     tk_game_reset()
+    autoRecheck = 0
     chatting = false
     reset()
     routeChanged()
@@ -184,11 +186,18 @@ final class Input {
     else if code == kVK_ANSI_T && flags.isEmpty { action = 2 }
     else if code == kVK_Escape && flags.subtracting(.maskShift).isEmpty { action = 3 }
     else { action = 0 }
+    if action == 0 && (enter || code == kVK_Escape) {
+      reset()
+      return false
+    }
     var editable = false
     if gameMode == 1 {
-      // Do not query accessibility for held movement keys.
-      if repeated && !chatting {
-        let result = tk_game_event(gameMode, UInt8(clamping: code), action, false, true, false)
+      // The application has not yet received this Escape.
+      let now = ProcessInfo.processInfo.systemUptime
+      if action == 3 { autoRecheck = now + 0.024 }
+      if (repeated && !chatting) || now < autoRecheck {
+        let result = tk_game_event(gameMode, UInt8(clamping: code), action, false, repeated, false)
+        if result & 2 != 0 { chatting = false; reset(); routeChanged() }
         blockGameRepeat = result & 8 != 0
         return false
       }
@@ -830,12 +839,12 @@ final class Input {
 
   // Run before forwarding the next ordinary key, including Space. No
   // additional AX queries on the normal path. Never focus the old field.
-  private func protectSelection() -> Bool {
+  private func protectSelection(onLate: () -> Void = {}) -> Bool {
     guard let range = pendingRange else { return false }
-    guard ProcessInfo.processInfo.systemUptime < range.expires else {
-      pendingRange = nil
-      return false
-    }
+    let now = ProcessInfo.processInfo.systemUptime
+    // Make a final verified recovery attempt on the first key after expiry.
+    // Never touch an old selection long after the field was left.
+    guard now < range.expires + 1 else { pendingRange = nil; return false }
     let budget = AXBudget(limit: 0.008)
     guard !IsSecureEventInputEnabled(), let raw = readFocus(budget),
       let field = editor(raw, budget), CFEqual(field, range.field)
@@ -843,21 +852,73 @@ final class Input {
     pendingRange = nil
     var matched = false
     if restoreRange(range, generation: keyGeneration, onMatch: { matched = true }) {
-      // An acknowledged selection can still be queued behind a stale
-      // caret. Recheck once the next physical key arrives, without ever
-      // retransmitting the original selection or text.
-      if !matched, ProcessInfo.processInfo.systemUptime < range.lateUntil,
-        case .position(let position, 0) = caret(field, budget), position == range.start + range.count {
+      if !matched && now < range.lateUntil {
+        // An unchanged insertion point is not an acknowledgement. An
+        // application can still apply the old selection before this key.
+        if case .position(let position, let length) = caret(field, budget) {
+          if position == range.start && length == range.count {
+            if restoreRange(range, generation: keyGeneration, onMatch: {}) { return false }
+          } else if position != range.start + range.count || length != 0 {
+            return false
+          }
+        }
         pendingRange = range
+        reset()
+        onLate()
+        return true
       }
       return false
     }
-    guard !IsSecureEventInputEnabled(),
-      case .position(range.start, range.count) = caret(field, AXBudget(limit: 0.004))
+    guard now < range.expires, !IsSecureEventInputEnabled(),
+      let current = readFocus(budget), let owner = editor(current, budget),
+      CFEqual(owner, range.field)
     else { return false }
+    if case .position(let start, let length) = caret(field, budget),
+      start != range.start || length != range.count { return false }
     pendingRange = range
     reset()
     return true
+  }
+
+  // A following printable key can arrive while AX still reports the old
+  // caret. Defer only that character, never a key command or the tone edit.
+  // Allow a key accepted near the 150 ms cutoff to finish its three checks.
+  // Do not replay input into another app, another selection or a later edit.
+  private func finishLateKey(_ unit: UInt16, generation: Int, attempt: Int = 0) {
+    guard let range = pendingRange, range.lateUntil > 0,
+      generation == keyGeneration, enabled, !IsSecureEventInputEnabled(),
+      tk_hook_owns_input(), ProcessInfo.processInfo.systemUptime < range.lateUntil + 0.080
+    else { return }
+    let budget = AXBudget(limit: 0.012)
+    let field = range.field
+    func current() -> Bool {
+      guard generation == keyGeneration, !IsSecureEventInputEnabled(),
+        target(budget)?.processIdentifier == pid, let raw = readFocus(budget),
+        let focused = editor(raw, budget), CFEqual(focused, field)
+      else { return false }
+      return generation == keyGeneration && budget.canWait(0)
+    }
+    guard current(), case .position(let start, let length) = caret(field, budget) else { return }
+    let end = range.start + range.count
+    if start == end && length == 0 {
+      // No positive evidence that the delayed selection arrived.
+      if attempt < 2 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.016 : 0.040)) { [weak self] in
+          self?.finishLateKey(unit, generation: generation, attempt: attempt + 1)
+        }
+      }
+      return
+    }
+    var matched = false
+    guard start == range.start && length == range.count && current(),
+      restoreRange(range, generation: generation, onMatch: { matched = true }), matched,
+      current(), case .position(end, 0) = caret(field, budget),
+      current(), case .position(end, 0) = caret(field, budget), budget.canWait(0),
+      generation == keyGeneration, tk_hook_owns_input(), !IsSecureEventInputEnabled()
+    else { return }
+    pendingRange = nil
+    _ = AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString,
+      String(decoding: [unit], as: UTF16.self) as CFString)
   }
 
   // Setting the selected text is one edit addressed to one accessible
@@ -920,6 +981,17 @@ final class Input {
       var matched = false
       let restored = restoreRange(range, generation: generation, onMatch: { matched = true })
       if mayArriveLate && !matched {
+        // Order a single caret-only cancellation behind the delayed request.
+        // A different caret, changed text or focus belongs to the user.
+        // Retain a short guard even on success: some providers queue both.
+        if sameEditor(), case .position(pos, 0) = caret(field, budget),
+          units(before: pos, count: count, in: field, budget) == original,
+          sameEditor(), case .position(pos, 0) = caret(field, budget), budget.canWait(0) {
+          var insertion = CFRange(location: pos, length: 0)
+          if let point = AXValueCreate(.cfRange, &insertion) {
+            _ = AXUIElementSetAttributeValue(field, rangeKey, point)
+          }
+        }
         range.lateUntil = ProcessInfo.processInfo.systemUptime + 0.15
         pendingRange = range
       } else if !restored { pendingRange = range }
@@ -968,11 +1040,19 @@ final class Input {
         }
         return true
       }
-      if write == .cannotComplete {
-        _ = collapseOurs()
-        reset()
-        return true
+      // A provider can commit the replacement and still return failure.
+      // Only forward the original key on positive evidence of refusal:
+      // same selected range and unchanged source, including after cleanup.
+      let refused = write != .cannotComplete && sameEditor() && selectedHere()
+        && units(before: pos, count: count, in: field, budget) == original
+        && sameEditor() && selectedHere()
+      let restored = collapseOurs()
+      if refused, restored, sameEditor(), case .position(pos, 0) = caret(field, budget),
+        units(before: pos, count: count, in: field, budget) == original, sameEditor() {
+        return false
       }
+      reset()
+      return true
     }
     // Never forward into a selection left by this request or by a
     // completion. Rollback changes only the caret, not the field's text.
@@ -1158,7 +1238,19 @@ final class Input {
       if code == kVK_Escape || (modifiers.contains(.maskCommand) && code == kVK_ANSI_A) {
         pendingRange = nil
       } else if enabled && code != kVK_Tab
-        && modifiers.subtracting(.maskShift).isEmpty && protectSelection() {
+        && modifiers.subtracting(.maskShift).isEmpty && protectSelection(onLate: {
+          guard !deferInput, !event.flags.contains(.maskSecondaryFn),
+            event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
+          var unit: UniChar = 0
+          var length = 0
+          event.keyboardGetUnicodeString(
+            maxStringLength: 1, actualStringLength: &length, unicodeString: &unit)
+          guard length == 1, (32...126).contains(unit) else { return }
+          let generation = self.keyGeneration
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, unit] in
+            self?.finishLateKey(unit, generation: generation)
+          }
+        }) {
         return true
       }
     }
