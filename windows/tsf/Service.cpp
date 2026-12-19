@@ -381,6 +381,11 @@ struct Factory final: IClassFactory,Lifetime {
 // Machine registrations must identify the actual file in a protected
 // installation directory. Do not persist a path through a junction.
 // Signature and directory ACL checks remain the installer's responsibility.
+// Paths are compared ordinally: a linguistic comparison can ignore or fold
+// characters that the file system treats as different.
+static bool samePath(const WCHAR *a,const WCHAR *b){
+    return CompareStringOrdinal(a,-1,b,-1,TRUE)==CSTR_EQUAL;
+}
 bool machineLocation(const WCHAR *path){
     auto resolve=[](const WCHAR *input,WCHAR *out)->bool {
         HANDLE file=CreateFileW(input,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
@@ -391,7 +396,7 @@ bool machineLocation(const WCHAR *path){
         return size>4 && size<MAX_PATH && !wcsncmp(out,L"\\\\?\\",4);
     };
     WCHAR actual[MAX_PATH]{};
-    if(!resolve(path,actual) || lstrcmpiW(path,actual+4)) return false;
+    if(!resolve(path,actual) || !samePath(path,actual+4)) return false;
     // Include both registry views for a 32-bit server installed under
     // the native Program Files tree. Never accept arbitrary System32 paths.
     const DWORD views[]={KEY_WOW64_64KEY,KEY_WOW64_32KEY,0};
@@ -461,7 +466,7 @@ HRESULT registration(bool install,Registration &report,HKEY scope=HKEY_CURRENT_U
         error=RegGetValueW(parent,L"InprocServer32",nullptr,RRF_RT_REG_SZ,
                             nullptr,registered,&bytes);
         RegCloseKey(parent);
-        if(error!=ERROR_SUCCESS || lstrcmpiW(registered,path)) return E_ACCESSDENIED;
+        if(error!=ERROR_SUCCESS || !samePath(registered,path)) return E_ACCESSDENIED;
         report.step=L"UnregisterCategory";
         hr=categories->UnregisterCategory(cls,GUID_TFCAT_TIP_KEYBOARD,cls);
         if(FAILED(hr)) return hr;

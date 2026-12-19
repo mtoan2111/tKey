@@ -43,6 +43,13 @@ pub(crate) fn tracked(key: u8) -> bool {
     })
 }
 
+// A key passed to the host before the game logic saw it, such as
+// Alt+Enter. Later repeats are treated as held, not as a new command.
+#[cfg(windows)]
+pub(crate) fn hold(key: u8) {
+    GAME.with_borrow_mut(|g| g.held[usize::from(key / 64)] |= 1u64 << (key % 64));
+}
+
 #[cfg(windows)]
 pub(crate) fn mark_consumed(key: u8) {
     GAME.with_borrow_mut(|g| g.consumed[usize::from(key / 64)] |= 1u64 << (key % 64));
