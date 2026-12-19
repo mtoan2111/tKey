@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use super::*;
+use crate::game;
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering::*},
@@ -22,6 +23,10 @@ const UNKNOWN: usize = 3;
 const ADDRESS: usize = 2;
 // One word stores the focus generation and the classification in its low bits.
 // Late responses from UI Automation cannot overwrite a newer focus.
+// Only the UIA worker probes accessibility. The hook consumes its result
+// iff the generation still matches the foreground field.
+static GAME_MODE: AtomicUsize = AtomicUsize::new(0);
+static GAME_EDIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static FIELD: AtomicUsize = AtomicUsize::new(UNKNOWN);
 static NOTIFY: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
 // Shared by the hook thread and the UI Automation thread. Never hold the lock
@@ -37,6 +42,12 @@ const RESUME_AUTOMATIC: usize = 18;
 pub(super) const WATCHDOG: usize = 803;
 pub(super) const WATCHDOG_MS: u32 = 5000;
 thread_local! {
+    // No text is retained while a field is unclassified. This token
+    // permits a single bounded re-read on the very next key.
+    static MISSED_START: Cell<Option<(HWND,usize,Instant)>> = const { Cell::new(None) };
+    static PENDING_RANGE: Cell<Option<PendingRange>> = const { Cell::new(None) };
+    static FIRST_FOCUS_KEY: Cell<bool> = const { Cell::new(false) };
+    static CARET_SOURCE: Cell<Option<HWND>> = const { Cell::new(None) };
     static EDIT_CARET:Cell<Option<(HWND, usize)>>=const {Cell::new(None)};
     static REHOOK:Cell<bool>=const {Cell::new(false)};
     static PREVIOUS:Cell<HWND>=const {Cell::new(null_mut())};
@@ -48,7 +59,32 @@ thread_local! {
     static SELECT_ALL: Cell<Option<usize>> = const { Cell::new(None) };
     static SHIFT_TAP: Cell<Option<u16>> = const { Cell::new(None) };
     static EXPANDED_ENTER: Cell<bool> = const { Cell::new(false) };
+    static ROUTER: RefCell<crate::route::Router> = RefCell::new(crate::route::Router::default());
+    // One recent plain vowel, only in a classified, ordinary Win32 Edit.
+    // Used only to veto stale context when ownership changes mid-syllable.
+    static HANDOFF: Cell<Option<(HWND,usize,u16,Instant)>> = const { Cell::new(None) };
+    static DEFERRED: Cell<bool> = const { Cell::new(false) };
+    static GAME_CHAT: Cell<bool> = const { Cell::new(false) };
     static HOT:Cell<bool>=const {Cell::new(false)};
+}
+
+// Keep the whole word on one backend. The independent native sources
+// currently support plain Unicode with the built-in Telex/VNI defaults.
+pub(super) fn configure_route(p: Prefs) {
+    let compatible = (GAME_MODE.load(Acquire) == 0 || GAME_CHAT.get())
+        && !p.compatibility
+        && p.enabled
+        && p.encoding == 0
+        && p.spell
+        && p.free
+        && !(p.restore || p.capitalize || p.autocorrect || p.modern || p.literal || p.extended)
+        && !(p.expand && PAIRS.with_borrow(|items| !items.is_empty()));
+    ROUTER.with_borrow_mut(|router| router.configure(p.method, compatible));
+}
+
+unsafe fn hook_owns(field: HWND) -> bool {
+    let thread = GetWindowThreadProcessId(field, null_mut());
+    thread != 0 && ROUTER.with_borrow(|router| router.hook(thread))
 }
 
 pub(super) unsafe fn executable(hwnd: HWND) -> Option<String> {
@@ -113,17 +149,29 @@ unsafe fn taskbar(hwnd: HWND) -> bool {
 }
 
 unsafe fn classify(hwnd: HWND) {
+    game::tk_game_reset();
+    GAME_CHAT.set(false);
+    GAME_MODE.store(0, Release);
+    GAME_EDIT.store(usize::MAX, Release);
     let panel = hwnd == WINDOW.get();
     // Reaching for the tray menu is not a change of application: a choice made
     // there belongs to the one in use. The menu brings the hidden window forward.
     if (panel && IsWindowVisible(hwnd) == 0) || taskbar(hwnd) {
+        configure_route(PREFS.get());
         return;
     }
     IN_PANEL.set(panel);
     let name = executable(hwnd).unwrap_or_default();
     BROWSER.set(browser(&name));
     if !panel {
-        return activate(name);
+        let mode = PRESETS.with_borrow(|apps| match apps.get(&name) {
+            Some(AppMode::Game(mode)) => *mode,
+            _ => 0,
+        });
+        GAME_MODE.store(mode as usize, Release);
+        activate(name);
+        configure_route(PREFS.get());
+        return;
     }
     // tKey's window shows and changes the mode remembered for the app just
     // left, so choosing it there reaches that app.
@@ -132,6 +180,7 @@ unsafe fn classify(hwnd: HWND) {
     if !keep {
         activate(String::new());
     }
+    configure_route(PREFS.get());
 }
 
 pub(super) unsafe fn refresh_target() {
@@ -141,9 +190,641 @@ pub(super) unsafe fn refresh_target() {
     reset(false);
 }
 
+// Bind the one-shot gesture to its original control. Identical text
+// in another control is not proof that it was the intended destination.
+unsafe fn focused_control(active: HWND) -> Option<HWND> {
+    if active.is_null() {
+        return None;
+    }
+    let thread = GetWindowThreadProcessId(active, null_mut());
+    let mut info: GUITHREADINFO = zeroed();
+    info.cbSize = size_of::<GUITHREADINFO>() as u32;
+    (thread != 0 && GetGUIThreadInfo(thread, &mut info) != 0 && !info.hwndFocus.is_null())
+        .then_some(info.hwndFocus)
+}
+
+// A click invalidates FIELD. Give the existing worker one short chance to
+// classify this same focus generation. No COM query or lock held while waiting.
+static CLASSIFIED: Mutex<Option<(usize, mpsc::SyncSender<()>)>> = Mutex::new(None);
+fn await_classification(stamp: usize, budget: Duration) -> usize {
+    let Some(notify) = NOTIFY.get() else {
+        return stamp;
+    };
+    let (tx, rx) = mpsc::sync_channel(1);
+    let Ok(mut slot) = CLASSIFIED.try_lock() else {
+        return stamp;
+    };
+    *slot = Some((stamp, tx));
+    drop(slot);
+    if FIELD.load(Acquire) == stamp {
+        let _ = notify.try_send(());
+        // Publication precedes notification. Re-read the same generation
+        // even if the wake-up raced the timeout.
+        let _ = rx.recv_timeout(budget);
+    }
+    let next = FIELD.load(Acquire);
+    if next & !3 == stamp & !3 {
+        next
+    } else {
+        stamp
+    }
+}
+
+// Only a candidate tone may request bounded text from the COM worker.
+use crate::engine::CARET_BUFFER;
+
+#[derive(Clone, Copy, PartialEq)]
+struct Context {
+    units: [u16; CARET_BUFFER],
+    left: usize,
+}
+struct Probe {
+    stamp: usize,
+    hwnd: usize,
+    native: bool,
+    selected: usize,
+    expires: Instant,
+    reply: mpsc::SyncSender<Option<Context>>,
+}
+static PROBE: Mutex<Option<Probe>> = Mutex::new(None);
+
+fn request_context(
+    field: HWND,
+    stamp: usize,
+    native: bool,
+    selected: usize,
+    expires: Instant,
+) -> Option<Context> {
+    let tx = NOTIFY.get()?;
+    if FIELD.load(Acquire) != stamp || Instant::now() >= expires {
+        return None;
+    }
+    let (reply, rx) = mpsc::sync_channel(1);
+    *PROBE.try_lock().ok()? = Some(Probe {
+        stamp,
+        hwnd: field as usize,
+        native,
+        selected,
+        expires,
+        reply,
+    });
+    let _ = tx.try_send(());
+    let context = rx
+        .recv_timeout(expires.saturating_duration_since(Instant::now()))
+        .ok()??;
+    (FIELD.load(Acquire) == stamp && Instant::now() < expires).then_some(context)
+}
+
+unsafe fn uia_context(
+    client: &IUIAutomation,
+    request: &Probe,
+    identity: &mut Option<windows::Win32::UI::Accessibility::IUIAutomationElement>,
+) -> Option<Context> {
+    use windows::Win32::UI::Accessibility::{
+        IUIAutomationTextPattern, IUIAutomationValuePattern, TextPatternRangeEndpoint_End as End,
+        TextPatternRangeEndpoint_Start as Start, TextUnit_Character as Character,
+        UIA_EditControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
+    };
+    let live = || FIELD.load(Acquire) == request.stamp && Instant::now() < request.expires;
+    if !live() {
+        return None;
+    }
+    let element = client.GetFocusedElement().ok()?;
+    if let Some(first) = identity.as_ref() {
+        if !client.CompareElements(first, &element).ok()?.as_bool() {
+            return None;
+        }
+    } else {
+        *identity = Some(element.clone());
+    }
+    if element.CurrentIsPassword().ok()?.as_bool()
+        || !element.CurrentHasKeyboardFocus().ok()?.as_bool()
+    {
+        return None;
+    }
+    if request.native {
+        if element.CurrentNativeWindowHandle().ok()?.0 as usize != request.hwnd {
+            return None;
+        }
+    } else {
+        // A document range alone does not imply a writable text field.
+        let value: IUIAutomationValuePattern =
+            element.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
+        if element.CurrentControlType().ok()? != UIA_EditControlTypeId
+            || value.CurrentIsReadOnly().ok()?.as_bool()
+        {
+            return None;
+        }
+    }
+    let pattern: IUIAutomationTextPattern = element.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+    let caret = || {
+        let ranges = pattern.GetSelection().ok()?;
+        if ranges.Length().ok()? != 1 {
+            return None;
+        }
+        let point = ranges.GetElement(0).ok()?;
+        if request.selected == 0 {
+            return (point.CompareEndpoints(Start, &point, End).ok()? == 0).then_some(point);
+        }
+        // Only a native edit with EM_GETSEL already checked can enter
+        // here. Read from the original caret at the end of our selection.
+        if !request.native
+            || request.selected > CARET_BUFFER - 2
+            || point.GetText((request.selected + 1) as i32).ok()?.len() != request.selected
+        {
+            return None;
+        }
+        point.MoveEndpointByRange(Start, &point, End).ok()?;
+        Some(point)
+    };
+    let point = caret()?;
+    let read = || {
+        if !live()
+            || element.CurrentIsPassword().ok()?.as_bool()
+            || !element.CurrentHasKeyboardFocus().ok()?.as_bool()
+        {
+            return None;
+        }
+        let left = point.Clone().ok()?;
+        let n = left
+            .MoveEndpointByUnit(Start, Character, -((CARET_BUFFER - 2) as i32))
+            .ok()?
+            .checked_neg()? as usize;
+        if n == 0 || n > CARET_BUFFER - 2 {
+            return None;
+        }
+        let text = left.GetText((CARET_BUFFER - 1) as i32).ok()?;
+        // UIA may group CRLF or an emoji into one character. The last
+        // unit is a truncation sentinel. Never use a clipped prefix as a suffix.
+        if text.len() < n || text.len() > CARET_BUFFER - 2 {
+            return None;
+        }
+        let n = text.len();
+        let mut units = [0; CARET_BUFFER];
+        units[..n].copy_from_slice(text.as_wide());
+        let right = point.Clone().ok()?;
+        match right.MoveEndpointByUnit(End, Character, 1).ok()? {
+            0 if right
+                .CompareEndpoints(End, &pattern.DocumentRange().ok()?, End)
+                .ok()?
+                == 0 => {}
+            1 => {
+                let next = right.GetText(2).ok()?;
+                if (next.len() != 1 && next.as_wide() != [13, 10]) || next.as_wide()[0] == 0 {
+                    return None;
+                }
+                units[n] = next.as_wide()[0];
+            }
+            _ => return None,
+        }
+        Some(Context { units, left: n })
+    };
+    let result = read()?;
+    if !point.Compare(&caret()?).ok()?.as_bool()
+        || result != read()?
+        || !point.Compare(&caret()?).ok()?.as_bool()
+        || !client
+            .CompareElements(&element, &client.GetFocusedElement().ok()?)
+            .ok()?
+            .as_bool()
+        || element.CurrentIsPassword().ok()?.as_bool()
+        || !element.CurrentHasKeyboardFocus().ok()?.as_bool()
+        || !live()
+    {
+        return None;
+    }
+    Some(result)
+}
+
+// Legacy multiline Edit may lack UIA TextPattern. EM_GETLINE starts at
+// a display line, which can split a word. Prove hard breaks at both ends
+// when needed. Never retrieve a whole long line to reach a late offset.
+unsafe fn edit_line(field: HWND, stamp: usize, pos: usize, until: Instant) -> Option<Context> {
+    use windows_sys::Win32::UI::Controls::{
+        EM_GETLINE, EM_LINEFROMCHAR, EM_LINEINDEX, EM_LINELENGTH,
+    };
+    let ask = |msg, arg, data| {
+        if Instant::now() >= until
+            || FIELD.load(Acquire) != stamp
+            || GetWindowLongW(field, GWL_STYLE) & ES_PASSWORD != 0
+        {
+            return None;
+        }
+        let mut result = 0;
+        let ok = SendMessageTimeoutW(
+            field,
+            msg,
+            arg,
+            data,
+            SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            2,
+            &mut result,
+        );
+        (ok != 0 && result <= i32::MAX as usize).then_some(result)
+    };
+    let line = ask(EM_LINEFROMCHAR, pos, 0)?;
+    let start = ask(EM_LINEINDEX, line, 0)?;
+    let left = pos.checked_sub(start)?;
+    if line == 0 || left == 0 || left > CARET_BUFFER - 2 {
+        return None;
+    }
+    // A standard multiline Edit counts CRLF as two units.
+    let prev = ask(EM_LINEINDEX, line - 1, 0)?;
+    if prev + ask(EM_LINELENGTH, prev, 0)? + 2 != start {
+        return None;
+    }
+    let len = ask(EM_LINELENGTH, pos, 0)?;
+    if len < left
+        || (len == left
+            && ask(WM_GETTEXTLENGTH, 0, 0)? != pos
+            && ask(EM_LINEINDEX, line + 1, 0)? != pos + 2)
+    {
+        return None;
+    }
+    let mut units = [0u16; CARET_BUFFER];
+    let count = len.min(left + 1);
+    units[0] = count as u16;
+    let n = ask(EM_GETLINE, line, units.as_mut_ptr() as isize)?;
+    if n != count || (n > left && units[left] == 0) {
+        return None;
+    }
+    // EM_GETLINE does not guarantee a terminator. Only the returned
+    // prefix belongs to the line, including when comparing snapshots.
+    units[n..].fill(0);
+    Some(Context { units, left })
+}
+
+#[derive(Clone, Copy)]
+enum NativeRead {
+    Prefix { left: usize, rich: bool },
+    Line(usize),
+    Automation,
+}
+
+impl NativeRead {
+    unsafe fn read(self, field: HWND, stamp: usize, until: Instant) -> Option<Context> {
+        if Instant::now() >= until
+            || FIELD.load(Acquire) != stamp
+            || GetWindowLongW(field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY) != 0
+        {
+            return None;
+        }
+        match self {
+            Self::Automation => request_context(field, stamp, true, 0, until),
+            Self::Line(pos) => edit_line(field, stamp, pos, until),
+            Self::Prefix { left, rich } => {
+                // WM_GETTEXT includes one unit past the caret and the trailing NUL.
+                let mut units = [0u16; CARET_BUFFER];
+                let mut n = 0;
+                if SendMessageTimeoutW(
+                    field,
+                    WM_GETTEXT,
+                    left + 2,
+                    units.as_mut_ptr() as isize,
+                    SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                    3,
+                    &mut n,
+                ) == 0
+                    || n < left
+                    || n > left + 1
+                    // RichEdit can report caret offsets with CR but export CRLF.
+                    || (rich && units[..left].iter().any(|u| matches!(u, 10 | 13)))
+                    || (n > left && units[left] == 0)
+                {
+                    return None;
+                }
+                Some(Context { units, left })
+            }
+        }
+    }
+}
+
+// A classic Edit without TextPattern cannot return an arbitrary window of
+// text. Only the active composition may use positional evidence, never
+// a correction after navigation. WM_SETTEXT normally clears undo history.
+#[derive(Clone, Copy)]
+enum Evidence {
+    Snapshot(NativeRead, Context),
+    Typing { length: usize },
+}
+type PendingRead = (Evidence, Instant);
+
+unsafe fn edited_length(field: HWND, until: Instant) -> Option<usize> {
+    use windows_sys::Win32::UI::Controls::{EM_CANUNDO, EM_GETMODIFY};
+    let get = |msg| {
+        let mut value = 0;
+        (Instant::now() < until
+            && SendMessageTimeoutW(
+                field,
+                msg,
+                0,
+                0,
+                SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                2,
+                &mut value,
+            ) != 0)
+            .then_some(value)
+    };
+    if get(EM_GETMODIFY)? == 0 || get(EM_CANUNDO)? == 0 {
+        return None;
+    }
+    get(WM_GETTEXTLENGTH)
+}
+
+// A delayed selection can outlive the hook call. Retain the owner and
+// offsets only. Never change focus, send text or reissue an edit here.
+#[derive(Clone, Copy)]
+struct PendingRange {
+    field: HWND,
+    owner: (u32, u32, HWND),
+    start: usize,
+    end: usize,
+    expires: Instant,
+}
+
+unsafe fn control_owner(field: HWND) -> (u32, u32, HWND) {
+    let mut pid = 0;
+    let thread = GetWindowThreadProcessId(field, &mut pid);
+    (thread, pid, GetAncestor(field, GA_ROOT))
+}
+
+impl PendingRange {
+    unsafe fn restore(self, wait: u32, deselect: bool) -> bool {
+        use windows_sys::Win32::UI::Controls::EM_SETSEL;
+        let field = self.field;
+        let valid = || {
+            Instant::now() < self.expires
+                && self.owner.0 != 0
+                && self.owner.1 != 0
+                && !self.owner.2.is_null()
+                && control_owner(field) == self.owner
+                && GetWindowLongW(field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER) == 0
+        };
+        if !valid() {
+            return true;
+        }
+        match read_selection(field, wait) {
+            None => return false,
+            Some(range) if range != (self.start, self.end) => return true,
+            _ => {}
+        }
+        if !valid() {
+            return true;
+        }
+        if SendMessageTimeoutW(
+            field,
+            EM_SETSEL,
+            // An alternate operation can deselect only the
+            // exact existing selection, without setting a new range.
+            if deselect { usize::MAX } else { self.end },
+            if deselect { 0 } else { self.end as isize },
+            SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            4,
+            null_mut(),
+        ) == 0
+        {
+            return false;
+        }
+        // Delivery does not imply the control accepted the request.
+        edit_selection(field).is_some_and(|range| range != (self.start, self.end))
+    }
+}
+
+// Never queue Backspace for an edit we can address to a specific control.
+// Select only the verified suffix. The control performs one undoable edit.
+// A timeout after dispatch is ambiguous: never replay that edit as keystrokes.
+unsafe fn replace_native(
+    active: HWND,
+    field: HWND,
+    stamp: usize,
+    pos: usize,
+    pending: PendingRead,
+    replacement: &[u16],
+) -> bool {
+    use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+    let (evidence, until) = pending;
+    let n = replacement.len();
+    if n == 0
+        || matches!(evidence, Evidence::Snapshot(_,ctx) if n > ctx.left)
+        || n > pos
+        || pos > i32::MAX as usize
+        || n >= CARET_BUFFER
+        || replacement.contains(&0)
+    {
+        return false;
+    }
+    let start = pos - n;
+    let mut text = [0u16; CARET_BUFFER];
+    text[..n].copy_from_slice(replacement);
+    let same_field = || {
+        hook_owns(field)
+            && FIELD.load(Acquire) == stamp
+            && GetForegroundWindow() == active
+            && focused_control(active) == Some(field)
+            && GetWindowLongW(field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER) == 0
+    };
+    let live = || Instant::now() < until && same_field();
+    let unchanged = |selected: bool| match evidence {
+        Evidence::Snapshot(NativeRead::Automation, expected) if selected => {
+            request_context(field, stamp, true, n, until) == Some(expected)
+        }
+        Evidence::Snapshot(source, expected) => source.read(field, stamp, until) == Some(expected),
+        Evidence::Typing { length } => edited_length(field, until) == Some(length),
+    };
+    let send = |msg, w, l| {
+        SendMessageTimeoutW(
+            field,
+            msg,
+            w,
+            l,
+            SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            4,
+            null_mut(),
+        ) != 0
+    };
+    // Selection is part of the control, not the foreground window. If
+    // focus moves synchronously, leaving our selection behind can erase
+    // the vowel on the first keystroke when the user returns. Only undo
+    // the exact range on the original control. Never activate it.
+    let range = PendingRange {
+        field,
+        owner: control_owner(field),
+        start,
+        end: pos,
+        // A user can spend several seconds in another field. Bound
+        // handle reuse and keep explicit navigation authoritative.
+        expires: Instant::now() + Duration::from_secs(30),
+    };
+    let collapse_ours = |timed_out: bool| {
+        let restored = range.restore(if timed_out { 36 } else { 4 }, false);
+        // A responsive control may reject (end, end) but accept the
+        // standard (-1, 0) deselection. Recheck owner and exact selection
+        // first, while we still know which control made the selection.
+        // Keep the original failure result: never replay the tone key.
+        // After a timeout, restore() first asks the editor to confirm
+        // the exact range again. Never retry the text mutation itself.
+        if !restored && !range.restore(4, true) {
+            PENDING_RANGE.set(Some(range));
+        }
+        restored
+    };
+    if !live() || !unchanged(false) || edit_selection(field) != Some((pos, pos)) || !live() {
+        return false;
+    }
+    if !send(EM_SETSEL, start, pos as isize) {
+        let _ = collapse_ours(true);
+        // A timed-out selection may still complete. Do not pass a key
+        // through into a range that the user did not choose.
+        crate::tk_reset();
+        EDIT_CARET.set(None);
+        return true;
+    }
+    // Selecting text can synchronously trigger a completion, focus change
+    // or a rewrite by the parent. Do not touch a replacement selection.
+    if !live()
+        || edit_selection(field) != Some((start, pos))
+        || !unchanged(true)
+        || edit_selection(field) != Some((start, pos))
+        || !live()
+    {
+        crate::tk_reset();
+        EDIT_CARET.set(None);
+        let _ = collapse_ours(false);
+        // Our selection can trigger a new selection, or even change focus.
+        // Never let the incoming key overwrite that unrelated selection.
+        return !live() || edit_selection(field) != Some((pos, pos)) || !live();
+    }
+    let sent = send(EM_REPLACESEL, 1, text.as_ptr() as isize);
+    let after = edit_selection(field);
+    // A host can rewrite a word inside its setter. Forget stale state,
+    // never try to undo the host's edit or repeat the write.
+    if sent && after == Some((pos, pos)) {
+        if let Evidence::Snapshot(source, mut context) = evidence {
+            if !matches!(source, NativeRead::Automation) {
+                context.units[context.left - n..context.left].copy_from_slice(replacement);
+                if !live()
+                    || source.read(field, stamp, until) != Some(context)
+                    || edit_selection(field) != after
+                    || !live()
+                {
+                    crate::tk_reset();
+                    EDIT_CARET.set(None);
+                }
+            }
+        }
+    }
+    if !sent || after != Some((pos, pos)) {
+        crate::tk_reset();
+        EDIT_CARET.set(None);
+        // Never replay a write whose outcome is unknown. Restore the
+        // insertion point even after focus loss or an expired deadline.
+        let refused = sent && after == Some((start, pos)) && live() && unchanged(true);
+        if collapse_ours(!sent || after.is_none())
+            && refused
+            && edit_selection(field) == Some((pos, pos))
+            && live()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn native_class(name: &[u16]) -> bool {
+    ["Edit", "RichEdit20W", "RICHEDIT50W"]
+        .iter()
+        .any(|candidate| {
+            candidate.len() == name.len()
+                && candidate
+                    .bytes()
+                    .zip(name)
+                    .all(|(a, &b)| b < 128 && a.eq_ignore_ascii_case(&(b as u8)))
+        })
+}
+
+unsafe fn correction(
+    field: HWND,
+    stamp: usize,
+    code: u32,
+    handoff: Option<u16>,
+) -> Option<(crate::engine::Edit, Option<usize>, Option<PendingRead>)> {
+    let mut cls = [0; 32];
+    let size = GetClassNameW(field, cls.as_mut_ptr(), 32);
+    let native = native_class(&cls[..size as usize]);
+    let pos = if native {
+        if IsWindowUnicode(field) == 0
+            || GetWindowLongW(field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY) != 0
+        {
+            return None;
+        }
+        let (start, end) = edit_selection(field)?;
+        if start == 0 || start != end {
+            return None;
+        }
+        Some(start)
+    } else {
+        None
+    };
+    let source = match pos {
+        Some(left) if left <= CARET_BUFFER - 2 => Some(NativeRead::Prefix {
+            left,
+            rich: size != 4,
+        }),
+        Some(pos) if size == 4 && GetWindowLongW(field, GWL_STYLE) & ES_MULTILINE != 0 => {
+            Some(NativeRead::Line(pos))
+        }
+        _ => None,
+    };
+    let until = Instant::now() + Duration::from_millis(24);
+    let mut confirm = None;
+    let context = if let Some((source, first)) = source.and_then(|source| {
+        source
+            .read(field, stamp, until)
+            .map(|first| (source, first))
+    }) {
+        if source.read(field, stamp, until)? != first {
+            return None;
+        }
+        confirm = Some((Evidence::Snapshot(source, first), until));
+        first
+    } else {
+        // Do not use a different provider after an ambiguous short read.
+        if matches!(source, Some(NativeRead::Prefix { .. })) || Instant::now() >= until {
+            return None;
+        }
+        let expires = Instant::now() + Duration::from_millis(30);
+        let context = request_context(field, stamp, native, 0, expires)?;
+        if native {
+            confirm = Some((Evidence::Snapshot(NativeRead::Automation, context), expires));
+        }
+        if pos.is_some_and(|p| context.left != p.min(CARET_BUFFER - 2)) {
+            return None;
+        }
+        context
+    };
+    let left = context.left;
+    if let Some(vowel) = handoff {
+        // No indirect/synthetic writes on handoff. Require a fresh,
+        // verified snapshot and an exact match immediately before the caret.
+        if left == 0 || !native || confirm.is_none() || context.units[left - 1] != vowel {
+            return None;
+        }
+    }
+    let edit = crate::INPUT
+        .with_borrow(|e| e.reaccent(code, &context.units[..left], context.units[left]))?;
+    if let Some(start) = pos {
+        if edit_selection(field)? != (start, start)
+            || GetWindowLongW(field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY) != 0
+        {
+            return None;
+        }
+    }
+    Some((edit, pos, confirm))
+}
+
 // A focus notification can arrive before the accessibility provider is ready.
 // Retry an inconclusive result on the worker. New focus events take priority.
-// Never wait in the keyboard callback or reuse a previous field classification.
+// Never reuse a previous field classification.
 #[derive(Default)]
 struct FocusRetry {
     attempts: usize,
@@ -161,7 +842,7 @@ impl FocusRetry {
 }
 
 fn observe(rx: mpsc::Receiver<()>) {
-    // UIA providers can block. Do not run COM queries on the hook thread or read field values.
+    // UIA providers can block. Do not run COM queries on the hook thread.
     unsafe {
         if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
             return;
@@ -185,15 +866,48 @@ fn observe(rx: mpsc::Receiver<()>) {
                         retry = FocusRetry::default();
                     }
                 }
+                let request = PROBE.lock().ok().and_then(|mut p| p.take());
+                if let Some(request) = request {
+                    // Match the accessible element, not just its text. Two
+                    // fields of a browser frequently share the same HWND.
+                    let mut identity = None;
+                    let result = uia_context(&client, &request, &mut identity).filter(|first| {
+                        request.native
+                            || uia_context(&client, &request, &mut identity).as_ref() == Some(first)
+                    });
+                    let _ = request.reply.try_send(result);
+                    if FIELD.load(Acquire) & 3 != UNKNOWN {
+                        continue;
+                    }
+                }
                 let stamp = FIELD.load(Acquire);
                 let hwnd = GetForegroundWindow();
                 let mut kind = UNKNOWN;
+                let mut chat_edit = false;
                 if let Ok(field) = client.GetFocusedElement() {
                     kind = match field.CurrentIsPassword() {
                         Ok(value) if value.as_bool() => PASSWORD,
                         Ok(_) => 0,
                         Err(_) => UNKNOWN,
                     };
+                    if kind == 0 && GAME_MODE.load(Acquire) == game::AUTO as usize {
+                        use windows::Win32::UI::Accessibility::{
+                            IUIAutomationValuePattern, UIA_EditControlTypeId, UIA_ValuePatternId,
+                        };
+                        let mut pid = 0;
+                        GetWindowThreadProcessId(hwnd, &mut pid);
+                        chat_edit = pid != 0
+                            && field.CurrentProcessId().ok() == Some(pid as i32)
+                            && field.CurrentHasKeyboardFocus().is_ok_and(|v| v.as_bool())
+                            && field.CurrentIsEnabled().is_ok_and(|v| v.as_bool())
+                            && field.CurrentControlType().ok() == Some(UIA_EditControlTypeId)
+                            && field
+                                .GetCurrentPatternAs::<IUIAutomationValuePattern>(
+                                    UIA_ValuePatternId,
+                                )
+                                .and_then(|v| v.CurrentIsReadOnly())
+                                .is_ok_and(|v| !v.as_bool());
+                    }
                     if kind == 0
                         && executable(hwnd).is_some_and(|name| browser(&name))
                         && [
@@ -212,6 +926,21 @@ fn observe(rx: mpsc::Receiver<()>) {
                     && FIELD
                         .compare_exchange(stamp, (stamp & !3) | kind, AcqRel, Acquire)
                         .is_ok();
+                if published && chat_edit && kind == 0 {
+                    GAME_EDIT.store(stamp & !3, Release);
+                }
+                if published && kind != UNKNOWN {
+                    if let Ok(mut slot) = CLASSIFIED.lock() {
+                        if slot
+                            .as_ref()
+                            .is_some_and(|(expected, _)| *expected == stamp)
+                        {
+                            if let Some((_, tx)) = slot.take() {
+                                let _ = tx.try_send(());
+                            }
+                        }
+                    }
+                }
                 delay = retry.after(kind, published);
             }
         }
@@ -219,6 +948,10 @@ fn observe(rx: mpsc::Receiver<()>) {
     }
 }
 fn reset(keep: bool) {
+    HANDOFF.set(None);
+    MISSED_START.set(None);
+    FIRST_FOCUS_KEY.set(false);
+    CARET_SOURCE.set(None);
     SELECT_ALL.set(None);
     SHIFT_TAP.set(None);
     EDIT_CARET.set(None);
@@ -243,10 +976,32 @@ unsafe extern "system" fn focus(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i3
         classify(active);
     }
     reset(same);
+    FIRST_FOCUS_KEY.set(true);
 }
 unsafe extern "system" fn click(code: i32, msg: usize, data: isize) -> isize {
     if code == 0 && matches!(msg as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        // Mouse-down can precede a focus change. A click in another
+        // control must not discard protection of the old selection.
+        if let Some(range) = PENDING_RANGE.get() {
+            let target = if data != 0 {
+                // WH_MOUSE_LL supplies an MSLLHOOKSTRUCT for HC_ACTION.
+                WindowFromPoint((*(data as *const MSLLHOOKSTRUCT)).pt)
+            } else {
+                focused_control(GetForegroundWindow()).unwrap_or(null_mut())
+            };
+            if Instant::now() >= range.expires
+                || target.is_null()
+                || target == range.field
+                || IsChild(range.field, target) != 0
+            {
+                PENDING_RANGE.set(None);
+            }
+        }
         reset(false);
+        if msg as u32 == WM_LBUTTONDOWN {
+            FIRST_FOCUS_KEY.set(true);
+            CARET_SOURCE.set(focused_control(GetForegroundWindow()));
+        }
     }
     CallNextHookEx(null_mut(), code, msg, data)
 }
@@ -278,9 +1033,13 @@ unsafe fn ctrl_shift(vk: u16, up: bool) -> bool {
     )
 }
 
-// Only a standard Edit control implements this message reliably. Never
-// request field text or wait for UI Automation on the hook thread.
+// Read the offsets separately from the bounded context. Never fetch the
+// entire field to find the selection.
 unsafe fn edit_selection(field: HWND) -> Option<(usize, usize)> {
+    read_selection(field, 4)
+}
+
+unsafe fn read_selection(field: HWND, timeout: u32) -> Option<(usize, usize)> {
     use windows_sys::Win32::UI::Controls::EM_GETSEL;
     // Use the full 32-bit output parameters. The packed return value
     // loses the selection in documents longer than 65,535 units.
@@ -291,7 +1050,7 @@ unsafe fn edit_selection(field: HWND) -> Option<(usize, usize)> {
         (&mut start as *mut u32) as usize,
         (&mut end as *mut u32) as isize,
         SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
-        4,
+        timeout,
         null_mut(),
     );
     (ok != 0 && start <= end && end != u32::MAX).then_some((start as usize, end as usize))
@@ -317,6 +1076,13 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         return false;
     }
     if event.flags & LLKHF_INJECTED != 0 {
+        HANDOFF.set(None);
+        MISSED_START.set(None);
+        // A foreign synthetic event invalidates the predicted caret, but
+        // does not prove that the range we selected was collapsed. Keep
+        // its owner and expiry until the next real key verifies the range.
+        EDIT_CARET.set(None);
+        CARET_SOURCE.set(None);
         SELECT_ALL.set(None);
         SHIFT_TAP.set(None);
         crate::tk_ctrl_shift(false, false, true);
@@ -324,6 +1090,64 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         return false;
     }
     let vk = event.vkCode as u16;
+    if up && GAME_MODE.load(Acquire) != 0 {
+        game::tk_game_event(0, vk as u8, 0, true, false, false);
+    }
+    // Classify before looking at macros. A first movement key must not
+    // inherit the preceding app's language or any pending Shift gesture.
+    let active = if up {
+        PREVIOUS.get()
+    } else {
+        GetForegroundWindow()
+    };
+    if !up && PREVIOUS.replace(active) != active {
+        classify(active);
+        reset(false);
+        FIRST_FOCUS_KEY.set(true);
+    }
+    if active.is_null() && !up {
+        return false;
+    }
+    let mode = GAME_MODE.load(Acquire) as u8;
+    if mode != 0 && !up {
+        let action = if (matches!(vk, VK_RETURN | VK_ESCAPE) || (vk == VK_T && mode == game::T))
+            && !down(VK_CONTROL)
+            && !down(VK_MENU)
+            && !down(VK_LWIN)
+            && !down(VK_RWIN)
+        {
+            match vk {
+                VK_RETURN => game::RETURN_KEY,
+                VK_ESCAPE => game::ESCAPE,
+                VK_T if !down(VK_SHIFT) => game::T_KEY,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        let edit = mode == game::AUTO && {
+            let stamp = FIELD.load(Acquire);
+            stamp & 3 == 0 && GAME_EDIT.load(Acquire) == stamp
+        };
+        let result = game::tk_game_event(mode, vk as u8, action, false, false, edit);
+        if result & game::CHANGED != 0 {
+            GAME_CHAT.set(result & game::IN_CHAT != 0);
+            configure_route(PREFS.get());
+            if action == game::RETURN_KEY
+                || action == game::ESCAPE
+                || (mode == game::T && action == game::T_KEY)
+            {
+                reset(false);
+                FIRST_FOCUS_KEY.set(GAME_CHAT.get());
+            } else {
+                SHIFT_TAP.set(None);
+                crate::tk_reset();
+            }
+        }
+        if result & game::COMPOSE == 0 {
+            return false;
+        }
+    }
     let selected_all = if up { None } else { SELECT_ALL.take() };
     let prefs = PREFS.get();
     let (_, hot, control, shift, option) = HOTKEYS[prefs.hot];
@@ -363,19 +1187,80 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if up && !tapped && hot != MODIFIERS_ONLY {
         return false;
     }
-    let active = GetForegroundWindow();
-    if PREVIOUS.replace(active) != active {
-        classify(active);
-        reset(false);
-    }
-    if active.is_null() {
-        return false;
-    }
     if hot == MODIFIERS_ONLY && ctrl_shift(vk, up) {
         PostMessageW(WINDOW.get(), TOGGLE, 0, 0);
     }
     if !tapped && (up || matches!(vk, VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_CAPITAL)) {
         return false;
+    }
+    // TSF belongs to the focused editor's thread, which may be different
+    // from that of the top-level window. Never wait for COM from the hook.
+    let field = focused_control(active);
+    let defer = !field.is_some_and(|field| hook_owns(field));
+    let changed = DEFERRED.replace(defer) != defer;
+    let recent = HANDOFF.take();
+    if changed {
+        // Invalidate composition, but retain the worker's classification of
+        // the same field. An actual focus change already invalidates FIELD.
+        MISSED_START.set(None);
+        EDIT_CARET.set(None);
+        CARET_SOURCE.set(None);
+        SHIFT_TAP.set(None);
+        crate::tk_reset();
+        FIRST_FOCUS_KEY.set(true);
+    }
+    let handoff = recent.filter(|&(prior, stamp, _, at)| {
+        changed
+            && !defer
+            && field == Some(prior)
+            && FIELD.load(Acquire) == stamp
+            && at.elapsed() < Duration::from_millis(400)
+    });
+    let mut caret_source = CARET_SOURCE.take().or(handoff.map(|token| token.0));
+    let first = FIRST_FOCUS_KEY.take();
+    let missed = MISSED_START.take();
+    if let Some(range) = PENDING_RANGE.get() {
+        // Navigation or an explicit selection belongs to the user.
+        if Instant::now() >= range.expires {
+            PENDING_RANGE.set(None);
+        } else if matches!(vk, VK_ESCAPE | VK_PRIOR..=VK_DOWN) || (vk == VK_A && down(VK_CONTROL)) {
+            if focused_control(active) == Some(range.field) {
+                PENDING_RANGE.set(None);
+            }
+        } else if !matches!(
+            vk,
+            VK_TAB
+                | VK_CONTROL
+                | VK_MENU
+                | VK_LCONTROL
+                | VK_RCONTROL
+                | VK_LMENU
+                | VK_RMENU
+                | VK_LWIN
+                | VK_RWIN
+        ) && focused_control(active) == Some(range.field)
+        {
+            PENDING_RANGE.set(None);
+            if !range.restore(4, true)
+                && read_selection(range.field, 4)
+                    .is_none_or(|selection| selection == (range.start, range.end))
+                && focused_control(active) == Some(range.field)
+                && GetForegroundWindow() == active
+            {
+                // Do not overwrite a selection made by tKey. Do not
+                // intercept shortcuts or an unrelated control's keys.
+                crate::tk_reset();
+                if !down(VK_CONTROL)
+                    && !down(VK_MENU)
+                    && !down(VK_LWIN)
+                    && !down(VK_RWIN)
+                    && matches!(vk, VK_BACK|VK_DELETE|VK_SPACE|VK_RETURN|VK_0..=VK_9|VK_A..=VK_Z|VK_NUMPAD0..=VK_DIVIDE|VK_OEM_1..=VK_OEM_3|VK_OEM_4..=VK_OEM_8|VK_OEM_102)
+                {
+                    PENDING_RANGE.set(Some(range));
+                    return true;
+                }
+            }
+        }
     }
     let expected = EDIT_CARET.take();
     let ctrl = down(VK_CONTROL);
@@ -392,6 +1277,34 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             PostMessageW(WINDOW.get(), TOGGLE, 0, 0);
         }
         return true;
+    }
+    // The hotkey and cleanup of a selection left by an earlier failed
+    // edit remain available, but do not plan a new edit on the other path.
+    if defer {
+        let stamp = FIELD.load(Acquire);
+        if let Some(field) = field.filter(|_| {
+            active != WINDOW.get()
+                && stamp & 3 == 0
+                && !BROWSER.get()
+                && matches!(vk, VK_A | VK_E | VK_I | VK_O | VK_U | VK_Y)
+                && !ctrl
+                && !alt
+                && !down(VK_SHIFT)
+                && !down(VK_LWIN)
+                && !down(VK_RWIN)
+                && GetKeyState(VK_CAPITAL as i32) & 1 == 0
+        }) {
+            let mut class = [0; 16];
+            let n = GetClassNameW(field, class.as_mut_ptr(), class.len() as i32);
+            if n == 4
+                && native_class(&class[..4])
+                && IsWindowUnicode(field) != 0
+                && GetWindowLongW(field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER) == 0
+            {
+                HANDOFF.set(Some((field, stamp, vk + 32, Instant::now())));
+            }
+        }
+        return false;
     }
     let extra = prefs.extended
         && !ctrl
@@ -412,6 +1325,13 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         || prefs.expand && prefs.english_macros && PAIRS.with_borrow(|pairs| !pairs.is_empty()))
     {
         crate::tk_reset();
+        return false;
+    }
+    if matches!(vk, VK_PRIOR..=VK_DOWN) && !alt && !down(VK_LWIN) && !down(VK_RWIN) {
+        crate::tk_reset();
+        if !down(VK_SHIFT) {
+            CARET_SOURCE.set(focused_control(active));
+        }
         return false;
     }
     if ctrl || alt || down(VK_LWIN) || down(VK_RWIN) {
@@ -466,11 +1386,49 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if vk == VK_SPACE && crate::tk_plain_space() {
         return false;
     }
-    let stamp = FIELD.load(Acquire);
+    // A mouse-down can precede the focus change. A new control must never
+    // inherit a correction request, but can start a new word once classified.
+    let target_before = if (first || caret_source.is_some()) && active != WINDOW.get() {
+        let Some(target) = focused_control(active) else {
+            crate::tk_reset();
+            return false;
+        };
+        if caret_source.is_some_and(|source| source != target) {
+            reset(false);
+            caret_source = None;
+        }
+        Some(target)
+    } else {
+        None
+    };
+    let mut stamp = FIELD.load(Acquire);
+    if stamp & 3 == UNKNOWN {
+        // Only a second letter still awaiting the very same classification
+        // gets more time. Never infer that a slow field is a normal one.
+        let follow_up = missed.is_some_and(|(field, prior, at)| {
+            prior == stamp
+                && at.elapsed() < Duration::from_millis(400)
+                && (VK_A..=VK_Z).contains(&vk)
+                && focused_control(active) == Some(field)
+        });
+        if target_before.is_some() || follow_up {
+            let budget = Duration::from_millis(if follow_up { 36 } else { 8 });
+            stamp = await_classification(stamp, budget);
+        }
+    }
     let kind = stamp & 3;
     if active != WINDOW.get() && (kind == PASSWORD || kind == UNKNOWN) {
         crate::tk_reset();
         if kind == UNKNOWN {
+            if let Some(field) = target_before {
+                if prefs.enabled
+                    && (VK_A..=VK_Z).contains(&vk)
+                    && !down(VK_SHIFT)
+                    && FIELD.load(Acquire) == stamp
+                {
+                    MISSED_START.set(Some((field, stamp, Instant::now())));
+                }
+            }
             if let Some(tx) = NOTIFY.get() {
                 let _ = tx.try_send(());
             }
@@ -484,17 +1442,37 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         crate::tk_reset();
         return false;
     }
+    if target_before
+        .is_some_and(|target| target != info.hwndFocus || active != GetForegroundWindow())
+    {
+        crate::tk_reset();
+        return false;
+    }
+    let native;
     let mut caret = None;
     let mut cleared = selected_all == Some(stamp);
     {
         let mut cls = [0; 64];
         let size = GetClassNameW(info.hwndFocus, cls.as_mut_ptr(), 64);
-        if size == 4 && cls[..4] == [69, 100, 105, 116] {
-            let field = info.hwndFocus;
-            if GetWindowLongW(field, GWL_STYLE) & ES_PASSWORD != 0 {
-                crate::tk_reset();
-                return false;
+        native = native_class(&cls[..size as usize]);
+        if native && GetWindowLongW(info.hwndFocus, GWL_STYLE) & ES_PASSWORD != 0 {
+            crate::tk_reset();
+            return false;
+        }
+        if native && kind == 0 && active != WINDOW.get() && (size != 4 || prefs.completion) {
+            // Track where a fresh word should end even in an editor
+            // with completion enabled. A selection is not a caret.
+            if let Some((start, end)) = edit_selection(info.hwndFocus) {
+                if start == end {
+                    caret = Some(start);
+                    if moved(info.hwndFocus, expected, start, end) {
+                        crate::tk_reset();
+                    }
+                }
             }
+        }
+        if native && size == 4 {
+            let field = info.hwndFocus;
             if !prefs.completion && kind != ADDRESS {
                 if let Some((start, end)) = edit_selection(field) {
                     // A real selection range is stronger evidence than Ctrl+A.
@@ -551,12 +1529,111 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     } else {
         text[0] as u32
     };
-    let Some(edit) = crate::INPUT.with_borrow_mut(|e| e.key(code, address, false)) else {
+    let correcting = caret_source == Some(info.hwndFocus)
+        && prefs.enabled
+        && kind == 0
+        && !address
+        && active != WINDOW.get()
+        && !special
+        && !tapped
+        && !enter
+        && !down(VK_SHIFT)
+        && crate::tk_caret_tone(code);
+    // A missed first character may be recovered only in a newly
+    // classified, ordinary, one-letter native field. Do not cache or
+    // replay the original key, or infer history in existing documents.
+    if !correcting
+        && native
+        && prefs.enabled
+        && kind == 0
+        && !address
+        && !special
+        && !tapped
+        && !enter
+        && active != WINDOW.get()
+        && !prefs.autocorrect
+        && !prefs.capitalize
+        && !prefs.expand
+        && missed.is_some_and(|(field, generation, time)| {
+            field == info.hwndFocus
+                && generation & !3 == stamp
+                && time.elapsed() < Duration::from_millis(400)
+        })
+        && IsWindowUnicode(info.hwndFocus) != 0
+        && edit_selection(info.hwndFocus) == Some((1, 1))
+    {
+        let field = info.hwndFocus;
+        let source = NativeRead::Prefix {
+            left: 1,
+            rich: false,
+        };
+        let until = Instant::now() + Duration::from_millis(8);
+        if let Some(one) = source.read(field, stamp, until) {
+            let unit = one.units[0];
+            if one.units[1] == 0
+                && unit <= 127
+                && (unit as u8).is_ascii_alphabetic()
+                && source.read(field, stamp, until) == Some(one)
+                && edit_selection(field) == Some((1, 1))
+                && FIELD.load(Acquire) == stamp
+                && GetForegroundWindow() == active
+                && focused_control(active) == Some(field)
+            {
+                crate::INPUT.with_borrow_mut(|e| {
+                    if e.key(unit as u32, false, false).is_some() {
+                        e.reset();
+                    }
+                });
+            }
+        }
+    }
+    let typed = if !correcting
+        && native
+        && prefs.enabled
+        && kind == 0
+        && !address
+        && active != WINDOW.get()
+        && IsWindowUnicode(info.hwndFocus) != 0
+    {
+        crate::INPUT.with_borrow(|e| e.replacement_source(code))
+    } else {
+        None
+    };
+    let mut confirm = None;
+    let result = if correcting {
+        let change = correction(info.hwndFocus, stamp, code, handoff.map(|token| token.2));
+        crate::tk_reset();
+        let Some((edit, position, check)) = change else {
+            return false;
+        };
+        confirm = check;
+        caret = position;
+        Some(edit)
+    } else {
+        crate::INPUT.with_borrow_mut(|e| e.key(code, address, false))
+    };
+    let Some(edit) = result else {
         if enter {
             reset(false);
         } else if tapped {
             EDIT_CARET.set(caret.map(|start| (info.hwndFocus, start)));
-        } else if !special && vk != VK_BACK {
+        } else if vk == VK_BACK {
+            // Backspace is executed by the control after this callback.
+            // Predict only a single unit in an uninterrupted composition.
+            // A selection, a different target, or a different resulting
+            // position on the next key invalidates the prediction.
+            let field = info.hwndFocus;
+            if native && kind == 0 && !address && prefs.enabled {
+                if let Some(pos) = caret.filter(|&pos| {
+                    pos > 0
+                        && expected == Some((field, pos))
+                        && FIELD.load(Acquire) == stamp
+                        && edit_selection(field) == Some((pos, pos))
+                }) {
+                    EDIT_CARET.set(Some((field, pos - 1)));
+                }
+            }
+        } else if !special {
             EDIT_CARET.set(caret.map(|start| (info.hwndFocus, start + 1)));
         }
         return special;
@@ -576,8 +1653,103 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if edit.count == 0 && edit.erase == 0 {
         return true;
     }
+    // A tone or shape change can race with an application completion.
+    // Compare with what we typed, including the unchanged part of the word.
+    if let Some((word, len)) =
+        typed.filter(|(_, len)| edit.erase > 0 && edit.erase == edit.count && edit.erase <= *len)
+    {
+        let field = info.hwndFocus;
+        let mut check = || -> Option<()> {
+            let (pos, end) = edit_selection(field)?;
+            if pos != end
+                || pos < len
+                || GetWindowLongW(field, GWL_STYLE) & (ES_READONLY | ES_PASSWORD | ES_NUMBER) != 0
+            {
+                return None;
+            }
+            let mut cls = [0; 32];
+            let rich = GetClassNameW(field, cls.as_mut_ptr(), 32) != 4;
+            let until = Instant::now() + Duration::from_millis(24);
+            let (source, context) = if pos <= CARET_BUFFER - 2 {
+                let source = NativeRead::Prefix { left: pos, rich };
+                (source, source.read(field, stamp, until)?)
+            } else {
+                let line = NativeRead::Line(pos);
+                let direct = if !rich && GetWindowLongW(field, GWL_STYLE) & ES_MULTILINE != 0 {
+                    line.read(field, stamp, until)
+                } else {
+                    None
+                };
+                if let Some(context) = direct {
+                    (line, context)
+                } else {
+                    // No unbounded WM_GETTEXT for a late caret. Keep the
+                    // initial probe short on the ordinary typing path.
+                    let probe = until.min(Instant::now() + Duration::from_millis(5));
+                    let Some(context) = request_context(field, stamp, true, 0, probe) else {
+                        // Do not send global Backspaces for an unreadable
+                        // native field. Only address an uninterrupted word
+                        // typed here, with the exact predicted caret and
+                        // evidence of an undoable edit in the same control.
+                        if expected != Some((field, pos))
+                            || FIELD.load(Acquire) != stamp
+                            || edit_selection(field) != Some((pos, pos))
+                            || GetWindowLongW(field, GWL_STYLE)
+                                & (ES_READONLY | ES_PASSWORD | ES_NUMBER)
+                                != 0
+                        {
+                            return None;
+                        }
+                        let length = edited_length(field, until)?;
+                        if length < pos {
+                            return None;
+                        }
+                        caret = Some(pos);
+                        confirm = Some((Evidence::Typing { length }, until));
+                        return Some(());
+                    };
+                    if context.left != CARET_BUFFER - 2 {
+                        return None;
+                    }
+                    (NativeRead::Automation, context)
+                }
+            };
+            if context.left < len || context.units[context.left - len..context.left] != word[..len]
+            {
+                return None;
+            }
+            caret = Some(pos);
+            confirm = Some((Evidence::Snapshot(source, context), until));
+            Some(())
+        };
+        if check().is_none() {
+            EDIT_CARET.set(None);
+            crate::tk_reset();
+            return false;
+        }
+    }
+    if let (Some(pending), Some(pos)) = (confirm, caret) {
+        let applied = replace_native(
+            active,
+            info.hwndFocus,
+            stamp,
+            pos,
+            pending,
+            &edit.units[..edit.count],
+        );
+        if !applied {
+            EDIT_CARET.set(None);
+            crate::tk_reset();
+        }
+        return applied;
+    }
     let mut units = [0; 2 * crate::CAPACITY + 2];
-    let n = crate::sequence(address || prefs.completion, edit.erase, &edit.units[..edit.count], &mut units);
+    let n = crate::sequence(
+        address || (prefs.completion && !correcting),
+        edit.erase,
+        &edit.units[..edit.count],
+        &mut units,
+    );
     let mut batch: [INPUT; 4 * crate::CAPACITY + 4] = zeroed();
     for (i, &unit) in units[..n].iter().enumerate() {
         for release in 0..2 {
@@ -600,6 +1772,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if active != GetForegroundWindow()
         || GetGUIThreadInfo(thread, &mut info) == 0
         || info.hwndFocus != target
+        || !hook_owns(target)
         || FIELD.load(Acquire) != stamp
     {
         crate::tk_reset();

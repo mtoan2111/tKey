@@ -975,7 +975,7 @@ unsafe fn paint(dc: HDC) {
                     346,
                     806,
                     20,
-                    "Mọi ứng dụng đang theo tKey. Thêm ứng dụng để đặt Việt hay Anh riêng.",
+                    "Thêm ứng dụng để chọn Việt, Anh hoặc Game Mode.",
                     13,
                     c.muted,
                 );
@@ -985,7 +985,7 @@ unsafe fn paint(dc: HDC) {
                 652,
                 800,
                 18,
-                "Ứng dụng khác theo tKey. Lựa chọn áp dụng khi chuyển vào; phím tắt vẫn đổi được tạm thời.",
+                "Game Auto nhận ô nhập. Game Enter hoặc T mở chat bằng phím tương ứng. Enter hoặc Esc đóng chat.",
                 9,
                 c.muted,
             );

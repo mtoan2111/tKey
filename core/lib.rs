@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+pub mod game;
+#[cfg(any(windows, target_os = "macos"))]
+#[allow(dead_code)] // Source is compiled separately in the two native targets.
+mod route;
 #[cfg(any(windows, test))]
 #[path = "../windows/admin_policy.rs"]
 mod admin_policy;
@@ -134,6 +138,35 @@ pub unsafe extern "C" fn tk_key(
         edit.count as i32
     }
 }
+/// Check before asking the editor for any text.
+#[no_mangle]
+pub extern "C" fn tk_caret_tone(code: u32) -> bool {
+    INPUT.with_borrow(|e| e.caret_tone(code).is_some())
+}
+
+/// # Safety
+/// left contains len UTF-16 units before the insertion point, right is
+/// the following unit or zero at EOF. out has room for TK_CARET_BUFFER
+/// units. Returns the equal erase and replacement length, or zero.
+#[no_mangle]
+pub unsafe extern "C" fn tk_reaccent(
+    code: u32,
+    left: *const u16,
+    len: usize,
+    right: u16,
+    out: *mut u16,
+) -> i32 {
+    if left.is_null() || out.is_null() || len == 0 || len > engine::CARET_BUFFER - 2 {
+        return 0;
+    }
+    let units = std::slice::from_raw_parts(left, len);
+    let Some(edit) = INPUT.with_borrow(|e| e.reaccent(code, units, right)) else {
+        return 0;
+    };
+    ptr::copy_nonoverlapping(edit.units.as_ptr(), out, edit.count);
+    edit.count as i32
+}
+
 pub fn address_label(name: &str) -> bool {
     let name = name.to_lowercase();
     matches!(name.as_str(), "url" | "address" | "địa chỉ")
@@ -382,4 +415,36 @@ pub unsafe extern "C" fn tk_sound(vi: bool, len: *mut usize) -> *const u8 {
     let bytes = &SOUNDS[vi as usize];
     *len = bytes.len();
     bytes.as_ptr()
+}
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    static ROUTER: RefCell<Option<route::Router>> = const { RefCell::new(None) };
+}
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn tk_route_configure(method: usize, compatible: bool, ready: bool) {
+    ROUTER.with_borrow_mut(|r| {
+        if ready {
+            r.get_or_insert_with(route::Router::default)
+                .configure(method, compatible);
+        } else {
+            *r = None;
+        }
+    });
+}
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn tk_hook_owns_input() -> bool {
+    ROUTER.with_borrow(|r| r.as_ref().is_some_and(|r| r.hook(0)))
+}
+
+// The local sample editor also works without Accessibility permission.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn tk_local_owns_input() -> bool {
+    ROUTER.with_borrow(|r| {
+        r.as_ref()
+            .map_or_else(route::no_active_source, |r| r.hook(0))
+    })
 }

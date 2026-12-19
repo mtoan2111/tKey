@@ -1,0 +1,37 @@
+# tKey · Lịch sử kiểm thử đến E10 R3
+
+[Hướng dẫn kiểm tra R3](e10-r3.md) · [TSF và InputMethodKit](native-input.md)
+
+Tài liệu này tóm lược kết quả qua các vòng thử để tái kiểm tra trên Windows và macOS. Mỗi kết quả chỉ áp dụng cho bản, cách phát phím và môi trường ghi trong mục đó. R3 dựa trên mốc phát hành 0.3.8 (`c6a77bb`). Các bản thử sau mốc này vẫn có thể hiển thị 0.3.8. Nhận diện bản bằng commit và đường dẫn tiến trình.
+
+## Những tình huống cần giữ khi kiểm tra hồi quy
+
+| Mốc | Phát hiện và mẫu cần kiểm tra lại |
+|---|---|
+| Phase 1–20, trước 0.3.8 | Telex kết hợp Tự khôi phục với chữ số có thể làm sai phần chữ bên trái. Thử giữ tiền tố `abc ` rồi gõ `user1 `, `wow3 `, xóa và gõ tiếp. Kiểm tra chuyển văn bản VIQR với “Bạn là ai?”, đường dẫn có dấu gạch chéo ngược và ký tự ngoài bảng TCVN3/VNI. Kiểm tra giới hạn từ gõ tắt theo chiều dài sau mã hóa, gồm 85 và 86 chữ ắ ở VIQR. |
+| Phase 21–30 | Gõ dài, xóa, nhấp chuột, kéo chọn và di chuyển bằng bàn phím. Thông báo đổi ô có thể tới sau phím đầu. Phân biệt trạng thái trong lõi với nội dung và vùng chọn của ứng dụng. |
+| 0.3.7 đến 0.3.8 | Kiểm tra khôi phục từ sau Backspace, gõ tắt bằng Space, Enter hoặc Shift riêng và đổi ứng dụng. Enter dùng để mở chat không được kích hoạt thay từ trước đó. Không thử với dữ liệu bí mật. |
+| Phase 31–40, F2 | Khi Windows bận 35 ms sau khi chọn chữ a, bản F2 cho `vx` 20/20 lần. Không suy ra mọi lỗi mất dấu đều do khởi động lại hoặc hai hook cùng chạy. |
+| C3 đến D5, Phase 41–50 | Sửa dấu tại con trỏ dùng vùng đệm 16 đơn vị UTF-16. Sau click, D5 đạt 48/48 ca phím đến ngay trên Windows so với 24/48 ở C3. Khi đổi giữa hai ô giống nhau, số lần sửa nhầm ở phép thử Windows giảm từ 40/40 xuống 0/40. |
+| D5 đến E4, Phase 51–55 | Khi ứng dụng chen b giữa hai thao tác, trên ô ngắn Wine, D5 ra `vaã` 96/96 lần, E4 ra `vãb` 96/96. Thay vùng trực tiếp tránh được một số lỗi. Các ứng dụng chỉ nhận xóa và chèn riêng vẫn có rủi ro. |
+| E7 đến E8f | Trên Wine với dòng dài, gõ `vabk`, Backspace hai lần rồi `x`. E7 giữ `vax` 48/48, E8 ra `vã` 48/48. Kiểm tra cả việc bỏ chọn khi đổi ô trong lúc sửa. E8f đã thử trong cửa sổ riêng, chưa đủ chứng cứ cho bộ gõ hệ thống ở mọi ứng dụng. |
+| E9 | Bổ sung dịch vụ văn bản TSF trên Windows và InputMethodKit trên macOS dùng chung lõi. Cần phân biệt build, đăng ký, bật, chọn và thực sự xử lý phím. |
+| E10 | Khay điều phối với nguồn nhập gốc để tránh xử lý một phím hai lần. Trên Edge Windows 10, gõ vật lý ra `vã` 5/5. Computer Use giữ chữ thô. Cần đối chứng cùng ô, cùng trạng thái nguồn nhập. |
+
+## E10 R1 trên hai máy thật
+
+- Windows 10 build 19045 gặp lỗi TSF `RegisterProfile` với HRESULT `0x80004005`. Hoàn tác trả 0. Chưa chứng minh nguyên nhân là thiếu quyền.
+- macOS 15.7.7 đăng ký IMK thành công nhưng chưa bật hoặc chọn được nguồn nhập. ABC vẫn đang được chọn. Trong trình duyệt tích hợp, gõ tay `as ees vax chaof banj vieetj` từng cho `s s vx chf bj vij`. Khi chuyển sang tiếng Anh, `vax` được giữ nguyên.
+- Mỗi máy có 20 lượt Computer Use giữ `vax`. Không dùng số này để đánh giá TSF hoặc IMK khi chưa chứng minh nguồn nhập đó đang xử lý phím.
+
+## E10 R2
+
+- Windows kiểm tra thêm hậu tố và trạng thái con trỏ, giữ cơ chế bỏ qua phím chèn. Với ô Edit trên Wine, 100/100 lượt có cờ LLKHF_INJECTED giữ `vax`, 100/100 lượt không cờ ra `vã`. Cờ này được đặt trong mô hình. Chưa đo nó trên sự kiện Computer Use thật.
+- Trên Wine, bốn lượt đăng ký TSF trả `0x80004001`. Mã này khác R1 trên Windows. Không dùng nó làm bằng chứng R1 đã được sửa. Không tự nâng quyền để thử đăng ký toàn máy.
+- macOS ưu tiên thay vùng văn bản qua AX ở ô phù hợp. Bản trung gian dùng sai chiều dài vùng cũ khi thay bằng kết quả dài hơn, ví dụ `oooc` thành `ôoc`. Tách hai độ dài đưa 216 sai khác Telex về 0 trên 36.888 mẫu Telex và VNI.
+- Nếu ứng dụng tự đổi nội dung bên trong lần ghi cuối, mô hình AX vẫn từng ra `viã`. Tránh ghi lặp. Đây là ca riêng cần theo dõi cùng với `vaã`, `vx` và `vax`.
+- Tại thời điểm bàn giao R3, chưa nhận được kết quả R2 từ hai phiên Desktop. Không mang số liệu máy thật của R1 sang R2.
+
+## Vì sao có Game Mode
+
+Telex đổi `w` thành `ư`. Simple Telex giữ `w` nhưng vẫn đổi `aw`, `as`, `dd`. Khi người dùng muốn điều khiển nhân vật, các chuyển đổi đó có thể lấy mất phím. Không có bằng chứng rằng game toàn màn hình luôn công bố ô chat cho hệ điều hành. R3 cho phép chọn cách nhận diện theo từng ứng dụng. Kiểm tra phím điều khiển và khả năng gõ vào chat độc lập.

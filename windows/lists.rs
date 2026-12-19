@@ -43,18 +43,21 @@ unsafe fn setup_list(id: usize, bounds: RECT) {
     SetWindowSubclass(list, Some(list_proc), id, 0);
 }
 
-// The three modes an application can be given, as drawn on its row.
-const APP_MODES: [(Option<bool>, &str); 3] = [
-    (Some(true), "Tiếng Việt"),
-    (Some(false), "Tiếng Anh"),
-    (None, "Theo tKey"),
+const APP_MODES: [(AppMode, &str); 6] = [
+    (AppMode::Language(true), "Tiếng Việt"),
+    (AppMode::Language(false), "Tiếng Anh"),
+    (AppMode::Follow, "Theo tKey"),
+    (AppMode::Game(crate::game::AUTO), "Game Auto"),
+    (AppMode::Game(crate::game::ENTER), "Game Enter"),
+    (AppMode::Game(crate::game::T), "Game T"),
 ];
-const CHOICE_WIDTH: i32 = 88;
+const CHOICE_WIDTH: i32 = 85;
+const TRACK: i32 = APP_MODES.len() as i32 * CHOICE_WIDTH;
 // The × after the choices, and the space before it.
 const REMOVE_SIZE: i32 = 30;
 const REMOVE_GAP: i32 = 10;
 
-fn mode_name(mode: Option<bool>) -> &'static str {
+fn mode_name(mode: AppMode) -> &'static str {
     APP_MODES
         .iter()
         .find(|choice| choice.0 == mode)
@@ -62,7 +65,7 @@ fn mode_name(mode: Option<bool>) -> &'static str {
 }
 // Where the choices start, in logical pixels from the left of a row.
 fn choices_left(width: i32) -> i32 {
-    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - REMOVE_SIZE - REMOVE_GAP - 3 * CHOICE_WIDTH
+    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - REMOVE_SIZE - REMOVE_GAP - TRACK
 }
 enum Hit {
     Choice(usize),
@@ -79,9 +82,9 @@ unsafe fn row_hit(list: HWND, x: i32, y: i32) -> Option<(usize, Hit)> {
     if along < 0 || y < 0 || index >= count {
         return None;
     }
-    let remove = px(3 * CHOICE_WIDTH + REMOVE_GAP);
-    let hit = if along < px(3 * CHOICE_WIDTH) {
-        Hit::Choice((along / px(CHOICE_WIDTH).max(1)).min(2) as usize)
+    let remove = px(TRACK + REMOVE_GAP);
+    let hit = if along < px(TRACK) {
+        Hit::Choice((along / px(CHOICE_WIDTH).max(1)).min(APP_MODES.len() as i32 - 1) as usize)
     } else if (remove..remove + px(REMOVE_SIZE)).contains(&along) {
         Hit::Remove
     } else {
@@ -92,13 +95,17 @@ unsafe fn row_hit(list: HWND, x: i32, y: i32) -> Option<(usize, Hit)> {
 // The choice of the selected row, moved by `step` from where it stands.
 unsafe fn step_choice(list: HWND, step: usize) {
     let selected = SendMessageW(list, LB_GETCURSEL, 0, 0);
-    let Some(mode) = PRESETS.with_borrow(|apps| apps.values().nth(selected.max(0) as usize).copied())
+    let Some(mode) =
+        PRESETS.with_borrow(|apps| apps.values().nth(selected.max(0) as usize).copied())
     else {
         return;
     };
     if selected >= 0 {
         let at = APP_MODES.iter().position(|c| c.0 == mode).unwrap_or(2);
-        set_preset(selected as usize, APP_MODES[(at + step) % 3].0);
+        set_preset(
+            selected as usize,
+            APP_MODES[(at + step) % APP_MODES.len()].0,
+        );
     }
 }
 
@@ -217,7 +224,14 @@ unsafe extern "system" fn list_proc(
             return 0;
         }
         WM_KEYDOWN if id == APP_LIST && matches!(wp as u16, VK_SPACE | VK_RIGHT | VK_LEFT) => {
-            step_choice(hwnd, if wp as u16 == VK_LEFT { 2 } else { 1 });
+            step_choice(
+                hwnd,
+                if wp as u16 == VK_LEFT {
+                    APP_MODES.len() - 1
+                } else {
+                    1
+                },
+            );
             return 0;
         }
         // Space changes the mode; it does not start a name to look for.
@@ -357,10 +371,9 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
         let (file, mode) = text.rsplit_once('·').unwrap_or((&text, ""));
         let (file, mode) = (file.trim(), mode.trim());
         let left_edge = choices_left(width);
-        let (track, size) = (3 * CHOICE_WIDTH, (px(3 * CHOICE_WIDTH), px(30)));
+        let (track, size) = (TRACK, (px(TRACK), px(30)));
         let origin = (left + px(left_edge), top + px(11));
-        let mut choices =
-            with_backdrop(|whole| whole.crop(origin.0, origin.1, size.0, size.1));
+        let mut choices = with_backdrop(|whole| whole.crop(origin.0, origin.1, size.0, size.1));
         if selected {
             choices.fill(body, g.soft.0, g.soft.1);
         }
@@ -391,7 +404,7 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
                 DT_CENTER,
             );
         }
-        let cross = left_edge + 3 * CHOICE_WIDTH + REMOVE_GAP;
+        let cross = left_edge + TRACK + REMOVE_GAP;
         write(
             cross,
             11,
