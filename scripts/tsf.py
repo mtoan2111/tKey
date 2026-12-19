@@ -87,6 +87,63 @@ else:
     run(objcopy,'--remove-section=.drectve',original,private)
     run(*args_link,private,'-o',dll)
     probe.unlink()
+
+def verify(path):
+    """Check the linked DLL before it is handed out: architecture, exactly the
+    exports in service.def, the dependent DLL search restriction and size."""
+    import struct
+    data = Path(path).read_bytes()
+    def fail(message):
+        raise SystemExit(f'{path}: {message}')
+    if len(data) > 2 * 1024 * 1024:
+        fail(f'unexpected size {len(data)} bytes')
+    if data[:2] != b'MZ':
+        fail('not a PE file')
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    if data[pe:pe + 4] != b'PE\0\0':
+        fail('missing PE signature')
+    machine, sections, _, _, _, optional_size, characteristics = struct.unpack_from('<HHIIIHH', data, pe + 4)
+    expected = {'x64': 0x8664, 'x86': 0x14c, 'arm64': 0xaa64}[args.arch]
+    if machine != expected:
+        fail(f'machine 0x{machine:x}, expected 0x{expected:x}')
+    if not characteristics & 0x2000:
+        fail('not a DLL')
+    optional = pe + 24
+    plus = struct.unpack_from('<H', data, optional)[0] == 0x20b
+    directories = optional + (112 if plus else 96)
+    table = []
+    for i in range(sections):
+        name, vsize, va, rsize, raw = struct.unpack_from('<8sIIII', data, optional + optional_size + i * 40)
+        table.append((va, max(vsize, rsize), raw))
+    def offset(rva):
+        for va, size, raw in table:
+            if va <= rva < va + size:
+                return raw + rva - va
+        fail(f'RVA 0x{rva:x} outside sections')
+    def cstring(rva):
+        start = offset(rva)
+        return data[start:data.index(b'\0', start)].decode('ascii')
+    export_rva, export_size = struct.unpack_from('<II', data, directories)
+    if not export_rva:
+        fail('no export table')
+    export = offset(export_rva)
+    functions, names, _, name_table = struct.unpack_from('<IIII', data, export + 20)
+    exported = {cstring(struct.unpack_from('<I', data, offset(name_table) + 4 * i)[0]) for i in range(names)}
+    declared = set(re.findall(r'^\s+(\w+)', Path(exports).read_text(), re.M))
+    if exported != declared or functions != len(declared):
+        fail(f'exports {sorted(exported)} ({functions} functions), expected {sorted(declared)}')
+    load_rva, load_size = struct.unpack_from('<II', data, directories + 8 * 10)
+    if not load_rva:
+        fail('no load configuration, DependentLoadFlags missing')
+    config = offset(load_rva)
+    field = 0x4e if plus else 0x36
+    if struct.unpack_from('<I', data, config)[0] < field + 2:
+        fail('load configuration too small for DependentLoadFlags')
+    flags = struct.unpack_from('<H', data, config + field)[0]
+    if flags & 0x800 == 0:
+        fail(f'DependentLoadFlags 0x{flags:x} does not restrict to System32')
+
+verify(dll)
 for path in ('LICENSE','NOTICE.md','x-unikey-1.0.4/COPYING','x-unikey-1.0.4/AUTHORS'):
     shutil.copy(path,folder)
 print(dll)

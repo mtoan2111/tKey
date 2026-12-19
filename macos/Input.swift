@@ -812,8 +812,19 @@ final class Input {
     let count: Int
     let expires: TimeInterval
     var lateUntil: TimeInterval = 0
+    // Text before the caret when the delayed selection was requested.
+    var original: [UInt16] = []
+    // Printable keys typed while the delayed selection may still arrive.
+    // Inserted once, in order, after the field is verified again.
+    var lateUnits: [UInt16] = []
   }
   private var pendingRange: PendingRange?
+
+  private enum LateKey {
+    case printable(UInt16)
+    case delete
+    case other
+  }
 
   private func restoreRange(
     _ range: PendingRange, generation: Int, onMatch: () -> Void
@@ -839,7 +850,7 @@ final class Input {
 
   // Run before forwarding the next ordinary key, including Space. No
   // additional AX queries on the normal path. Never focus the old field.
-  private func protectSelection(onLate: () -> Void = {}) -> Bool {
+  private func protectSelection(onLate: () -> LateKey = { .other }) -> Bool {
     guard let range = pendingRange else { return false }
     let now = ProcessInfo.processInfo.systemUptime
     // Make a final verified recovery attempt on the first key after expiry.
@@ -862,9 +873,44 @@ final class Input {
             return false
           }
         }
-        pendingRange = range
+        var held = range
+        switch onLate() {
+        case .printable(let unit):
+          // Beyond the small queue the key is still withheld: forwarding
+          // it could replace the vowel if the selection arrives now.
+          if held.lateUnits.count < 8 { held.lateUnits.append(unit) }
+          // Keep accepting while keys are still held, so a check that has
+          // not finished cannot drop them. Never past the guard itself.
+          held.lateUntil = min(range.expires, max(held.lateUntil, now + 0.15))
+        case .delete:
+          if held.lateUnits.isEmpty {
+            // With a one-unit range, Backspace removes the same vowel
+            // whether or not the selection lands. Wider ranges stay guarded.
+            if range.count == 1 {
+              pendingRange = held
+              return false
+            }
+          } else {
+            held.lateUnits.removeLast()
+          }
+        case .other:
+          // Enter or another command with nothing held belongs to the app,
+          // but only in a single-line field where it cannot replace text.
+          if held.lateUnits.isEmpty,
+            budget.attribute(field, "AXRole") as? String == "AXTextField" {
+            pendingRange = held
+            return false
+          }
+          // Never let a command overtake characters that are still held.
+        }
+        pendingRange = held
         reset()
-        onLate()
+        if !held.lateUnits.isEmpty {
+          let generation = keyGeneration
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self] in
+            self?.finishLateKey(generation: generation)
+          }
+        }
         return true
       }
       return false
@@ -884,8 +930,8 @@ final class Input {
   // caret. Defer only that character, never a key command or the tone edit.
   // Allow a key accepted near the 150 ms cutoff to finish its three checks.
   // Do not replay input into another app, another selection or a later edit.
-  private func finishLateKey(_ unit: UInt16, generation: Int, attempt: Int = 0) {
-    guard let range = pendingRange, range.lateUntil > 0,
+  private func finishLateKey(generation: Int, attempt: Int = 0) {
+    guard let range = pendingRange, range.lateUntil > 0, !range.lateUnits.isEmpty,
       generation == keyGeneration, enabled, !IsSecureEventInputEnabled(),
       tk_hook_owns_input(), ProcessInfo.processInfo.systemUptime < range.lateUntil + 0.080
     else { return }
@@ -904,9 +950,26 @@ final class Input {
       // No positive evidence that the delayed selection arrived.
       if attempt < 2 {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.016 : 0.040)) { [weak self] in
-          self?.finishLateKey(unit, generation: generation, attempt: attempt + 1)
+          self?.finishLateKey(generation: generation, attempt: attempt + 1)
         }
+        return
       }
+      // The caret-only cancellation can land behind the selection, which
+      // leaves the original caret. On the last check, insert the held keys
+      // only if the text before the caret is still exactly the original.
+      guard !range.original.isEmpty, current(),
+        units(before: end, count: range.count, in: field, budget) == range.original,
+        current(), case .position(end, 0) = caret(field, budget), budget.canWait(0),
+        generation == keyGeneration, tk_hook_owns_input(), !IsSecureEventInputEnabled()
+      else { return }
+      // Keep guarding the vowel: the delayed selection may still land.
+      // The insertion is after the range, so its offsets stay valid.
+      var kept = range
+      kept.lateUnits = []
+      kept.lateUntil = 0
+      pendingRange = kept
+      _ = AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString,
+        String(decoding: range.lateUnits, as: UTF16.self) as CFString)
       return
     }
     var matched = false
@@ -918,7 +981,7 @@ final class Input {
     else { return }
     pendingRange = nil
     _ = AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString,
-      String(decoding: [unit], as: UTF16.self) as CFString)
+      String(decoding: range.lateUnits, as: UTF16.self) as CFString)
   }
 
   // Setting the selected text is one edit addressed to one accessible
@@ -990,6 +1053,8 @@ final class Input {
           var insertion = CFRange(location: pos, length: 0)
           if let point = AXValueCreate(.cfRange, &insertion) {
             _ = AXUIElementSetAttributeValue(field, rangeKey, point)
+            // Only a sent cancellation explains an unchanged caret later.
+            range.original = original
           }
         }
         range.lateUntil = ProcessInfo.processInfo.systemUptime + 0.15
@@ -1239,17 +1304,15 @@ final class Input {
         pendingRange = nil
       } else if enabled && code != kVK_Tab
         && modifiers.subtracting(.maskShift).isEmpty && protectSelection(onLate: {
+          if code == kVK_Delete { return .delete }
           guard !deferInput, !event.flags.contains(.maskSecondaryFn),
-            event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
+            event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return .other }
           var unit: UniChar = 0
           var length = 0
           event.keyboardGetUnicodeString(
             maxStringLength: 1, actualStringLength: &length, unicodeString: &unit)
-          guard length == 1, (32...126).contains(unit) else { return }
-          let generation = self.keyGeneration
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, unit] in
-            self?.finishLateKey(unit, generation: generation)
-          }
+          guard length == 1, (32...126).contains(unit) else { return .other }
+          return .printable(unit)
         }) {
         return true
       }

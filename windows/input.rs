@@ -51,7 +51,7 @@ thread_local! {
     // permits a single bounded re-read on the very next key.
     static MISSED_START: Cell<Option<(HWND,usize,Instant)>> = const { Cell::new(None) };
     static PENDING_RANGE: Cell<Option<PendingRange>> = const { Cell::new(None) };
-    static DEFERRED_CHAR: Cell<Option<(usize, u16, bool)>> = const { Cell::new(None) };
+    static DEFERRED_CHAR: Cell<Option<Deferred>> = const { Cell::new(None) };
     static FIRST_FOCUS_KEY: Cell<bool> = const { Cell::new(false) };
     static CARET_SOURCE: Cell<Option<HWND>> = const { Cell::new(None) };
     static EDIT_CARET:Cell<Option<(HWND, usize)>>=const {Cell::new(None)};
@@ -537,6 +537,20 @@ unsafe fn edited_length(field: HWND, until: Instant) -> Option<usize> {
     get(WM_GETTEXTLENGTH)
 }
 
+// Printable keys typed while a delayed selection may still be applied.
+// Kept in order and inserted once as a single edit, never replayed as keys.
+#[derive(Clone, Copy)]
+struct Deferred {
+    stamp: usize,
+    units: [u16; DEFERRED_LIMIT],
+    len: usize,
+    collapsed: bool,
+}
+const DEFERRED_LIMIT: usize = 8;
+// After the 2 s key guard, keep verifying and collapsing our exact range
+// while the editor stays unresponsive. Offsets are never reused after this.
+const PENDING_GRACE: Duration = Duration::from_secs(4);
+
 // A delayed selection can outlive the hook call. Retain the owner and
 // offsets only. Never change focus, send text or reissue an edit here.
 #[derive(Clone, Copy)]
@@ -567,9 +581,9 @@ impl PendingRange {
         use windows_sys::Win32::UI::Controls::EM_SETSEL;
         let field = self.field;
         let valid = || {
-            // Allow one second of grace for a final cleanup, never reuse
-            // offsets from an editor left idle indefinitely.
-            Instant::now() < self.expires + Duration::from_secs(1)
+            // Allow a bounded grace for cleanup, never reuse offsets
+            // from an editor left idle indefinitely.
+            Instant::now() < self.expires + PENDING_GRACE
                 && self.owner.0 != 0
                 && self.owner.1 != 0
                 && !self.owner.2.is_null()
@@ -606,18 +620,23 @@ impl PendingRange {
     }
 }
 
-// Defer at most one printable character while the host is unresponsive.
+// Defer a few printable characters while the host is unresponsive.
 // Never retain a command, replay the tone edit or send input to another field.
-unsafe fn defer_printable(range: PendingRange, event: &KBDLLHOOKSTRUCT) {
+unsafe fn defer_printable(range: PendingRange, event: &KBDLLHOOKSTRUCT) -> bool {
     let stamp = FIELD.load(Acquire);
-    if stamp & 3 != 0
+    let mut held = match DEFERRED_CHAR.get() {
+        Some(held) if held.stamp == stamp => held,
+        _ => Deferred { stamp, units: [0; DEFERRED_LIMIT], len: 0, collapsed: false },
+    };
+    if held.len >= DEFERRED_LIMIT
+        || stamp & 3 != 0
         || WINDOW.get().is_null()
         || !hook_owns(range.field)
         || control_owner(range.field) != range.owner
         || !PREFS.get().enabled
         || GetWindowLongW(range.field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER) != 0
     {
-        return;
+        return false;
     }
     let mut state = [0; 256];
     state[VK_SHIFT as usize] = if down(VK_SHIFT) { 128 } else { 0 };
@@ -635,25 +654,76 @@ unsafe fn defer_printable(range: PendingRange, event: &KBDLLHOOKSTRUCT) {
         && (32..=126).contains(&text[0])
         && SetTimer(WINDOW.get(), RECOVER_EDIT, 64, None) != 0
     {
-        DEFERRED_CHAR.set(Some((stamp, text[0], false)));
+        held.units[held.len] = text[0];
+        held.len += 1;
+        DEFERRED_CHAR.set(Some(held));
+        return true;
+    }
+    false
+}
+
+// Watch an unconfirmed selection even when no key is held, so a stalled
+// editor that recovers later does not keep our range selected.
+unsafe fn watch_pending() {
+    if !WINDOW.get().is_null() {
+        SetTimer(WINDOW.get(), RECOVER_EDIT, 64, None);
     }
 }
 
+// Insert held characters once, only at the collapsed end of our range in the
+// same control, focus generation and owner. Returns whether it was sent.
+unsafe fn insert_deferred(range: PendingRange, held: Deferred, bounds: Option<(usize, usize)>) -> bool {
+    use windows_sys::Win32::UI::Controls::EM_REPLACESEL;
+    let field = range.field;
+    if held.len == 0
+        || bounds != Some((range.end, range.end))
+        || Instant::now() >= range.expires + PENDING_GRACE
+        || FIELD.load(Acquire) != held.stamp
+        || !PREFS.get().enabled
+        || GetForegroundWindow() != range.owner.2
+        || focused_control(range.owner.2) != Some(field)
+        || control_owner(field) != range.owner
+        || !hook_owns(field)
+        || GetWindowLongW(field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER) != 0
+    {
+        return false;
+    }
+    let mut text = [0u16; DEFERRED_LIMIT + 1];
+    text[..held.len].copy_from_slice(&held.units[..held.len]);
+    // One undoable insertion. Never replay even on timeout.
+    bounded_message(
+        field,
+        EM_REPLACESEL,
+        1,
+        text.as_ptr() as isize,
+        SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+        12,
+        null_mut(),
+    );
+    true
+}
+
 pub(super) unsafe fn recover_edit() {
-    use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+    use windows_sys::Win32::UI::Controls::EM_SETSEL;
     let hwnd = WINDOW.get();
-    let Some((stamp, unit, mut collapsed)) = DEFERRED_CHAR.take() else {
+    let Some(range) = PENDING_RANGE.get() else {
+        DEFERRED_CHAR.set(None);
         KillTimer(hwnd, RECOVER_EDIT);
         return;
     };
-    let Some(range) = PENDING_RANGE.get() else {
-        KillTimer(hwnd, RECOVER_EDIT);
+    let Some(mut held) = DEFERRED_CHAR.take() else {
+        // Nothing held: collapse only our exact range once the editor
+        // answers. Unknown keeps polling until the grace period ends.
+        if Instant::now() >= range.expires + PENDING_GRACE || range.restore(4, false) {
+            PENDING_RANGE.set(None);
+            KillTimer(hwnd, RECOVER_EDIT);
+        }
         return;
     };
     let field = range.field;
     let current = || {
-        Instant::now() < range.expires + Duration::from_millis(250)
-            && FIELD.load(Acquire) == stamp
+        Instant::now() < range.expires + PENDING_GRACE
+            && FIELD.load(Acquire) == held.stamp
             && PREFS.get().enabled
             && GetForegroundWindow() == range.owner.2
             && focused_control(range.owner.2) == Some(field)
@@ -664,7 +734,7 @@ pub(super) unsafe fn recover_edit() {
     let flags = SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT;
     if current() {
         let mut bounds = read_selection(field, 4);
-        if !collapsed && bounds == Some((range.start, range.end)) && current() {
+        if !held.collapsed && bounds == Some((range.start, range.end)) && current() {
             // Only request this collapse once. A timeout here may still be
             // followed by the expected caret on a later timer tick.
             bounded_message(
@@ -676,29 +746,25 @@ pub(super) unsafe fn recover_edit() {
                 6,
                 null_mut(),
             );
-            collapsed = true;
+            held.collapsed = true;
             bounds = read_selection(field, 6);
         }
         if bounds.is_none() && current() {
-            DEFERRED_CHAR.set(Some((stamp, unit, collapsed)));
+            DEFERRED_CHAR.set(Some(held));
             return;
         }
-        if collapsed && bounds == Some((range.end, range.end)) && current() {
+        // A responsive editor has processed the earlier selection request,
+        // so a caret at the end is safe whether or not we sent the collapse.
+        if bounds == Some((range.end, range.end)) && current() {
             PENDING_RANGE.set(None);
-            let text = [unit, 0];
-            // One undoable insertion. Never replay even on timeout.
-            bounded_message(
-                field,
-                EM_REPLACESEL,
-                1,
-                text.as_ptr() as isize,
-                flags,
-                12,
-                null_mut(),
-            );
+            insert_deferred(range, held, bounds);
         }
     }
-    KillTimer(hwnd, RECOVER_EDIT);
+    // Held characters that could not be placed are dropped. Keep watching
+    // an unconfirmed range so it is collapsed when the editor answers.
+    if PENDING_RANGE.get().is_none() {
+        KillTimer(hwnd, RECOVER_EDIT);
+    }
 }
 
 // Never queue Backspace for an edit we can address to a specific control.
@@ -775,6 +841,7 @@ unsafe fn replace_native(
         // the exact range again. Never retry the text mutation itself.
         if !restored && !range.restore(4, true) {
             PENDING_RANGE.set(Some(range));
+            watch_pending();
         }
         restored
     };
@@ -1114,7 +1181,9 @@ unsafe extern "system" fn click(code: i32, msg: usize, data: isize) -> isize {
     if code == 0 && matches!(msg as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
         if matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T)
             && !GAME_CHAT.get()
-            && PENDING_RANGE.get().is_none()
+            && PENDING_RANGE
+                .get()
+                .is_none_or(|range| range.owner.2 != GetForegroundWindow())
             && GetForegroundWindow() == PREVIOUS.get()
         {
             // Focus changes are still handled by the independent WinEvent hook.
@@ -1257,6 +1326,9 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
     };
     if action == 0 && matches!(vk, VK_RETURN | VK_ESCAPE) {
         // A modified command belongs to the host even while chat is open.
+        // Record the key as held: once the modifier is released its
+        // autorepeat must not look like a fresh Enter that opens chat.
+        game::hold(vk as u8);
         clear_composition(false);
         return 0;
     }
@@ -1309,7 +1381,13 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if event.dwExtraInfo == TAG {
         return false;
     }
-    if !up {
+    if !up
+        && (PENDING_RANGE.get().is_none() || event.flags & LLKHF_INJECTED != 0)
+        && !matches!(
+            event.vkCode as u16,
+            VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CAPITAL
+        )
+    {
         DEFERRED_CHAR.set(None);
     }
     if event.flags & LLKHF_INJECTED != 0 {
@@ -1429,6 +1507,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             if focused_control(active) == Some(range.field) {
                 PENDING_RANGE.set(None);
             }
+            DEFERRED_CHAR.set(None);
         } else if !matches!(
             vk,
             VK_TAB
@@ -1440,31 +1519,76 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
                 | VK_RMENU
                 | VK_LWIN
                 | VK_RWIN
+                | VK_SHIFT
+                | VK_LSHIFT
+                | VK_RSHIFT
+                | VK_CAPITAL
         ) && focused_control(active) == Some(range.field)
         {
             PENDING_RANGE.set(None);
-            // Expiry ends suppression, not our last verified cleanup attempt.
-            // Unknown is not proof that the selection went away. Keep the
-            // original deadline so a stalled editor cannot lock input forever.
-            if !range.restore(4, true)
-                && Instant::now() < range.expires
-                && focused_control(active) == Some(range.field)
-                && GetForegroundWindow() == active
-            {
-                // Do not overwrite a selection made by tKey. Do not
-                // intercept shortcuts or an unrelated control's keys.
-                crate::tk_reset();
-                if !down(VK_CONTROL)
-                    && !down(VK_MENU)
-                    && !down(VK_LWIN)
-                    && !down(VK_RWIN)
-                    && matches!(vk, VK_BACK|VK_DELETE|VK_SPACE|VK_RETURN|VK_0..=VK_9|VK_A..=VK_Z|VK_NUMPAD0..=VK_DIVIDE|VK_OEM_1..=VK_OEM_3|VK_OEM_4..=VK_OEM_8|VK_OEM_102)
-                {
-                    PENDING_RANGE.set(Some(range));
-                    if !defer {
-                        defer_printable(range, event);
+            let held = DEFERRED_CHAR.take();
+            // Expiry ends suppression of commands, not our verified cleanup.
+            // Unknown is not proof that the selection went away.
+            let restored = range.restore(4, true);
+            let now = Instant::now();
+            let plain = !down(VK_CONTROL) && !down(VK_MENU) && !down(VK_LWIN) && !down(VK_RWIN);
+            if !restored && focused_control(active) == Some(range.field) && GetForegroundWindow() == active {
+                if now < range.expires {
+                    // Do not overwrite a selection made by tKey. Do not
+                    // intercept shortcuts or an unrelated control's keys.
+                    crate::tk_reset();
+                    if plain
+                        && matches!(vk, VK_BACK|VK_DELETE|VK_SPACE|VK_RETURN|VK_0..=VK_9|VK_A..=VK_Z|VK_NUMPAD0..=VK_DIVIDE|VK_OEM_1..=VK_OEM_3|VK_OEM_4..=VK_OEM_8|VK_OEM_102)
+                    {
+                        PENDING_RANGE.set(Some(range));
+                        match held {
+                            // Backspace removes the last held character
+                            // instead of being applied after it.
+                            Some(mut keys) if vk == VK_BACK && keys.len > 0 => {
+                                keys.len -= 1;
+                                DEFERRED_CHAR.set((keys.len > 0).then_some(keys));
+                            }
+                            _ => {
+                                DEFERRED_CHAR.set(held);
+                                if !defer {
+                                    defer_printable(range, event);
+                                }
+                            }
+                        }
+                        return true;
                     }
-                    return true;
+                } else if now < range.expires + PENDING_GRACE && plain {
+                    // The editor is still unresponsive after the guard. A key
+                    // passed now would be applied after our queued selection
+                    // and replace the vowel. Hold printable keys only.
+                    PENDING_RANGE.set(Some(range));
+                    if let Some(mut keys) = held.filter(|keys| vk == VK_BACK && keys.len > 0) {
+                        keys.len -= 1;
+                        DEFERRED_CHAR.set((keys.len > 0).then_some(keys));
+                        crate::tk_reset();
+                        return true;
+                    }
+                    DEFERRED_CHAR.set(held);
+                    if !defer && defer_printable(range, event) {
+                        crate::tk_reset();
+                        return true;
+                    }
+                    if held.is_none() {
+                        // Nothing was held: a command keeps its old behaviour.
+                        DEFERRED_CHAR.set(None);
+                    } else {
+                        // Never let a key overtake characters still held.
+                        return true;
+                    }
+                }
+            } else if restored {
+                if let Some(held) = held {
+                    // The editor answered: write the held characters before
+                    // this key, so the order the user typed is kept.
+                    let bounds = read_selection(range.field, 4);
+                    if insert_deferred(range, held, bounds) {
+                        crate::tk_reset();
+                    }
                 }
             }
         }
