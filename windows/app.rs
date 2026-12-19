@@ -1048,16 +1048,24 @@ unsafe fn load_presets() {
     if let Ok(apps) = serde_json::from_str::<Data>(&read_string(KEY, w!("AppPresets"))) {
         let mut games =
             serde_json::from_str::<Data>(&read_string(KEY, w!("GameModes"))).unwrap_or_default();
+        // A previous version can remove or change a game entry. Prune
+        // overrides only when the legacy list proves they no longer apply.
+        let before = games.len();
+        games.retain(|key, value| {
+            apps.get(key).and_then(|v| v.as_bool()) == Some(false)
+                && matches!(AppMode::read(value.clone()), AppMode::Game(_))
+        });
+        if before != games.len() {
+            write_string(
+                KEY,
+                w!("GameModes"),
+                &serde_json::to_string(&games).unwrap(),
+            );
+        }
         PRESETS.replace(
             apps.into_iter()
                 .map(|(key, value)| {
-                    let mut mode = AppMode::read(value);
-                    if mode == AppMode::Language(false) {
-                        if let Some(game @ AppMode::Game(_)) = games.remove(&key).map(AppMode::read)
-                        {
-                            mode = game;
-                        }
-                    }
+                    let mode = AppMode::read(games.remove(&key).unwrap_or(value));
                     (key, mode)
                 })
                 .collect(),
@@ -1395,7 +1403,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             KillTimer(hwnd, COPY_FEEDBACK);
             SetWindowTextW(child(COPY_PAIR), w!("Sao chép"));
         }
-        WM_TIMER if wp == input::WATCHDOG => input::configure_route(PREFS.get()),
+        WM_TIMER if wp == input::WATCHDOG => input::watchdog(),
         WM_TIMER if wp == MOTION => move_frame(),
         WM_TIMER if wp == FADE => fade_frame(),
         WM_TIMER if wp == admin::POLL => admin::poll(),

@@ -626,7 +626,6 @@ impl Engine {
             .insert(key.to_lowercase(), value.to_owned());
         true
     }
-    #[cfg(windows)]
     pub fn set_expansion(&mut self, enabled: bool) {
         self.expand = enabled;
     }

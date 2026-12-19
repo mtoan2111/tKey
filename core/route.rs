@@ -126,8 +126,16 @@ mod platform {
         }
         pub fn acquire(&self) -> Option<Lease> {
             let f = self.0.as_ref()?.try_clone().ok()?;
-            f.try_lock().ok()?;
-            Some(Lease(f))
+            // A simultaneous presence probe can briefly hold a shared
+            // lock. Never block the keyboard callback on another process.
+            for attempt in 0..3 {
+                match f.try_lock() {
+                    Ok(()) => return Some(Lease(f)),
+                    Err(TryLockError::WouldBlock) if attempt < 2 => std::thread::yield_now(),
+                    _ => return None,
+                }
+            }
+            None
         }
         pub fn present(&self) -> Option<bool> {
             let f = self.0.as_ref()?;

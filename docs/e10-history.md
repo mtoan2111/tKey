@@ -1,6 +1,6 @@
-# tKey · Lịch sử kiểm thử đến E10 R3
+# tKey · Lịch sử kiểm thử đến E10 R4
 
-[Hướng dẫn kiểm tra R3](e10-r3.md) · [TSF và InputMethodKit](native-input.md)
+[Bàn giao R4](e10-r4.md) · [Hướng dẫn kiểm tra R3](e10-r3.md) · [TSF và InputMethodKit](native-input.md)
 
 Tài liệu này tóm lược kết quả qua các vòng thử để tái kiểm tra trên Windows và macOS. Mỗi kết quả chỉ áp dụng cho bản, cách phát phím và môi trường ghi trong mục đó. R3 dựa trên mốc phát hành 0.3.8 (`c6a77bb`). Các bản thử sau mốc này vẫn có thể hiển thị 0.3.8. Nhận diện bản bằng commit và đường dẫn tiến trình.
 
@@ -35,3 +35,9 @@ Tài liệu này tóm lược kết quả qua các vòng thử để tái kiểm
 ## Vì sao có Game Mode
 
 Telex đổi `w` thành `ư`. Simple Telex giữ `w` nhưng vẫn đổi `aw`, `as`, `dd`. Khi người dùng muốn điều khiển nhân vật, các chuyển đổi đó có thể lấy mất phím. Không có bằng chứng rằng game toàn màn hình luôn công bố ô chat cho hệ điều hành. R3 cho phép chọn cách nhận diện theo từng ứng dụng. Kiểm tra phím điều khiển và khả năng gõ vào chat độc lập.
+
+## E10 R3 và R4
+
+- [R3](e10-r3.md) tại `8b57082` là bản đối chứng. 90 vòng Wine có sẵn phân loại ô và 300 vòng Swift dùng dịch vụ giả lập. Chưa suy ra kết quả trong trận đấu. Khi mô phỏng AX báo thành công trước khi vùng chọn xuất hiện, R3 cho `as → s`, `ees → es`, `vax → vx`. Mất nhả Enter có thể khiến W tiếp tục được soạn sau khi đóng chat.
+- [R4](e10-r4.md) bổ sung đối chiếu vùng chọn, xử lý phím giữ, phục hồi sau đổi ứng dụng và kiểm tra nguồn nhập. Trong mô hình, vùng chọn đến kịp cho `vã`, quá muộn có thể còn `va`. Trường hợp ứng dụng sửa chữ bên trong lần ghi cuối vẫn có thể ra `viã`. Ghi riêng tần suất từng kết quả.
+- R4 không thay đổi kết luận về hai lỗi trên máy thật ở R1. Cần xác minh RegisterProfile trên Windows và chọn đúng IMK build 13 trên macOS. Đo trong ứng dụng thật trước khi kết luận về độ trễ, FPS và hiện tượng mất dấu.

@@ -26,7 +26,9 @@ const ADDRESS: usize = 2;
 // Only the UIA worker probes accessibility. The hook consumes its result
 // iff the generation still matches the foreground field.
 static GAME_MODE: AtomicUsize = AtomicUsize::new(0);
-static GAME_EDIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+// Bit 2 is published by the same CAS as the two classification bits.
+// A new generation invalidates both pieces of evidence together.
+const CHAT_EDIT: usize = 4;
 static FIELD: AtomicUsize = AtomicUsize::new(UNKNOWN);
 static NOTIFY: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
 // Shared by the hook thread and the UI Automation thread. Never hold the lock
@@ -152,7 +154,6 @@ unsafe fn classify(hwnd: HWND) {
     game::tk_game_reset();
     GAME_CHAT.set(false);
     GAME_MODE.store(0, Release);
-    GAME_EDIT.store(usize::MAX, Release);
     let panel = hwnd == WINDOW.get();
     // Reaching for the tray menu is not a change of application: a choice made
     // there belongs to the one in use. The menu brings the hidden window forward.
@@ -220,10 +221,11 @@ fn await_classification(stamp: usize, budget: Duration) -> usize {
         let _ = notify.try_send(());
         // Publication precedes notification. Re-read the same generation
         // even if the wake-up raced the timeout.
-        let _ = rx.recv_timeout(budget);
+        let _ =
+            rx.recv_timeout(budget.min(work_until(40).saturating_duration_since(Instant::now())));
     }
     let next = FIELD.load(Acquire);
-    if next & !3 == stamp & !3 {
+    if next & !7 == stamp & !7 {
         next
     } else {
         stamp
@@ -411,7 +413,7 @@ unsafe fn edit_line(field: HWND, stamp: usize, pos: usize, until: Instant) -> Op
             return None;
         }
         let mut result = 0;
-        let ok = SendMessageTimeoutW(
+        let ok = bounded_message(
             field,
             msg,
             arg,
@@ -476,7 +478,7 @@ impl NativeRead {
                 // WM_GETTEXT includes one unit past the caret and the trailing NUL.
                 let mut units = [0u16; CARET_BUFFER];
                 let mut n = 0;
-                if SendMessageTimeoutW(
+                if bounded_message(
                     field,
                     WM_GETTEXT,
                     left + 2,
@@ -514,7 +516,7 @@ unsafe fn edited_length(field: HWND, until: Instant) -> Option<usize> {
     let get = |msg| {
         let mut value = 0;
         (Instant::now() < until
-            && SendMessageTimeoutW(
+            && bounded_message(
                 field,
                 msg,
                 0,
@@ -571,7 +573,7 @@ impl PendingRange {
         if !valid() {
             return true;
         }
-        if SendMessageTimeoutW(
+        if bounded_message(
             field,
             EM_SETSEL,
             // An alternate operation can deselect only the
@@ -632,7 +634,7 @@ unsafe fn replace_native(
         Evidence::Typing { length } => edited_length(field, until) == Some(length),
     };
     let send = |msg, w, l| {
-        SendMessageTimeoutW(
+        bounded_message(
             field,
             msg,
             w,
@@ -651,9 +653,8 @@ unsafe fn replace_native(
         owner: control_owner(field),
         start,
         end: pos,
-        // A user can spend several seconds in another field. Bound
-        // handle reuse and keep explicit navigation authoritative.
-        expires: Instant::now() + Duration::from_secs(30),
+        // Guard only the immediate aftermath of our own selection.
+        expires: Instant::now() + Duration::from_secs(2),
     };
     let collapse_ours = |timed_out: bool| {
         let restored = range.restore(if timed_out { 36 } else { 4 }, false);
@@ -775,7 +776,7 @@ unsafe fn correction(
         }
         _ => None,
     };
-    let until = Instant::now() + Duration::from_millis(24);
+    let until = work_until(24);
     let mut confirm = None;
     let context = if let Some((source, first)) = source.and_then(|source| {
         source
@@ -792,7 +793,7 @@ unsafe fn correction(
         if matches!(source, Some(NativeRead::Prefix { .. })) || Instant::now() >= until {
             return None;
         }
-        let expires = Instant::now() + Duration::from_millis(30);
+        let expires = work_until(30);
         let context = request_context(field, stamp, native, 0, expires)?;
         if native {
             confirm = Some((Evidence::Snapshot(NativeRead::Automation, context), expires));
@@ -922,13 +923,12 @@ fn observe(rx: mpsc::Receiver<()>) {
                         kind = ADDRESS;
                     }
                 }
+                let state =
+                    (stamp & !7) | kind | if chat_edit && kind == 0 { CHAT_EDIT } else { 0 };
                 let published = GetForegroundWindow() == hwnd
                     && FIELD
-                        .compare_exchange(stamp, (stamp & !3) | kind, AcqRel, Acquire)
+                        .compare_exchange(stamp, state, AcqRel, Acquire)
                         .is_ok();
-                if published && chat_edit && kind == 0 {
-                    GAME_EDIT.store(stamp & !3, Release);
-                }
                 if published && kind != UNKNOWN {
                     if let Ok(mut slot) = CLASSIFIED.lock() {
                         if slot
@@ -947,7 +947,7 @@ fn observe(rx: mpsc::Receiver<()>) {
         CoUninitialize();
     }
 }
-fn reset(keep: bool) {
+fn clear_composition(keep: bool) {
     HANDOFF.set(None);
     MISSED_START.set(None);
     FIRST_FOCUS_KEY.set(false);
@@ -960,9 +960,13 @@ fn reset(keep: bool) {
     if !keep {
         SHORTCUT.set(false);
     }
+}
+
+fn reset(keep: bool) {
+    clear_composition(keep);
     FIELD
         .try_update(AcqRel, Acquire, |v| {
-            Some((v.wrapping_add(4) & !3) | UNKNOWN)
+            Some((v.wrapping_add(8) & !7) | UNKNOWN)
         })
         .ok();
     if let Some(tx) = NOTIFY.get() {
@@ -980,6 +984,14 @@ unsafe extern "system" fn focus(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i3
 }
 unsafe extern "system" fn click(code: i32, msg: usize, data: isize) -> isize {
     if code == 0 && matches!(msg as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        if matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T)
+            && !GAME_CHAT.get()
+            && PENDING_RANGE.get().is_none()
+            && GetForegroundWindow() == PREVIOUS.get()
+        {
+            // Focus changes are still handled by the independent WinEvent hook.
+            return CallNextHookEx(null_mut(), code, msg, data);
+        }
         // Mouse-down can precede a focus change. A click in another
         // control must not discard protection of the old selection.
         if let Some(range) = PENDING_RANGE.get() {
@@ -1035,6 +1047,39 @@ unsafe fn ctrl_shift(vk: u16, up: bool) -> bool {
 
 // Read the offsets separately from the bounded context. Never fetch the
 // entire field to find the selection.
+thread_local! {
+    static KEY_LIMIT: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+// One budget per callback. Reserve 8 ms for recovering a selection.
+// An OS call can still overrun its timeout, so check again before every send.
+fn work_until(ms: u64) -> Instant {
+    let until = Instant::now() + Duration::from_millis(ms);
+    KEY_LIMIT
+        .get()
+        .map_or(until, |end| until.min(end - Duration::from_millis(8)))
+}
+
+unsafe fn bounded_message(
+    field: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    flags: u32,
+    timeout: u32,
+    result: *mut usize,
+) -> LRESULT {
+    let ms = KEY_LIMIT.get().map_or(timeout, |end| {
+        end.saturating_duration_since(Instant::now())
+            .as_millis()
+            .min(timeout as u128) as u32
+    });
+    if ms == 0 {
+        return 0;
+    }
+    SendMessageTimeoutW(field, msg, w, l, flags, ms, result)
+}
+
 unsafe fn edit_selection(field: HWND) -> Option<(usize, usize)> {
     read_selection(field, 4)
 }
@@ -1044,7 +1089,7 @@ unsafe fn read_selection(field: HWND, timeout: u32) -> Option<(usize, usize)> {
     // Use the full 32-bit output parameters. The packed return value
     // loses the selection in documents longer than 65,535 units.
     let (mut start, mut end) = (u32::MAX, u32::MAX);
-    let ok = SendMessageTimeoutW(
+    let ok = bounded_message(
         field,
         EM_GETSEL,
         (&mut start as *mut u32) as usize,
@@ -1069,6 +1114,51 @@ fn shift_tap(vk: u16, up: bool, solo: bool) -> bool {
     } else {
         shift && SHIFT_TAP.take() == Some(vk) && solo
     }
+}
+
+unsafe fn game_key(mode: u8, vk: u16) -> u8 {
+    let action = if (matches!(vk, VK_RETURN | VK_ESCAPE) || (vk == VK_T && mode == game::T))
+        && !down(VK_CONTROL)
+        && !down(VK_MENU)
+        && !down(VK_LWIN)
+        && !down(VK_RWIN)
+    {
+        match vk {
+            VK_RETURN => game::RETURN_KEY,
+            VK_ESCAPE => game::ESCAPE,
+            VK_T if !down(VK_SHIFT) => game::T_KEY,
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    let edit = mode == game::AUTO && FIELD.load(Acquire) & 7 == CHAT_EDIT;
+    let result = game::tk_game_event(mode, vk as u8, action, false, false, edit);
+    if result & game::CHANGED != 0 {
+        let chat = result & game::IN_CHAT != 0;
+        let previous = GAME_CHAT.replace(chat);
+        if chat != previous {
+            configure_route(PREFS.get());
+        }
+        if chat && !previous && mode != game::AUTO {
+            // The game may have focused a different (even protected) field.
+            // Warm up only on opening, never infer editability from Enter.
+            reset(false);
+            FIRST_FOCUS_KEY.set(true);
+        } else if mode == game::AUTO && matches!(action, game::RETURN_KEY | game::ESCAPE) {
+            reset(false);
+        } else {
+            clear_composition(false);
+        }
+    }
+    result
+}
+
+pub(super) unsafe fn watchdog() {
+    if GAME_MODE.load(Acquire) != 0 {
+        game::reconcile(|vk| down(u16::from(vk)));
+    }
+    configure_route(PREFS.get());
 }
 
 unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
@@ -1110,42 +1200,9 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     }
     let mode = GAME_MODE.load(Acquire) as u8;
     if mode != 0 && !up {
-        let action = if (matches!(vk, VK_RETURN | VK_ESCAPE) || (vk == VK_T && mode == game::T))
-            && !down(VK_CONTROL)
-            && !down(VK_MENU)
-            && !down(VK_LWIN)
-            && !down(VK_RWIN)
-        {
-            match vk {
-                VK_RETURN => game::RETURN_KEY,
-                VK_ESCAPE => game::ESCAPE,
-                VK_T if !down(VK_SHIFT) => game::T_KEY,
-                _ => 0,
-            }
-        } else {
-            0
-        };
-        let edit = mode == game::AUTO && {
-            let stamp = FIELD.load(Acquire);
-            stamp & 3 == 0 && GAME_EDIT.load(Acquire) == stamp
-        };
-        let result = game::tk_game_event(mode, vk as u8, action, false, false, edit);
-        if result & game::CHANGED != 0 {
-            GAME_CHAT.set(result & game::IN_CHAT != 0);
-            configure_route(PREFS.get());
-            if action == game::RETURN_KEY
-                || action == game::ESCAPE
-                || (mode == game::T && action == game::T_KEY)
-            {
-                reset(false);
-                FIRST_FOCUS_KEY.set(GAME_CHAT.get());
-            } else {
-                SHIFT_TAP.set(None);
-                crate::tk_reset();
-            }
-        }
+        let result = game_key(mode, vk);
         if result & game::COMPOSE == 0 {
-            return false;
+            return result & game::SUPPRESS_REPEAT != 0;
         }
     }
     let selected_all = if up { None } else { SELECT_ALL.take() };
@@ -1243,7 +1300,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             PENDING_RANGE.set(None);
             if !range.restore(4, true)
                 && read_selection(range.field, 4)
-                    .is_none_or(|selection| selection == (range.start, range.end))
+                    .is_some_and(|selection| selection == (range.start, range.end))
                 && focused_control(active) == Some(range.field)
                 && GetForegroundWindow() == active
             {
@@ -1556,7 +1613,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         && !prefs.expand
         && missed.is_some_and(|(field, generation, time)| {
             field == info.hwndFocus
-                && generation & !3 == stamp
+                && generation & !7 == stamp & !7
                 && time.elapsed() < Duration::from_millis(400)
         })
         && IsWindowUnicode(info.hwndFocus) != 0
@@ -1567,7 +1624,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             left: 1,
             rich: false,
         };
-        let until = Instant::now() + Duration::from_millis(8);
+        let until = work_until(8);
         if let Some(one) = source.read(field, stamp, until) {
             let unit = one.units[0];
             if one.units[1] == 0
@@ -1669,7 +1726,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             }
             let mut cls = [0; 32];
             let rich = GetClassNameW(field, cls.as_mut_ptr(), 32) != 4;
-            let until = Instant::now() + Duration::from_millis(24);
+            let until = work_until(24);
             let (source, context) = if pos <= CARET_BUFFER - 2 {
                 let source = NativeRead::Prefix { left: pos, rich };
                 (source, source.read(field, stamp, until)?)
@@ -1787,10 +1844,22 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
 unsafe extern "system" fn key(code: i32, msg: usize, data: isize) -> isize {
     if code == 0 && data != 0 {
         let start = Instant::now();
-        let handled = process(
-            &*(data as *const KBDLLHOOKSTRUCT),
-            matches!(msg as u32, WM_KEYUP | WM_SYSKEYUP),
-        );
+        let event = &*(data as *const KBDLLHOOKSTRUCT);
+        let up = matches!(msg as u32, WM_KEYUP | WM_SYSKEYUP);
+        // WH_KEYBOARD_LL runs before Windows updates the asynchronous key
+        // state. A fresh physical press can repair a missing release.
+        if !up
+            && GAME_MODE.load(Acquire) != 0
+            && event.dwExtraInfo != TAG
+            && event.flags & LLKHF_INJECTED == 0
+            && game::tracked(event.vkCode as u8)
+            && !down(event.vkCode as u16)
+        {
+            game::tk_game_event(0, event.vkCode as u8, 0, true, false, false);
+        }
+        let old = KEY_LIMIT.replace(Some(start + Duration::from_millis(48)));
+        let handled = process(event, up);
+        KEY_LIMIT.set(old);
         if start.elapsed() >= SLOW_HOOK {
             REHOOK.set(true);
         }
@@ -1846,7 +1915,10 @@ impl Hooks {
         UnhookWindowsHookEx(self.1);
         self.0 = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), module, 0);
         self.1 = SetWindowsHookExW(WH_MOUSE_LL, Some(click), module, 0);
-        reset(false);
+        HOT.set(false);
+        EXTRA_KEYS.set(0);
+        EXPANDED_ENTER.set(false);
+        refresh_target();
         !self.0.is_null() && !self.1.is_null()
     }
 }

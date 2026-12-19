@@ -78,6 +78,9 @@
                                 NSEventModifierFlagControl | NSEventModifierFlagFunction))) {
         [self forget]; return NO;
     }
+    // Repeats may have started in gameplay, before this source was
+    // allowed to handle text. Preserve the physical key and backspace.
+    if (event.isARepeat && event.keyCode != kVK_Delete) { [self forget]; return NO; }
     NSString *characters = event.characters;
     uint32_t code = event.keyCode == kVK_Delete ? 8 :
         (characters.length == 1 ? [characters characterAtIndex:0] : 0);

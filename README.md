@@ -9,7 +9,7 @@
 
 tKey mặc định dùng **Telex** và **Unicode**. Nhấn <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> để chuyển giữa **V** (tiếng Việt) và **E** (tiếng Anh).
 
-[Kiểm thử Game Mode E10 R3](docs/e10-r3.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md)
+[Kiểm thử Game Mode E10 R4](docs/e10-r4.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md)
 
 > **Bản thử E10 dành cho người phát triển** · [Nguồn nhập TSF và InputMethodKit](docs/native-input.md). Khi nguồn E10 phù hợp đã kích hoạt, ứng dụng khay nhường phím cho nguồn này. Chọn **Luôn dùng bộ gõ tương thích** trong menu biểu tượng tKey để quay lại hook. Chỉ ghép các thành phần E10 với nhau. Tính năng chưa nằm trong bản phát hành 0.3.8.
 
@@ -108,7 +108,7 @@ Nếu muốn tKey nhớ lần chọn **V** hoặc **E** gần nhất ở những
 
 Danh sách từ bản trước được chuyển sang tự động: ứng dụng bị loại trừ thành **Tiếng Anh**; danh sách "chỉ bật" thành **Tiếng Việt**, còn chế độ chung chuyển sang tiếng Anh.
 
-### Game Mode • E10 R3
+### Game Mode • E10 R4
 
 Trong **Theo ứng dụng**, thêm ứng dụng chạy trận đấu. Chọn một trong ba cách sau.
 

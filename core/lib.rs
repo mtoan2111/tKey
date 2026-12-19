@@ -327,6 +327,14 @@ pub extern "C" fn tk_code_point_erase(on: bool) {
 pub extern "C" fn tk_suppress_expansion() {
     INPUT.with_borrow_mut(Engine::suppress_expansion)
 }
+/// Restore a per-application mode without rebuilding the macro dictionary.
+#[no_mangle]
+pub extern "C" fn tk_language_mode(english: bool, expand: bool) {
+    INPUT.with_borrow_mut(|e| {
+        e.english(english);
+        e.set_expansion(expand);
+    })
+}
 #[no_mangle]
 pub extern "C" fn tk_english(value: bool) {
     INPUT.with_borrow_mut(|e| e.english(value))
