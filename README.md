@@ -9,6 +9,10 @@
 
 tKey mặc định dùng **Telex** và **Unicode**. Nhấn <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> để chuyển giữa **V** (tiếng Việt) và **E** (tiếng Anh).
 
+[Kiểm thử Game Mode E10 R3](docs/e10-r3.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md)
+
+> **Bản thử E10 dành cho người phát triển** · [Nguồn nhập TSF và InputMethodKit](docs/native-input.md). Khi nguồn E10 phù hợp đã kích hoạt, ứng dụng khay nhường phím cho nguồn này. Chọn **Luôn dùng bộ gõ tương thích** trong menu biểu tượng tKey để quay lại hook. Chỉ ghép các thành phần E10 với nhau. Tính năng chưa nằm trong bản phát hành 0.3.8.
+
 ## Cài đặt
 
 ### macOS 13 trở lên
@@ -39,6 +43,10 @@ tKey mặc định dùng **Telex** và **Unicode**. Nhấn <kbd>Ctrl</kbd> + <kb
 | ơ, ư, đ | `ow`, `uw`, `dd` | `o7`, `u7`, `d9` |
 
 Bạn có thể **sửa dấu mà không cần gõ lại cả từ**. Thử gõ `ddang`, nhấn Space rồi Backspace để xoá khoảng trắng. Gõ thêm `s` để đổi **đang** thành **đáng**.
+
+**Sửa dấu tại con trỏ** hoạt động mặc định với Unicode dựng sẵn trong ô nhập hỗ trợ. Nhấp chuột hoặc dùng phím mũi tên để đặt con trỏ ngay sau từ cần sửa, không bôi đen. Nhấn phím dấu ngay sau đó. Ví dụ với Telex, đặt con trỏ sau `va` rồi nhấn `x` để được `vã`, hoặc sau `vá` rồi nhấn `f` để được `và`. Với VNI, nhấn `1` sau `đang` để được `đáng`.
+
+tKey chỉ kiểm tra ngữ cảnh ngắn sát con trỏ khi cần đặt dấu. Nếu từ không hợp lệ, con trỏ nằm giữa từ, ô không cung cấp vị trí hoặc văn bản đáng tin cậy, phím gốc được giữ nguyên. Tính năng này không áp dụng cho ô mật khẩu hoặc thanh địa chỉ được nhận diện. Trên Windows, ô Edit cũ thiếu TextPattern chỉ hỗ trợ tối đa 14 đơn vị UTF-16 tính từ đầu văn bản hoặc đầu dòng có ngắt dòng thật. Một số từ như `ban` cũng có thể là tiếng Anh. Nếu muốn nối thêm `s` ngay sau khi di chuyển, hãy chuyển sang chế độ tiếng Anh.
 
 Với **Telex**, gõ `w` để được **ư**, `][` để được **ươ**. Gõ `ww`, `[[` hoặc `]]` để lấy lại `w`, `[` hoặc `]`. Nếu thường xuyên dùng các phím này khi viết mã, chọn **Kiểu gõ → Simple Telex**.
 
@@ -99,6 +107,18 @@ Vào **Theo ứng dụng**, bấm **Thêm ứng dụng** rồi chọn chế đ�
 Nếu muốn tKey nhớ lần chọn **V** hoặc **E** gần nhất ở những ứng dụng không đặt sẵn, bật **Ghi nhớ Việt / Anh theo ứng dụng** rồi dùng phím tắt để chọn chế độ trong từng ứng dụng.
 
 Danh sách từ bản trước được chuyển sang tự động: ứng dụng bị loại trừ thành **Tiếng Anh**; danh sách "chỉ bật" thành **Tiếng Việt**, còn chế độ chung chuyển sang tiếng Anh.
+
+### Game Mode • E10 R3
+
+Trong **Theo ứng dụng**, thêm ứng dụng chạy trận đấu. Chọn một trong ba cách sau.
+
+- **Game Enter** mở chat bằng Enter hoặc Shift+Enter. Với Liên Minh Huyền Thoại trên Windows, hãy thêm chính `League of Legends.exe` khi đang ở phòng tập. tKey chọn sẵn Game Enter khi bạn thêm mới tệp này. Tránh chọn trình khởi động Riot hay LeagueClient.
+- **Game T** mở chat bằng phím T riêng.
+- **Game Auto** chỉ gõ khi nhận diện được ô văn bản có thể sửa qua UI Automation hoặc Accessibility. Chế độ này có thể bỏ qua ô chat do game tự vẽ.
+
+Trong Game Enter và Game T, nhấn Enter hoặc Esc để trở về điều khiển. Phím mở và đóng vẫn được gửi cho game. Đổi ứng dụng sẽ xóa trạng thái chat. Nếu game từ chối mở chat, tự đóng chat hoặc đóng bằng chuột, hãy nhấn Esc để đồng bộ lại. Khi chơi, tKey bỏ qua gõ dấu và gõ tắt. Khi chat, tKey dùng kiểu gõ đã chọn và ưu tiên nguồn nhập E10 nếu tương thích.
+
+Game Mode hoạt động qua ứng dụng khay tKey đang chạy. Cửa sổ toàn màn hình không tự kích hoạt Game Mode. Game có thể từ chối văn bản do bộ gõ gửi, hoặc không cung cấp đủ thông tin để tKey sửa chữ an toàn. Thử ở phòng tập trước. Để tắt, chọn lại **Theo tKey**, **Tiếng Việt**, **Tiếng Anh** hoặc gỡ ứng dụng khỏi danh sách.
 
 ### Chuyển văn bản cũ sang Unicode
 

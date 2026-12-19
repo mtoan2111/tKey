@@ -96,6 +96,7 @@ const KEY: *const u16 = w!("Software\\tKey");
 #[derive(Clone, Copy, Default)]
 struct Prefs {
     enabled: bool,
+    compatibility: bool,
     method: usize,
     encoding: usize,
     spell: bool,
@@ -121,6 +122,7 @@ struct Prefs {
 }
 
 const RUN: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const COMPAT_INPUT: usize = 807;
 const COPY_FEEDBACK: usize = 806;
 const MACRO_KEYS: [&str; 3] = ["Space", "Enter", "Shift"];
 const MODIFIERS_ONLY: u16 = 0;
@@ -142,7 +144,7 @@ thread_local! {
     static PAUSED_PAIRS:Cell<usize>=const{Cell::new(0)};
     static PAIRS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     // Listed applications and the mode each was given; None follows tKey.
-    static PRESETS:RefCell<BTreeMap<String,Option<bool>>>=const{RefCell::new(BTreeMap::new())};
+    static PRESETS:RefCell<BTreeMap<String,AppMode>>=const{RefCell::new(BTreeMap::new())};
     // tKey's own window is in front.
     static IN_PANEL:Cell<bool>=const{Cell::new(false)};
     static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};
@@ -184,7 +186,11 @@ unsafe fn load_number(name: &str, fallback: u32) -> u32 {
 }
 unsafe fn load_macro_key() -> usize {
     let key = load_number("MacroKey", 0) as usize;
-    if key < MACRO_KEYS.len() { key } else { 0 }
+    if key < MACRO_KEYS.len() {
+        key
+    } else {
+        0
+    }
 }
 unsafe fn load(name: &str, fallback: bool) -> bool {
     load_number(name, fallback as u32) != 0
@@ -260,7 +266,9 @@ fn tray_colors_text(colors: [Option<u32>; 4]) -> String {
 fn tray_colors_from(text: &str) -> [Option<u32>; 4] {
     let mut colors = [None; 4];
     for (slot, part) in colors.iter_mut().zip(text.split(',')) {
-        *slot = u32::from_str_radix(part, 16).ok().filter(|&c| c <= 0xffffff);
+        *slot = u32::from_str_radix(part, 16)
+            .ok()
+            .filter(|&c| c <= 0xffffff);
     }
     colors
 }
@@ -312,8 +320,45 @@ fn method_count() -> usize {
         6
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AppMode {
+    Language(bool),
+    Follow,
+    Game(u8),
+}
+impl AppMode {
+    fn language(self) -> Option<bool> {
+        match self {
+            Self::Follow => None,
+            Self::Language(vi) => Some(vi),
+            Self::Game(_) => Some(true),
+        }
+    }
+    fn value(self) -> serde_json::Value {
+        use serde_json::Value;
+        match self {
+            Self::Follow => Value::Null,
+            Self::Language(vi) => Value::Bool(vi),
+            Self::Game(crate::game::AUTO) => "game-auto".into(),
+            Self::Game(crate::game::ENTER) => "game-enter".into(),
+            Self::Game(_) => "game-t".into(),
+        }
+    }
+    fn read(value: serde_json::Value) -> Self {
+        match value {
+            serde_json::Value::Bool(vi) => Self::Language(vi),
+            serde_json::Value::String(tag) => match tag.as_str() {
+                "game-auto" => Self::Game(crate::game::AUTO),
+                "game-enter" => Self::Game(crate::game::ENTER),
+                "game-t" => Self::Game(crate::game::T),
+                _ => Self::Follow,
+            },
+            _ => Self::Follow,
+        }
+    }
+}
 fn preset(name: &str) -> Option<bool> {
-    PRESETS.with_borrow(|apps| apps.get(name).copied().flatten())
+    PRESETS.with_borrow(|apps| apps.get(name).copied().and_then(AppMode::language))
 }
 unsafe fn activate(name: String) {
     let mut p = PREFS.get();
@@ -334,6 +379,7 @@ unsafe fn activate(name: String) {
     if next != p.enabled {
         p.enabled = next;
         PREFS.set(p);
+        input::configure_route(p);
         crate::INPUT.with_borrow_mut(|e| {
             e.english(!next);
             e.set_expansion(p.expand && (next || p.english_macros))
@@ -373,6 +419,7 @@ unsafe fn select_option(id: usize, labels: &[&str], current: usize) -> Option<us
 }
 unsafe fn apply(p: Prefs) {
     let old = PREFS.replace(p);
+    input::configure_route(p);
     if old.enabled != p.enabled && p.sound && old.sound && !SILENT.get() {
         play(p.enabled)
     }
@@ -420,6 +467,7 @@ unsafe fn apply(p: Prefs) {
         })
     });
     for (name, value) in [
+        ("CompatibilityInput", p.compatibility as u32),
         ("Enabled", DEFAULT_MODE.get() as u32),
         ("UpdateCheck", p.automatic as u32),
         ("UpdateDownload", p.preload as u32),
@@ -505,6 +553,7 @@ unsafe fn action(id: usize) {
             return;
         }
         MODE => return select_mode(!p.enabled),
+        COMPAT_INPUT => p.compatibility = !p.compatibility,
         METHOD_ROW..=LAST_METHOD_ROW => p.method = id - METHOD_ROW,
         ENCODING_ROW..=LAST_ENCODING_ROW => p.encoding = id - ENCODING_ROW,
         SOURCE | DEST => {
@@ -936,16 +985,21 @@ unsafe fn edit_exclusions() {
     };
     if apps.remove(&name).is_none() {
         // An application is usually added to differ from the rest.
-        apps.insert(name, Some(!DEFAULT_MODE.get()));
+        let mode = if name.eq_ignore_ascii_case("League of Legends.exe") {
+            AppMode::Game(crate::game::ENTER)
+        } else {
+            AppMode::Language(!DEFAULT_MODE.get())
+        };
+        apps.insert(name, mode);
     }
     save_presets(apps);
 }
-unsafe fn write_presets(apps: &BTreeMap<String, Option<bool>>) -> bool {
+unsafe fn write_presets(apps: &BTreeMap<String, AppMode>) -> bool {
     // Older versions read the plain list: give them the applications set to
     // English, which they leave alone.
     let english: Vec<&str> = apps
         .iter()
-        .filter(|(_, mode)| **mode == Some(false))
+        .filter(|(_, mode)| matches!(mode, AppMode::Language(false) | AppMode::Game(_)))
         .map(|(name, _)| name.as_str())
         .collect();
     let allow_only = 0u32;
@@ -957,21 +1011,66 @@ unsafe fn write_presets(apps: &BTreeMap<String, Option<bool>>) -> bool {
         (&allow_only as *const u32).cast(),
         4,
     );
+    // Keep AppPresets readable by previous versions. They fall back to
+    // English in games. Ignore orphaned overrides after an older build edits the list.
+    let values: BTreeMap<_, _> = apps
+        .iter()
+        .map(|(key, mode)| {
+            (
+                key,
+                if matches!(mode, AppMode::Game(_)) {
+                    serde_json::Value::Bool(false)
+                } else {
+                    mode.value()
+                },
+            )
+        })
+        .collect();
+    let games: BTreeMap<_, _> = apps
+        .iter()
+        .filter(|(_, m)| matches!(m, AppMode::Game(_)))
+        .map(|(name, mode)| (name, mode.value()))
+        .collect();
     write_string(KEY, w!("ExcludedApps"), &english.join("\n"))
-        && write_string(KEY, w!("AppPresets"), &serde_json::to_string(apps).unwrap())
+        && write_string(
+            KEY,
+            w!("GameModes"),
+            &serde_json::to_string(&games).unwrap(),
+        )
+        && write_string(
+            KEY,
+            w!("AppPresets"),
+            &serde_json::to_string(&values).unwrap(),
+        )
 }
 unsafe fn load_presets() {
-    if let Ok(apps) = serde_json::from_str(&read_string(KEY, w!("AppPresets"))) {
-        PRESETS.replace(apps);
+    type Data = BTreeMap<String, serde_json::Value>;
+    if let Ok(apps) = serde_json::from_str::<Data>(&read_string(KEY, w!("AppPresets"))) {
+        let mut games =
+            serde_json::from_str::<Data>(&read_string(KEY, w!("GameModes"))).unwrap_or_default();
+        PRESETS.replace(
+            apps.into_iter()
+                .map(|(key, value)| {
+                    let mut mode = AppMode::read(value);
+                    if mode == AppMode::Language(false) {
+                        if let Some(game @ AppMode::Game(_)) = games.remove(&key).map(AppMode::read)
+                        {
+                            mode = game;
+                        }
+                    }
+                    (key, mode)
+                })
+                .collect(),
+        );
         return;
     }
     // A list from before each application had its own mode: it was either the
     // only place Vietnamese worked, or the places it did not.
     let allow_only = load("AllowOnly", false);
-    let apps: BTreeMap<String, Option<bool>> = read_string(KEY, w!("ExcludedApps"))
+    let apps: BTreeMap<String, AppMode> = read_string(KEY, w!("ExcludedApps"))
         .lines()
         .filter(|line| !line.is_empty())
-        .map(|name| (name.to_lowercase(), Some(allow_only)))
+        .map(|name| (name.to_lowercase(), AppMode::Language(allow_only)))
         .collect();
     if apps.is_empty() {
         return;
@@ -982,7 +1081,7 @@ unsafe fn load_presets() {
     write_presets(&apps);
     PRESETS.replace(apps);
 }
-unsafe fn save_presets(apps: BTreeMap<String, Option<bool>>) {
+unsafe fn save_presets(apps: BTreeMap<String, AppMode>) {
     if !write_presets(&apps) {
         return message("Không lưu được danh sách ứng dụng.");
     }
@@ -1004,7 +1103,7 @@ unsafe fn remove_app(index: usize) {
     save_presets(apps);
     SendMessageW(list, LB_SETTOPINDEX, top as usize, 0);
 }
-unsafe fn set_preset(index: usize, mode: Option<bool>) {
+unsafe fn set_preset(index: usize, mode: AppMode) {
     let mut apps = PRESETS.with_borrow(Clone::clone);
     match apps.values_mut().nth(index) {
         Some(slot) if *slot != mode => *slot = mode,
@@ -1296,6 +1395,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             KillTimer(hwnd, COPY_FEEDBACK);
             SetWindowTextW(child(COPY_PAIR), w!("Sao chép"));
         }
+        WM_TIMER if wp == input::WATCHDOG => input::configure_route(PREFS.get()),
         WM_TIMER if wp == MOTION => move_frame(),
         WM_TIMER if wp == FADE => fade_frame(),
         WM_TIMER if wp == admin::POLL => admin::poll(),
@@ -1336,9 +1436,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                     action(MODE);
                 }
                 WM_LBUTTONDBLCLK => {
-                    let quick = TRAY_SWITCHED
-                        .take()
-                        .is_some_and(|at| (GetMessageTime() as u32).wrapping_sub(at) <= GetDoubleClickTime());
+                    let quick = TRAY_SWITCHED.take().is_some_and(|at| {
+                        (GetMessageTime() as u32).wrapping_sub(at) <= GetDoubleClickTime()
+                    });
                     if quick {
                         SILENT.set(true);
                         action(MODE);
@@ -1363,9 +1463,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                             "Bật tiếng Việt"
                         },
                     ),
+                    (COMPAT_INPUT, "Luôn dùng bộ gõ tương thích"),
                     (QUIT, "Thoát tKey"),
                 ] {
-                    AppendMenuW(menu, MF_STRING, id, wide(label).as_ptr());
+                    let checked = id == COMPAT_INPUT && PREFS.get().compatibility;
+                    AppendMenuW(
+                        menu,
+                        if checked { MF_CHECKED } else { MF_STRING },
+                        id,
+                        wide(label).as_ptr(),
+                    );
                 }
                 SetForegroundWindow(hwnd);
                 let choice = TrackPopupMenu(
@@ -1599,6 +1706,7 @@ pub unsafe extern "system" fn WinMain(
     DEFAULT_MODE.set(load("Enabled", true));
     setup(Prefs {
         enabled: load("Enabled", true),
+        compatibility: load("CompatibilityInput", false),
         modern: load("Modern", false),
         method: read_string(KEY, w!("Method"))
             .parse::<usize>()

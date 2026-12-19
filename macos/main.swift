@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ServiceManagement
 // SPDX-License-Identifier: GPL-2.0-or-later
 import SwiftUI
@@ -10,6 +11,8 @@ let encodingNames = ["Unicode", "Unicode tổ hợp", "TCVN3", "VNI Windows", "V
 struct AppPreset: Codable, Equatable {
   var name: String
   var vietnamese: Bool?
+  // Optional for compatibility with profiles saved before Game Mode.
+  var game: UInt8? = nil
 }
 final class Settings: ObservableObject {
   let input = Input()
@@ -49,6 +52,7 @@ final class Settings: ObservableObject {
       apply()
     }
   }
+  @Published var compatibility = false { didSet { apply() } }
   @Published var method = 0 { didSet { apply() } }
   @Published var encoding = 0 { didSet { apply() } }
   @Published var keymap = "" { didSet { apply() } }
@@ -117,6 +121,7 @@ final class Settings: ObservableObject {
     ])
     enabled = prefs.bool(forKey: "enabled")
     fallback = enabled
+    compatibility = prefs.bool(forKey: "compatibilityInput")
     keymap = prefs.string(forKey: "keymap") ?? ""
     let saved = prefs.object(forKey: "method") as? Int ?? (prefs.bool(forKey: "vni") ? 1 : 0)
     method = methodNames.indices.contains(saved) && (saved != 5 || !keymap.isEmpty) ? saved : 0
@@ -148,6 +153,7 @@ final class Settings: ObservableObject {
     hot = hotkeys.indices.contains(index) ? index : 0
     updateLogin()
     input.toggle = { [weak self] in self?.enabled.toggle() }
+    input.routeChanged = { [weak self] in self?.configureRoute() }
     input.frontChanged = { [weak self] id in self?.activate(id) }
     input.command = { [weak self] index in
       guard let self else { return }
@@ -185,6 +191,7 @@ final class Settings: ObservableObject {
     // tKey's own window shows and changes the mode of the app just left.
     // Falling back to the default here showed Vietnamese for an app that
     // remembered English, and choosing it again did not reach that app.
+    input.selectGame(id.flatMap { apps[$0]?.game } ?? 0)
     inPanel = id == Self.ownID
     if inPanel && remember, let last = currentID, apps[last]?.vietnamese == nil {
       refresh()
@@ -237,7 +244,7 @@ final class Settings: ObservableObject {
       "enabled": fallback, "sound": sound, "remember": remember, "restore": restore,
       "spelling": spelling, "englishShortcuts": englishMacros, "exact": exact,
       "punctuation": punctuation, "extended": extended, "modern": modern, "literal": literal,
-      "free": free,
+      "free": free, "compatibilityInput": compatibility,
       "expand": expand, "macroCopy": macroCopy,
     ] {
       prefs.set(value, forKey: key)
@@ -252,8 +259,12 @@ final class Settings: ObservableObject {
     prefs.set(try? JSONEncoder().encode(apps), forKey: "appPresets")
     // Older versions read a plain list of apps to leave alone.
     prefs.set(
-      apps.filter { $0.value.vietnamese == false }.mapValues(\.name), forKey: "excludedApps")
+      apps.filter { $0.value.vietnamese == false || $0.value.game != nil }.mapValues(\.name), forKey: "excludedApps")
     prefs.set(false, forKey: "allowOnly")
+    input.hasGames = apps.values.contains { $0.game != nil }
+    let active = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    input.selectGame(active.flatMap { apps[$0]?.game } ?? 0)
+    configureRoute()
     input.hot = hot
     input.enabled =
       enabled || capitalize || autocorrect || (englishMacros && expand && !pairs.isEmpty)
@@ -280,10 +291,23 @@ final class Settings: ObservableObject {
     if paused != pausedPairs { pausedPairs = paused }
     refresh()
   }
+  private func configureRoute() {
+    let compatible = (input.gameMode == 0 || input.chatting) && !compatibility && enabled && encoding == 0 && spelling && free
+      && !(restore || capitalize || autocorrect || modern || literal || extended)
+      && !(expand && !pairs.isEmpty)
+    // Release both vetoes when the event tap has no permission to run.
+    tk_route_configure(method, compatible, ready)
+  }
   func check() {
     let current = input.start()
-    guard current != status else { return }
+    guard current != status else {
+      // A nonblocking handover can race a source starting or exiting.
+      // Retry configuration off the event tap using the existing timer.
+      if ready { configureRoute() }
+      return
+    }
     status = current
+    configureRoute()
     DispatchQueue.main.async { self.refresh() }
   }
   func permission() {
@@ -318,19 +342,92 @@ final class Editor: NSTextView {
   var onReturn: (() -> Void)?
   var onTab: ((Bool) -> Void)?
   var emptyChanged: (Bool) -> Void = { _ in }
+  private var correctionAt: Int?
+  // A client of this local editor can replace text without a mouse or
+  // key event. Remember only the suffix produced by our own keystrokes.
+  private var typed: [UInt16] = []
+  private var typedEnd = 0
+
+  private func matchesTyped(_ position: Int) -> Bool {
+    guard !typed.isEmpty else { return true }
+    guard position == typedEnd, position >= typed.count,
+      let text = textStorage?.mutableString, position <= text.length
+    else { return false }
+    let start = position - typed.count
+    return typed.indices.allSatisfy { text.character(at: start + $0) == typed[$0] }
+  }
+
+  private func remember(_ units: ArraySlice<UInt16>, replacing range: NSRange) {
+    if range.location > typedEnd || range.location < typedEnd - typed.count {
+      typed.removeAll(keepingCapacity: true)
+    } else {
+      typed.removeLast(typedEnd - range.location)
+    }
+    let limit = Int(TK_CARET_BUFFER) - 2
+    let suffix = units.suffix(limit)
+    typed.removeFirst(max(0, typed.count + suffix.count - limit))
+    typed.append(contentsOf: suffix)
+    typedEnd = range.location + units.count
+  }
+
+  // This editor owns its storage. Use an explicit range, never a temporary
+  // selection or a pair of synthetic delete/insert events.
+  private func correctLocalTone(_ code: UInt32, at position: Int) -> Bool {
+    guard isEditable, position > 0, position != NSNotFound, tk_caret_tone(code),
+      let text = textStorage?.mutableString, position <= text.length
+    else { return false }
+    let capacity = Int(TK_CARET_BUFFER)
+    let left = min(position, capacity - 2)
+    let right = position < text.length ? text.character(at: position) : 0
+    guard right != 0 || position == text.length else { return false }
+    var output = [UInt16](repeating: 0, count: capacity)
+    let count = withUnsafeTemporaryAllocation(of: UInt16.self, capacity: capacity) { buffer in
+      guard let base = buffer.baseAddress else { return 0 }
+      text.getCharacters(base, range: NSRange(location: position - left, length: left))
+      return Int(tk_reaccent(code, buffer.baseAddress, left, right, &output))
+    }
+    guard count > 0, count <= left,
+      selectedRange() == NSRange(location: position, length: 0)
+    else { return false }
+    insertText(
+      String(decoding: output.prefix(count), as: UTF16.self),
+      replacementRange: NSRange(location: position - count, length: count))
+    return true
+  }
+
   override func didChangeText() {
+    correctionAt = nil
     super.didChangeText()
     emptyChanged(string.isEmpty)
   }
   override func mouseDown(with event: NSEvent) {
+    typed.removeAll(keepingCapacity: true)
     tk_reset()
     super.mouseDown(with: event)
+    let range = selectedRange()
+    correctionAt = enabled && range.length == 0 && window?.firstResponder === self
+      ? range.location : nil
   }
   override func resignFirstResponder() -> Bool {
+    typed.removeAll(keepingCapacity: true)
+    correctionAt = nil
     tk_reset()
     return super.resignFirstResponder()
   }
   override func keyDown(with event: NSEvent) {
+    let previous = correctionAt
+    correctionAt = nil
+    if [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+        kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown].contains(Int(event.keyCode)) {
+      typed.removeAll(keepingCapacity: true)
+      tk_reset()
+      super.keyDown(with: event)
+      let range = selectedRange()
+      if enabled && tk_local_owns_input() && range.length == 0 && !event.modifierFlags.contains(.shift) {
+        correctionAt = range.location
+      }
+      return
+    }
     if let onTab, event.keyCode == 48 {
       onTab(event.modifierFlags.contains(.shift))
       return
@@ -339,15 +436,25 @@ final class Editor: NSTextView {
       onReturn()
       return
     }
-    guard enabled, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+    guard enabled, tk_local_owns_input(), event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
       let str = event.characters, str.utf16.count == 1, let unit = str.utf16.first
     else {
+      typed.removeAll(keepingCapacity: true)
       tk_reset()
       super.keyDown(with: event)
       return
     }
     let range = selectedRange()
-    if range.length != 0 { tk_reset() }
+    if range.length != 0 || !matchesTyped(range.location) {
+      typed.removeAll(keepingCapacity: true)
+      tk_reset()
+    }
+    if previous == range.location, range.length == 0, !event.modifierFlags.contains(.shift),
+      correctLocalTone(UInt32(unit), at: range.location)
+    {
+      tk_reset()
+      return
+    }
     var buf = [UInt16](repeating: 0, count: Int(TK_CAPACITY))
     var erase: Int32 = 0
     if onReturn != nil { tk_suppress_expansion() }
@@ -363,12 +470,20 @@ final class Editor: NSTextView {
         }
         start = ns.rangeOfComposedCharacterSequence(at: start - 1).location
       }
-      insertText(
-        String(decoding: buf.prefix(max(0, Int(n))), as: UTF16.self),
-        replacementRange: NSRange(
-          location: start, length: range.location - start + range.length))
+      let target = NSRange(location: start, length: range.location - start + range.length)
+      let replacement = buf.prefix(max(0, Int(n)))
+      remember(replacement, replacing: target)
+      insertText(String(decoding: replacement, as: UTF16.self), replacementRange: target)
     } else {
-      if n != 0 { tk_reset() }
+      if n == 0 && range.location != NSNotFound && event.keyCode != 51 && unit >= 32 && unit != 127 {
+        remember([unit], replacing: range)
+      } else if n == 0 && event.keyCode == 51 && range.length == 0 && !typed.isEmpty {
+        typed.removeLast()
+        typedEnd -= 1
+      } else {
+        typed.removeAll(keepingCapacity: true)
+        if n != 0 { tk_reset() }
+      }
       super.keyDown(with: event)
     }
   }
@@ -528,6 +643,7 @@ final class App: NSObject, NSApplicationDelegate {
     let menu = NSMenu()
     for (title, action) in [
       ("Mở tKey", #selector(showPanel)), ("Đổi chế độ", #selector(toggle)),
+      ("Luôn dùng bộ gõ tương thích", #selector(toggleCompatibility)),
       ("Thoát tKey", #selector(quit)),
     ] {
       let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
@@ -564,6 +680,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
     item.button?.title = settings.ready ? (settings.enabled ? "V" : "E") : "tKey !"
     item.button?.toolTip = "tKey • " + hotkeys[settings.hot].name
+    item.menu?.items[2].state = settings.compatibility ? .on : .off
     item.menu?.items[1].title = settings.enabled ? "Tắt tiếng Việt" : "Bật tiếng Việt"
   }
   @objc func showPanel() {
@@ -571,6 +688,7 @@ final class App: NSObject, NSApplicationDelegate {
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
   }
+  @objc func toggleCompatibility() { settings.compatibility.toggle() }
   @objc func toggle() { settings.enabled.toggle() }
   @objc func quit() { NSApp.terminate(nil) }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool

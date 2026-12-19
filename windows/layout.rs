@@ -69,9 +69,9 @@ const PAGES: [(&str, &str, &str, &str); 8] = [
     ),
     (
         "Theo ứng dụng",
-        "Chọn Việt hay Anh cho từng ứng dụng",
+        "Chọn Việt, Anh hoặc Game Mode",
         "\u{e7f4}",
-        "ứng dụng loại trừ tiếng anh việt ghi nhớ danh sách chương trình exe",
+        "ứng dụng loại trừ tiếng anh việt ghi nhớ danh sách chương trình exe game mode chat wasd",
     ),
     (
         "Nâng cao",

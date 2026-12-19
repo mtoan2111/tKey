@@ -17,7 +17,7 @@ enum SectionID: Int, CaseIterable {
     [
       "Trạng thái bộ gõ và các thiết lập thường dùng", "Chọn cách bạn nhập dấu tiếng Việt",
       "Bảng mã đầu ra và ký tự tiếng Việt", "Điều khiển bộ gõ mà không cần rời bàn phím",
-      "Chọn Việt hay Anh cho từng ứng dụng", "Viết hoa và sửa lỗi khi gõ tiếng Việt hoặc tiếng Anh",
+      "Chọn Việt, Anh hoặc Game Mode", "Viết hoa và sửa lỗi khi gõ tiếng Việt hoặc tiếng Anh",
       "Giao diện, khởi động và tương thích",
       "Thông tin phiên bản và giấy phép",
     ][rawValue]
@@ -1090,14 +1090,26 @@ struct Panel: View {
   }
   // Vietnamese, English or whatever tKey is set to.
   private func modeOf(_ id: String, _ name: String) -> some View {
-    segment(
-      "Chế độ cho " + name, ["Tiếng Việt", "Tiếng Anh", "Theo tKey"],
-      Binding(
-        get: {
-          guard let own = s.apps[id]?.vietnamese else { return 2 }
-          return own ? 0 : 1
-        },
-        set: { s.apps[id]?.vietnamese = $0 == 2 ? nil : $0 == 0 }))
+    Picker("Chế độ cho " + name, selection: Binding<Int>(
+      get: {
+        if let game = s.apps[id]?.game, (1...3).contains(game) { return Int(game) + 2 }
+        guard let own = s.apps[id]?.vietnamese else { return 2 }
+        return own ? 0 : 1
+      },
+      set: { choice in
+        guard var app = s.apps[id] else { return }
+        app.game = choice >= 3 ? UInt8(choice - 2) : nil
+        app.vietnamese = choice == 2 ? nil : choice != 1
+        s.apps[id] = app
+      })) {
+        Text("Tiếng Việt").tag(0)
+        Text("Tiếng Anh").tag(1)
+        Text("Theo tKey").tag(2)
+        Text("Game Auto").tag(3)
+        Text("Game Enter").tag(4)
+        Text("Game T").tag(5)
+      }.labelsHidden().pickerStyle(.menu).frame(width: 155)
+      .help("Auto nhận ô nhập. Enter hoặc T mở chat. Enter hoặc Esc đóng chat.")
   }
   private var applications: some View {
     Group {
@@ -1113,7 +1125,7 @@ struct Panel: View {
         if s.apps.isEmpty {
           VStack(spacing: 6) {
             Text("Chưa có ứng dụng nào").fontWeight(.semibold)
-            Text("Mọi ứng dụng đang theo tKey. Thêm ứng dụng để đặt Việt hay Anh riêng.")
+            Text("Thêm ứng dụng để chọn Việt, Anh hoặc Game Mode.")
               .font(.system(size: 13)).foregroundColor(p.muted)
           }.padding(28)
           divider

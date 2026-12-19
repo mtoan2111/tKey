@@ -10,6 +10,8 @@ use crate::{
 pub const CAPACITY: usize = 256;
 const RAW: usize = 64;
 const MAX: usize = 12;
+// Bounded context, including room for a separator, look-ahead and terminator.
+pub(crate) const CARET_BUFFER: usize = 16;
 const HISTORY: usize = 512;
 const VOWELS: &[u8] = b"aABeEioOQuUy";
 const TONES: [&str; 12] = [
@@ -420,6 +422,88 @@ pub struct Edit {
     pub count: usize,
 }
 impl Engine {
+    // A correction is a one-shot operation on a verified, already rendered
+    // syllable. Never replay it as Telex or add the document to typing history.
+    pub(crate) fn caret_tone(&self, code: u32) -> Option<u8> {
+        if self.english || self.encoding != 0 || code >= 128 || self.bypass {
+            return None;
+        }
+        match self.method.get(code as u8) {
+            Action::Tone(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    // Capture only our own current syllable before a tone or shape change.
+    // This is local to one event, never text copied from another application.
+    #[cfg(windows)]
+    pub(crate) fn replacement_source(&self, code: u32) -> Option<([u16; CARET_BUFFER], usize)> {
+        if self.english || self.encoding != 0 || self.bypass || code >= 128
+            || !matches!(
+                self.method.get(code as u8),
+                Action::Tone(_) | Action::Shape(_) | Action::Cross | Action::TelexW
+            )
+        {
+            return None;
+        }
+        let word = &self.word;
+        if word.len == 0 || word.extra != 0 {
+            return None;
+        }
+        let mut units = [0; CARET_BUFFER];
+        for (i, unit) in units[..word.len].iter_mut().enumerate() {
+            *unit = word.glyph(i);
+        }
+        Some((units, word.len))
+    }
+
+    pub(crate) fn reaccent(&self, code: u32, left: &[u16], right: u16) -> Option<Edit> {
+        fn boundary(u: u16) -> bool {
+            char::from_u32(u.into())
+                .is_some_and(|c| c.is_whitespace() || ".,;!?()[]{}“”«»".contains(c))
+        }
+        let tone = self.caret_tone(code)?;
+        if left.len() > CARET_BUFFER - 2 || (right != 0 && !boundary(right)) {
+            return None;
+        }
+        let start = left.iter().rposition(|&u| boundary(u)).map_or(0, |i| i + 1);
+        let syllable = &left[start..];
+        if syllable.is_empty() || syllable.len() > MAX {
+            return None;
+        }
+        let mut w = Word::default();
+        for &u in syllable {
+            if u < 128 && (u as u8).is_ascii_alphabetic() {
+                w.push(u as u8);
+            } else if !w.push_shaped(u.into()) {
+                return None;
+            }
+            if w.glyph(w.len - 1) != u {
+                return None;
+            }
+        }
+        let n = w.parse(false)?;
+        if w.tone == tone
+            || (matches!(tone, 2..=4)
+                && matches!(&w.letters[n.end..w.len], b"c" | b"ch" | b"k" | b"p" | b"t"))
+        {
+            return None;
+        }
+        w.tone = tone;
+        w.place(n, self.modern);
+        let first = (0..w.len).find(|&i| w.glyph(i) != syllable[i])?;
+        let count = w.len - first;
+        let mut edit = Edit {
+            erase: count,
+            units: [0; CAPACITY],
+            count,
+        };
+        for i in first..w.len {
+            edit.units[i - first] = w.glyph(i);
+        }
+        Some(edit)
+    }
+
     // Run the sample field independently of the system keyboard hook.
     pub fn preview(&self, text: &str) -> Vec<u16> {
         let mut sample = Self::new(false, self.modern, false);

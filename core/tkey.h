@@ -15,6 +15,14 @@ int tk_update_download(const char *version, void *context,
 // TK_CONSUMED for suppression, TK_DELETE for erase only, or the replacement length.
 enum { TK_CONSUMED = -1, TK_DELETE = -2, TK_RESTORE = 0x110000, TK_BYPASS = 0x110001, TK_RELAX = 0x110002,
        TK_MACRO_ENTER = 0x110003, TK_MACRO_SHIFT = 0x110004 };
+#ifdef __APPLE__
+void tk_game_reset(void);
+// Bit 0 composes this key, bit 1 resets composition, bit 2 indicates chat.
+uint8_t tk_game_event(uint8_t mode, uint8_t key, uint8_t action, bool up, bool repeated, bool editable);
+void tk_route_configure(size_t method, bool compatible, bool ready);
+bool tk_local_owns_input(void);
+bool tk_hook_owns_input(void);
+#endif
 void tk_configure(bool vni, bool modern, bool literal_address);
 void tk_options(bool free_marking, bool expand);
 bool tk_add(const char *key, const char *value);
@@ -32,6 +40,12 @@ bool tk_validate(const char *key,const char *value);
 const uint8_t *tk_sound(bool vi,size_t *len);
 size_t tk_convert(const uint8_t *data,size_t len,size_t from,size_t to,bool file,uint8_t *out,size_t cap);
 void tk_reset(void);
+enum { TK_CARET_BUFFER = 16 };
+bool tk_caret_tone(uint32_t code);
+// Pass min(caret, 14) units to the left and one on the right (0 at EOF).
+// The result is both the number of units to erase and the output length.
+int tk_reaccent(uint32_t code, const uint16_t *left, size_t len, uint16_t right,
+                uint16_t out[TK_CARET_BUFFER]);
 // Report modifier state after the event. Other keys cancel the gesture.
 bool tk_ctrl_shift(bool ctrl, bool shift, bool other);
 // True: word ended, pass the physical Space through. False: check the
