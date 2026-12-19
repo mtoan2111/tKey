@@ -46,10 +46,21 @@ final class Settings: ObservableObject {
         }
       }
       if oldValue != enabled && sound {
-        sounds.forEach { $0?.stop() }
-        sounds[enabled ? 1 : 0]?.play()
+        let mode = enabled
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.enabled == mode else { return }
+          self.sounds.forEach { $0?.stop() }
+          self.sounds[mode ? 1 : 0]?.play()
+        }
       }
-      apply()
+      // A foreground change can arrive inside the event tap. Keep route
+      // ownership synchronous, without writing preferences on every switch.
+      if restoring {
+        configureRoute()
+        tk_language_mode(!enabled, updateLanguage())
+      } else {
+        apply()
+      }
     }
   }
   @Published var compatibility = false { didSet { apply() } }
@@ -208,7 +219,7 @@ final class Settings: ObservableObject {
         restoring = false
       }
     }
-    refresh()
+    DispatchQueue.main.async { [weak self] in self?.refresh() }
   }
   func forgetModes() {
     states.removeAll()
@@ -261,19 +272,28 @@ final class Settings: ObservableObject {
     prefs.set(
       apps.filter { $0.value.vietnamese == false || $0.value.game != nil }.mapValues(\.name), forKey: "excludedApps")
     prefs.set(false, forKey: "allowOnly")
+    configureInput()
+  }
+  private func configureInput() {
     input.hasGames = apps.values.contains { $0.game != nil }
     let active = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     input.selectGame(active.flatMap { apps[$0]?.game } ?? 0)
     configureRoute()
     input.hot = hot
+    configureEngine()
+  }
+  private func updateLanguage() -> Bool {
     input.enabled =
       enabled || capitalize || autocorrect || (englishMacros && expand && !pairs.isEmpty)
     input.vietnamese = enabled
-    input.extended = extended
-    tk_configure(false, modern, literal)
     let allowMacros = expand && (enabled || englishMacros)
     input.macroKey = allowMacros ? macroKey : 0
-    tk_options(free, allowMacros)
+    return allowMacros
+  }
+  private func configureEngine() {
+    input.extended = extended
+    tk_configure(false, modern, literal)
+    tk_options(free, updateLanguage())
     var flags: UInt32 =
       (restore ? 1 : 0) | (spelling ? 0 : 2) | (enabled ? 0 : 4) | (exact ? 8 : 0)
       | (punctuation ? 16 : 0)

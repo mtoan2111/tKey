@@ -154,6 +154,7 @@ final class Input {
   var hasGames = false
   private(set) var gameMode: UInt8 = 0
   private(set) var chatting = false
+  private var blockGameRepeat = false
   private var gamePID: pid_t = -1
 
   func selectGame(_ mode: UInt8) {
@@ -171,6 +172,12 @@ final class Input {
   }
 
   private func gameAllows(_ code: Int, _ flags: CGEventFlags, _ repeated: Bool) -> Bool {
+    blockGameRepeat = false
+    // macOS explicitly marks repeats. A new non-repeat down can repair
+    // a release lost while the event tap was inactive.
+    if !repeated {
+      _ = tk_game_event(gameMode, UInt8(clamping: code), 0, true, false, false)
+    }
     let enter = code == kVK_Return || code == kVK_ANSI_KeypadEnter
     let action: UInt8
     if enter && flags.subtracting(.maskShift).isEmpty { action = 1 }
@@ -180,7 +187,11 @@ final class Input {
     var editable = false
     if gameMode == 1 {
       // Do not query accessibility for held movement keys.
-      if repeated && !chatting { return false }
+      if repeated && !chatting {
+        let result = tk_game_event(gameMode, UInt8(clamping: code), action, false, true, false)
+        blockGameRepeat = result & 8 != 0
+        return false
+      }
       let budget = AXBudget(limit: 0.006)
       if gamePID > 0, let raw = asElement(budget.attribute(
         AXUIElementCreateApplication(gamePID), "AXFocusedUIElement")),
@@ -194,6 +205,7 @@ final class Input {
       }
     }
     let result = tk_game_event(gameMode, UInt8(clamping: code), action, false, repeated, editable)
+    blockGameRepeat = result & 8 != 0
     if result & 2 != 0 {
       chatting = result & 4 != 0
       reset()
@@ -215,6 +227,7 @@ final class Input {
   private var source: CFRunLoopSource?
   private var mouseMonitor: Any?
   private var activationMonitor: NSObjectProtocol?
+  private var wakeMonitor: NSObjectProtocol?
   private var prepared: pid_t = -1
   private var teamsRefresh: TimeInterval = 0
   private var pid: pid_t = -1
@@ -373,7 +386,10 @@ final class Input {
     if let activationMonitor {
       NSWorkspace.shared.notificationCenter.removeObserver(activationMonitor)
     }
+    if let wakeMonitor { NSWorkspace.shared.notificationCenter.removeObserver(wakeMonitor) }
+    wakeMonitor = nil
     activationMonitor = nil
+    if gameMode != 0 { clearGame() }
     prepared = -1
     source = nil
     tap = nil
@@ -434,6 +450,13 @@ final class Input {
       stop()
       return .unavailable
     }
+    wakeMonitor = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.gamePID = -1
+      self.clearGame()
+    }
     activationMonitor = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
     ) { [weak self] notification in
@@ -454,7 +477,9 @@ final class Input {
     mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [
       .leftMouseDown, .rightMouseDown, .otherMouseDown,
     ]) { [weak self] event in
-      self?.navigate(event.type == .leftMouseDown && event.clickCount == 1)
+      guard let self else { return }
+      if self.gameMode != 0 && !self.chatting && self.pendingRange == nil { return }
+      self.navigate(event.type == .leftMouseDown && event.clickCount == 1)
     }
     return .ready
   }
@@ -777,10 +802,13 @@ final class Input {
     let start: Int
     let count: Int
     let expires: TimeInterval
+    var lateUntil: TimeInterval = 0
   }
   private var pendingRange: PendingRange?
 
-  private func restoreRange(_ range: PendingRange, generation: Int) -> Bool {
+  private func restoreRange(
+    _ range: PendingRange, generation: Int, onMatch: () -> Void
+  ) -> Bool {
     let budget = AXBudget(limit: 0.008)
     let field = range.field
     guard generation == keyGeneration, !IsSecureEventInputEnabled(),
@@ -789,6 +817,7 @@ final class Input {
     else { return false }
     // An unrelated selection belongs to the application or the user.
     guard start == range.start, length == range.count else { return true }
+    onMatch()
     var insertion = CFRange(location: start + length, length: 0)
     guard let collapsed = AXValueCreate(.cfRange, &insertion),
       generation == keyGeneration, !IsSecureEventInputEnabled(), budget.canWait(0)
@@ -812,7 +841,17 @@ final class Input {
       let field = editor(raw, budget), CFEqual(field, range.field)
     else { return false }
     pendingRange = nil
-    if restoreRange(range, generation: keyGeneration) { return false }
+    var matched = false
+    if restoreRange(range, generation: keyGeneration, onMatch: { matched = true }) {
+      // An acknowledged selection can still be queued behind a stale
+      // caret. Recheck once the next physical key arrives, without ever
+      // retransmitting the original selection or text.
+      if !matched, ProcessInfo.processInfo.systemUptime < range.lateUntil,
+        case .position(let position, 0) = caret(field, budget), position == range.start + range.count {
+        pendingRange = range
+      }
+      return false
+    }
     guard !IsSecureEventInputEnabled(),
       case .position(range.start, range.count) = caret(field, AXBudget(limit: 0.004))
     else { return false }
@@ -875,11 +914,15 @@ final class Input {
       guard case .position(start, count) = caret(field, budget) else { return false }
       return true
     }
-    func collapseOurs() -> Bool {
-      let range = PendingRange(field: field, start: start, count: count,
-        expires: ProcessInfo.processInfo.systemUptime + 30)
-      let restored = restoreRange(range, generation: generation)
-      if !restored { pendingRange = range }
+    func collapseOurs(mayArriveLate: Bool = false) -> Bool {
+      var range = PendingRange(field: field, start: start, count: count,
+        expires: ProcessInfo.processInfo.systemUptime + 2)
+      var matched = false
+      let restored = restoreRange(range, generation: generation, onMatch: { matched = true })
+      if mayArriveLate && !matched {
+        range.lateUntil = ProcessInfo.processInfo.systemUptime + 0.15
+        pendingRange = range
+      } else if !restored { pendingRange = range }
       return restored
     }
     let replacement = String(decoding: text, as: UTF16.self) as CFString
@@ -887,7 +930,24 @@ final class Input {
       case .position(pos, 0) = caret(field, budget), sameEditor()
     else { return false }
     let status = AXUIElementSetAttributeValue(field, rangeKey, selected)
-    if status == .success, sameEditor(), selectedHere(),
+    // A provider can acknowledge the setter while still reporting the
+    // previous insertion point. Poll only reads, only at that exact point.
+    var observed = false
+    if status == .success {
+      for delay in [0.0, 0.0005, 0.001, 0.002] {
+        guard budget.canWait(delay + 0.001) else { break }
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        guard sameEditor(), case .position(let at, let size) = caret(field, budget) else { break }
+        if at == start && size == count { observed = true; break }
+        if at != pos || size != 0 { break }
+      }
+    }
+    if !observed && (status == .success || status == .cannotComplete) {
+      _ = collapseOurs(mayArriveLate: true)
+      reset()
+      return true
+    }
+    if observed, sameEditor(), selectedHere(),
       units(before: pos, count: count, in: field, budget) == original,
       selectedHere(), sameEditor(), selectedHere(), budget.canWait(0)
     {
@@ -1075,7 +1135,7 @@ final class Input {
         frontChanged(front.bundleIdentifier)
       }
       if gameMode != 0 && !gameAllows(code, modifiers,
-        event.getIntegerValueField(.keyboardEventAutorepeat) != 0) { return false }
+        event.getIntegerValueField(.keyboardEventAutorepeat) != 0) { return blockGameRepeat }
     }
     if gameMode != 0 && !chatting && type == .flagsChanged { return false }
     if modifierShortcut(type, code: code, flags: event.flags) { toggle() }

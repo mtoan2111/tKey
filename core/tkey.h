@@ -17,7 +17,8 @@ enum { TK_CONSUMED = -1, TK_DELETE = -2, TK_RESTORE = 0x110000, TK_BYPASS = 0x11
        TK_MACRO_ENTER = 0x110003, TK_MACRO_SHIFT = 0x110004 };
 #ifdef __APPLE__
 void tk_game_reset(void);
-// Bit 0 composes this key, bit 1 resets composition, bit 2 indicates chat.
+// Bit 0 composes this key, bit 1 resets composition, bit 2 indicates chat,
+// bit 3 suppresses only a repeat that originated in chat.
 uint8_t tk_game_event(uint8_t mode, uint8_t key, uint8_t action, bool up, bool repeated, bool editable);
 void tk_route_configure(size_t method, bool compatible, bool ready);
 bool tk_local_owns_input(void);
@@ -25,6 +26,7 @@ bool tk_hook_owns_input(void);
 #endif
 void tk_configure(bool vni, bool modern, bool literal_address);
 void tk_options(bool free_marking, bool expand);
+void tk_language_mode(bool english, bool expand);
 bool tk_add(const char *key, const char *value);
 const char *tk_dictionary(void);
 bool tk_disable_rule(const char *key);

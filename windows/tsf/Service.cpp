@@ -119,7 +119,10 @@ bool ordinary(ITfContext *ctx,TfEditCookie ec,ITfRange *at){
 struct Snapshot {
     WCHAR text[TK9_CAP]{};
     LONG left=0,right=0,position=-1;
-    bool read(ITfRange *point,TfEditCookie ec){
+    // Zero denotes a proven document boundary. A successful zero-width
+    // shift alone may also mean the provider stopped at an internal boundary.
+    WCHAR next=0xffff;
+    bool read(ITfContext *ctx,ITfRange *point,TfEditCookie ec){
         Ptr<ITfRangeACP> acp;
         LONG length=0;
         if(point->QueryInterface(IID_ITfRangeACP,acp.out())==S_OK &&
@@ -135,10 +138,18 @@ struct Snapshot {
         ULONG count=0;
         if(range->GetText(ec,0,text,TK9_CAP,&count)!=S_OK || count!=ULONG(left+right)) return false;
         for(ULONG i=0;i<count;++i) if(!text[i] || text[i]==0xfffc) return false;
+        if(right) next=text[left];
+        else {
+            Ptr<ITfRange> end;
+            BOOL equal=FALSE;
+            if(ctx->GetEnd(ec,&end.p)==S_OK && end.p &&
+               point->IsEqualStart(ec,end.p,TF_ANCHOR_END,&equal)==S_OK && equal)
+                next=0;
+        }
         return true;
     }
     bool same(const Snapshot &other) const {
-        return left==other.left && right==other.right && position==other.position &&
+        return next==other.next && left==other.left && right==other.right && position==other.position &&
                !memcmp(text,other.text,(left+right)*sizeof(WCHAR));
     }
 };
@@ -227,18 +238,24 @@ struct Service final: ITfTextInputProcessor,ITfKeyEventSink,Lifetime {
         focused=active && manager.p;
         forget();context.reset();foreground(focused);return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* ctx,WPARAM k,LPARAM,BOOL* eat) override {
+    uint32_t candidate(ITfContext *ctx,WPARAM k,LPARAM flags) {
+        // Bit 30 marks a key already down. Its original press might have
+        // belonged to gameplay, before this service was given ownership.
+        if(!ctx || !focused || busy || !manager.p ||
+           (k!=VK_BACK && (flags & (1L<<30))) || !tk_source_allowed(source)) return 0;
+        return letter(k);
+    }
+    HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* ctx,WPARAM k,LPARAM flags,BOOL* eat) override {
         if(!eat) return E_POINTER;
-        if(!tk_source_allowed(source)){*eat=FALSE;forget();return S_OK;}
-        *eat=ctx && !busy && letter(k)!=0;
+        *eat=candidate(ctx,k,flags)!=0;
         if(!*eat && k!=VK_SHIFT && k!=VK_LSHIFT && k!=VK_RSHIFT) forget();
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext *ctx,WPARAM k,LPARAM,BOOL *eat) override {
+    HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext *ctx,WPARAM k,LPARAM flags,BOOL *eat) override {
         if(!eat) return E_POINTER;
         *eat=FALSE;
-        uint32_t key=letter(k);
-        if(!key || busy || !ctx || !manager.p || !tk_source_allowed(source)){forget();return S_OK;}
+        uint32_t key=candidate(ctx,k,flags);
+        if(!key){forget();return S_OK;}
         busy=true;
         if(ctx!=context.p){forget();context.reset(ctx);}
         Edit *edit=new(std::nothrow) Edit(this,ctx,key);
@@ -283,14 +300,14 @@ HRESULT Edit::DoEditSession(TfEditCookie ec){
     Selection selection;
     auto focus=selection.read(ctx.p,ec);
     Snapshot before;
-    if(!focus || !ordinary(ctx.p,ec,focus) || !valid() || !before.read(focus,ec) || !valid())
+    if(!focus || !ordinary(ctx.p,ec,focus) || !valid() || !before.read(ctx.p,focus,ec) || !valid())
         return S_FALSE;
     if(owner->expected>=0 && before.position!=owner->expected) tk9_reset(owner->word);
     uint16_t left[TK9_CAP]{};
     for(LONG i=0;i<before.left;++i) left[i]=before.text[i];
     TK9Change change{};
     planned=true;
-    if(!tk9_plan(owner->word,key,left,before.left,before.text[before.left],&change)){
+    if(!tk9_plan(owner->word,key,left,before.left,before.next,&change)){
         owner->expected=before.position<0 || before.position>=LONG_MAX-1 ? -1 :
                         before.position+(key==8?-1:1);
         return S_OK;
@@ -302,7 +319,7 @@ HRESULT Edit::DoEditSession(TfEditCookie ec){
     auto point=again.read(ctx.p,ec);
     if(!point || point->IsEqualStart(ec,focus,TF_ANCHOR_START,&same)!=S_OK || !same ||
        !enabled(ctx.p) || !ordinary(ctx.p,ec,point) || !valid() ||
-       !last.read(point,ec) || !last.same(before)) return S_FALSE;
+       !last.read(ctx.p,point,ec) || !last.same(before)) return S_FALSE;
     LONG moved=0,delta=-LONG(change.erase);
     Ptr<ITfRange> target;
     if(point->Clone(&target.p)!=S_OK ||
@@ -348,6 +365,33 @@ struct Factory final: IClassFactory,Lifetime {
 
 // Registration is an explicit operation, never part of loading the DLL.
 // Refuse to overwrite an existing registration or remove someone else's DLL.
+// Reject development/output directories for a machine-wide COM server.
+// Check the resolved filesystem path, including junctions. The installer
+// must additionally verify the signature and ACLs of its install directory.
+bool machineLocation(const WCHAR *path){
+    auto resolve=[](const WCHAR *input,WCHAR *out)->bool {
+        HANDLE file=CreateFileW(input,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                                nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+        if(file==INVALID_HANDLE_VALUE) return false;
+        DWORD size=GetFinalPathNameByHandleW(file,out,MAX_PATH,FILE_NAME_NORMALIZED|VOLUME_NAME_NT);
+        CloseHandle(file);
+        return size>0 && size<MAX_PATH;
+    };
+    WCHAR actual[MAX_PATH]{},folder[MAX_PATH]{},root[MAX_PATH]{};
+    if(!resolve(path,actual)) return false;
+    auto inside=[&]{
+        if(!resolve(folder,root)) return false;
+        int n=lstrlenW(root);
+        return n>0 && lstrlenW(actual)>n && actual[n]==L'\\' &&
+            CompareStringOrdinal(actual,n,root,n,TRUE)==CSTR_EQUAL;
+    };
+    UINT n=GetSystemDirectoryW(folder,MAX_PATH);
+    if(n && n<MAX_PATH && inside()) return true;
+    DWORD bytes=sizeof folder;
+    return RegGetValueW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
+        L"ProgramFilesDir",RRF_RT_REG_SZ,nullptr,folder,&bytes)==ERROR_SUCCESS && inside();
+}
+
 struct Registration {
     const WCHAR *step=L"CoInitializeEx";
     HRESULT rollback=S_OK;
@@ -357,6 +401,10 @@ HRESULT registration(bool install,Registration &report,HKEY scope=HKEY_CURRENT_U
     WCHAR name[40]{}, path[MAX_PATH]{};
     DWORD size=GetModuleFileNameW(module,path,MAX_PATH);
     if(!size || size>=MAX_PATH || !StringFromGUID2(cls,name,40)) return E_FAIL;
+    if(install && scope==HKEY_LOCAL_MACHINE && !machineLocation(path)){
+        report.step=L"VerifyMachineLocation";
+        return E_ACCESSDENIED;
+    }
     WCHAR key[128]=L"Software\\Classes\\CLSID\\";
     lstrcatW(key,name);
     report.step=L"CreateProfiles";
@@ -374,6 +422,16 @@ HRESULT registration(bool install,Registration &report,HKEY scope=HKEY_CURRENT_U
                         IID_ITfCategoryMgr,categories.out());
     if(FAILED(hr)) return hr;
     HKEY parent=nullptr;
+    auto ensureAbsent=[&]()->HRESULT {
+        Ptr<IEnumGUID> services;
+        HRESULT result=list->EnumInputProcessorInfo(&services.p);
+        if(FAILED(result)) return result;
+        if(!services.p) return E_UNEXPECTED;
+        GUID existing{};
+        while((result=services->Next(1,&existing,nullptr))==S_OK)
+            if(existing==cls) return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+        return result==S_FALSE?S_OK:(FAILED(result)?result:E_UNEXPECTED);
+    };
     if(!install){
         report.step=L"VerifyOwner";
         WCHAR registered[MAX_PATH]{};
@@ -395,6 +453,11 @@ HRESULT registration(bool install,Registration &report,HKEY scope=HKEY_CURRENT_U
                 report.rollback=categories->RegisterCategory(cls,GUID_TFCAT_TIP_KEYBOARD,cls);
             return hr;
         }
+        // Do not erase a shared service or its DLL if the provider still
+        // enumerates it. Report the exact phase for installer recovery.
+        report.step=L"VerifyRemoval";
+        hr=ensureAbsent();
+        if(hr!=S_OK) return hr;
         report.step=L"DeleteCOM";
         // MinGW may evaluate HRESULT_FROM_WIN32 arguments twice.
         error=RegDeleteTreeW(scope,key);
@@ -403,14 +466,8 @@ HRESULT registration(bool install,Registration &report,HKEY scope=HKEY_CURRENT_U
     // Profile registrations can outlive a local COM key or belong to
     // another installation. Never adopt or roll back an existing service.
     report.step=L"CheckExistingService";
-    Ptr<IEnumGUID> services;
-    hr=list->EnumInputProcessorInfo(&services.p);
-    if(FAILED(hr)) return hr;
-    if(!services.p) return E_UNEXPECTED;
-    GUID existing{};
-    while((hr=services->Next(1,&existing,nullptr))==S_OK)
-        if(existing==cls) return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-    if(hr!=S_FALSE) return FAILED(hr)?hr:E_UNEXPECTED;
+    hr=ensureAbsent();
+    if(hr!=S_OK) return hr;
     report.step=L"CreateCOM";
     DWORD disposition=0;
     LONG error=RegCreateKeyExW(scope,key,0,nullptr,0,KEY_WRITE,
@@ -435,7 +492,10 @@ HRESULT registration(bool install,Registration &report,HKEY scope=HKEY_CURRENT_U
         if(hr==S_OK){
             report.step=L"RegisterCategory";
             hr=categories->RegisterCategory(cls,GUID_TFCAT_TIP_KEYBOARD,cls);
-            if(hr!=S_OK) report.rollback=profiles->UnregisterProfile(cls,language,profile,0);
+            if(hr!=S_OK) {
+                report.rollback=profiles->UnregisterProfile(cls,language,profile,0);
+                if(report.rollback==S_OK) report.rollback=ensureAbsent();
+            }
         }
     }
     if(hr!=S_OK){

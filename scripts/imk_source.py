@@ -41,19 +41,26 @@ def main():
     method = 'VNI' if args.vni else 'Telex'
     identifier = 'vn.tkey.inputmethod.E10' + method
     app = Path.home() / 'Library/Input Methods' / ('tKey E10 ' + method + '.app')
-    if args.action != 'status':
+    installed = app.exists()
+    if args.action != 'status' or installed:
         info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
         expected = {'CFBundleIdentifier': identifier, 'TISInputSourceID': identifier,
-                    'CFBundleVersion': '12', 'CFBundleExecutable': 'tKeyIMK'}
+                    'CFBundleVersion': '13', 'CFBundleExecutable': 'tKeyIMK'}
         if app.is_symlink() or any(info.get(k) != v for k, v in expected.items()):
-            raise SystemExit('Expected the installed E10 revision 2 bundle.')
+            raise SystemExit('Expected the installed E10 R4 bundle (build 13).')
         subprocess.run(['codesign', '--verify', '--strict', app], check=True)
+        print(f"Installed IMK build 13 ({identifier}).")
+    else:
+        print("No local E10 R4 bundle found. TIS status alone cannot verify the build.")
     source = Path(__file__).resolve().parents[1] / 'macos/imk/source.c'
     with tempfile.TemporaryDirectory() as folder:
         tool = Path(folder) / 'source'
         subprocess.run(['xcrun', 'clang', '-Wall', '-Wextra', source, '-framework',
                         'Carbon', '-framework', 'CoreFoundation', '-o', tool], check=True)
         result = configure(tool, args.action, app, identifier)
+    if result == 0 and not installed:
+        print("TIS reports a selected source without a verified local bundle.")
+        return 1
     if result == 3:
         print('Disabled. Add the input source in System Settings > Keyboard, then run status.')
     elif result == 5:

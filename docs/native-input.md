@@ -1,6 +1,6 @@
 # tKey E10 · Chọn nguồn nhập và bộ gõ tương thích
 
-E10 là bản thử cho Windows 10 trở lên và macOS 13 trở lên. Ứng dụng khay, DLL TSF và app InputMethodKit được build riêng. **Chỉ ghép các thành phần E10 với nhau.** Trước khi thử hãy đóng các bộ gõ khác và bỏ chọn nguồn nhập E9. Không cài đè bản đang dùng. Ứng dụng khay giữ mã phiên bản 0.3.8 vì chưa phát hành.
+E10 là bản thử cho Windows 10 trở lên và macOS 13 trở lên. Ứng dụng khay, DLL TSF và app InputMethodKit được build riêng. **Dựng mọi thành phần từ cùng commit [E10 R4](e10-r4.md). IMK hiện dùng build 13.** Trước khi thử hãy đóng các bộ gõ khác và bỏ chọn nguồn nhập E9. Không cài đè bản đang dùng. Ứng dụng khay giữ mã phiên bản 0.3.8 vì chưa phát hành.
 
 ## Cách sử dụng
 
@@ -102,3 +102,11 @@ R2 giữ mã phiên bản khay 0.3.8 và định danh hồ sơ của E10. Dùng 
 - Trong trình duyệt, khi sửa dấu hoặc đổi hình dạng chữ trong phạm vi tối đa 12 đơn vị UTF-16, khay ưu tiên thay vùng văn bản được Trợ năng xác minh. Trong các ứng dụng ChatGPT, Atlas và Codex đã nhận diện, nếu thiếu đường thay an toàn, giữ phím gốc thay vì xóa trước. Có thể còn nguyên vax trong ô không hỗ trợ.
 - Trên Windows, bộ gõ mở rộng đối chiếu từ hiện tại sang phím đổi hình dạng trong ô Edit được hỗ trợ. Vẫn bỏ qua phím mô phỏng. Tách kết quả gõ thủ công và tự động.
 - DllRegisterServer vẫn dùng lớp COM theo tài khoản. DllInstall với tham số machine dành riêng cho trình cài đặt triển khai DLL tin cậy ở thư mục được bảo vệ cho mọi tài khoản. Trình cài đặt chịu trách nhiệm kiểm tra chữ ký, đường dẫn và quyền trước khi gọi. Gỡ bằng đúng DLL, cùng phạm vi. Bản thử không tự chuyển phạm vi và không tự nâng quyền khi RegisterProfile thất bại. Không cài DLL thử chưa ký ở phạm vi máy.
+
+## E10 R4 · Xác minh trước khi chạy
+
+- Đóng bản cũ và dựng lại cả khay lẫn nguồn đang thử. Định danh nguồn E10 không đổi. Khay vẫn báo 0.3.8. Ghi commit, đường dẫn tệp đã nạp, kiến trúc và nguồn thực tế trong ứng dụng đích.
+- macOS dùng **IMK build 13**. Chạy `python3 scripts/imk_source.py status` và thêm `--vni` cho VNI. Khi có app, công cụ kiểm tra định danh, build và chữ ký cả khi chỉ đọc trạng thái. Nếu TIS báo đang chọn nhưng thiếu app tại đường dẫn dự kiến, status trả 1. Kiểm tra app đã nạp bằng tiến trình thực tế vì hệ thống có thể vẫn đang chạy bản cũ. Chữ ký hợp lệ chưa xác nhận nguồn đang được dùng.
+- Windows dùng đúng DLL cùng kiến trúc. Với tài khoản thử được phép, ghi riêng từng bước cài, gỡ, cài lại, HRESULT và kết quả hoàn tác. Bước VerifyRemoval dừng nếu CLSID còn được liệt kê. Giữ DLL và thông tin COM để chẩn đoán. Không xóa thủ công dịch vụ dùng chung. Mã lỗi Wine và Windows có thể khác nhau.
+- Chỉ trình cài đặt tin cậy mới được dùng DllInstall với tham số machine. Nếu dùng regsvr32 cho riêng DllInstall thì phải kết hợp /n với /i:machine để tránh gọi thêm DllRegisterServer. R4 kiểm tra đường dẫn thực dưới Program Files hoặc thư mục hệ thống. Trình cài đặt vẫn phải kiểm tra chữ ký và quyền ghi. Không dùng phạm vi máy cho DLL thử chưa ký.
+- TSF và IMK bỏ qua phím chữ lặp từ hệ điều hành, vẫn xử lý Backspace lặp. Kiểm tra cả lặp ngoài game. TSF dùng cùng điều kiện sơ bộ ở hai callback. Sau kiểm tra tài liệu, dịch vụ vẫn có thể từ chối sửa. Nếu chưa xác nhận cuối văn bản và chưa đọc được ký tự phải, không suy ra biên từ. Ghi bố cục thực tế cho `1234[]`, Shift và VNI. Không ép bố cục US.

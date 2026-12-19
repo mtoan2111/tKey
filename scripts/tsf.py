@@ -42,7 +42,7 @@ if msvc:
     run('rc.exe','/nologo','/iwindows','/fo'+str(resource),'windows/tsf/service.rc')
     run('cl.exe','/nologo','/std:c++17','/EHsc','/O2','/MT','/LD','/W4',
         *(['/DTKEY_VNI'] if args.vni else []),source,'/Fo'+str(build/'tsf.obj'),resource,archive,
-        '/link','/DEF:'+exports,'/OUT:'+str(dll),'/IMPLIB:'+str(build/'tsf.lib'),
+        '/link','/DEPENDENTLOADFLAG:0x800','/OPT:REF','/DEF:'+exports,'/OUT:'+str(dll),'/IMPLIB:'+str(build/'tsf.lib'),
         'user32.lib','ole32.lib','oleaut32.lib','uuid.lib','advapi32.lib',
         'ntdll.lib','ws2_32.lib','bcrypt.lib','userenv.lib','synchronization.lib',
         'kernel32.lib','dbghelp.lib','legacy_stdio_definitions.lib')
@@ -56,7 +56,7 @@ else:
     if probes:
         run(zig,'ar','d',archive,*probes)
     run(zig,'c++','-target',('x86' if args.arch=='x86' else triple)+'-windows-gnu',
-        '-std=c++17','-Wall','-Wextra','-Os','-s','-fno-rtti','-fno-exceptions','-shared',
+        '-std=c++17','-Wall','-Wextra','-Os','-s','-fno-rtti','-fno-exceptions','-shared','-Wl,--gc-sections',
         *(['-DTKEY_VNI'] if args.vni else []),source,exports,resource,archive,'-ladvapi32','-lole32',
         '-loleaut32','-luuid','-luser32','-lws2_32','-luserenv','-lntdll','-lbcrypt',
         '-lapi-ms-win-core-synch-l1-2-0','-o',dll)
