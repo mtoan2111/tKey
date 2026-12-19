@@ -23,7 +23,7 @@ for path in ('LICENSE','NOTICE.md','x-unikey-1.0.4/COPYING','x-unikey-1.0.4/AUTH
     shutil.copy(path, resources)
 info = dict(CFBundleName=name, CFBundleDisplayName=name, CFBundleIdentifier=identifier,
             CFBundleExecutable=exe.name, CFBundleIconFile='tKey.icns', CFBundlePackageType='APPL',
-            CFBundleShortVersionString='0.3.8', CFBundleVersion='13', NSPrincipalClass='NSApplication',
+            CFBundleShortVersionString='0.3.8', CFBundleVersion='14', NSPrincipalClass='NSApplication',
             LSMinimumSystemVersion='13.0', LSUIElement=True, NSHighResolutionCapable=True,
             InputMethodConnectionName=identifier + '_Connection',
             InputMethodServerControllerClass='TKeyController', TKeyVNI=args.vni,

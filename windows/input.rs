@@ -29,6 +29,8 @@ static GAME_MODE: AtomicUsize = AtomicUsize::new(0);
 // Bit 2 is published by the same CAS as the two classification bits.
 // A new generation invalidates both pieces of evidence together.
 const CHAT_EDIT: usize = 4;
+// This combination is never an editable field. A focus change cancels it.
+const AFTER_ESCAPE: usize = UNKNOWN | CHAT_EDIT;
 static FIELD: AtomicUsize = AtomicUsize::new(UNKNOWN);
 static NOTIFY: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
 // Shared by the hook thread and the UI Automation thread. Never hold the lock
@@ -42,12 +44,14 @@ const POWER_BROADCAST: u32 = 0x218;
 const RESUME_SUSPEND: usize = 7;
 const RESUME_AUTOMATIC: usize = 18;
 pub(super) const WATCHDOG: usize = 803;
+pub(super) const RECOVER_EDIT: usize = 821;
 pub(super) const WATCHDOG_MS: u32 = 5000;
 thread_local! {
     // No text is retained while a field is unclassified. This token
     // permits a single bounded re-read on the very next key.
     static MISSED_START: Cell<Option<(HWND,usize,Instant)>> = const { Cell::new(None) };
     static PENDING_RANGE: Cell<Option<PendingRange>> = const { Cell::new(None) };
+    static DEFERRED_CHAR: Cell<Option<(usize, u16, bool)>> = const { Cell::new(None) };
     static FIRST_FOCUS_KEY: Cell<bool> = const { Cell::new(false) };
     static CARET_SOURCE: Cell<Option<HWND>> = const { Cell::new(None) };
     static EDIT_CARET:Cell<Option<(HWND, usize)>>=const {Cell::new(None)};
@@ -552,10 +556,20 @@ unsafe fn control_owner(field: HWND) -> (u32, u32, HWND) {
 
 impl PendingRange {
     unsafe fn restore(self, wait: u32, deselect: bool) -> bool {
+        // A timed-out edit must still leave time to verify and collapse our range.
+        let previous = KEY_LIMIT.replace(RECOVERY_LIMIT.get().or(KEY_LIMIT.get()));
+        let result = self.restore_inner(wait, deselect);
+        KEY_LIMIT.set(previous);
+        result
+    }
+
+    unsafe fn restore_inner(self, wait: u32, deselect: bool) -> bool {
         use windows_sys::Win32::UI::Controls::EM_SETSEL;
         let field = self.field;
         let valid = || {
-            Instant::now() < self.expires
+            // Allow one second of grace for a final cleanup, never reuse
+            // offsets from an editor left idle indefinitely.
+            Instant::now() < self.expires + Duration::from_secs(1)
                 && self.owner.0 != 0
                 && self.owner.1 != 0
                 && !self.owner.2.is_null()
@@ -590,6 +604,101 @@ impl PendingRange {
         // Delivery does not imply the control accepted the request.
         edit_selection(field).is_some_and(|range| range != (self.start, self.end))
     }
+}
+
+// Defer at most one printable character while the host is unresponsive.
+// Never retain a command, replay the tone edit or send input to another field.
+unsafe fn defer_printable(range: PendingRange, event: &KBDLLHOOKSTRUCT) {
+    let stamp = FIELD.load(Acquire);
+    if stamp & 3 != 0
+        || WINDOW.get().is_null()
+        || !hook_owns(range.field)
+        || control_owner(range.field) != range.owner
+        || !PREFS.get().enabled
+        || GetWindowLongW(range.field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER) != 0
+    {
+        return;
+    }
+    let mut state = [0; 256];
+    state[VK_SHIFT as usize] = if down(VK_SHIFT) { 128 } else { 0 };
+    state[VK_CAPITAL as usize] = (GetKeyState(VK_CAPITAL as i32) & 1) as u8;
+    let mut text = [0; 8];
+    if ToUnicodeEx(
+        event.vkCode,
+        event.scanCode,
+        state.as_ptr(),
+        text.as_mut_ptr(),
+        8,
+        4,
+        GetKeyboardLayout(range.owner.0),
+    ) == 1
+        && (32..=126).contains(&text[0])
+        && SetTimer(WINDOW.get(), RECOVER_EDIT, 64, None) != 0
+    {
+        DEFERRED_CHAR.set(Some((stamp, text[0], false)));
+    }
+}
+
+pub(super) unsafe fn recover_edit() {
+    use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
+    let hwnd = WINDOW.get();
+    let Some((stamp, unit, mut collapsed)) = DEFERRED_CHAR.take() else {
+        KillTimer(hwnd, RECOVER_EDIT);
+        return;
+    };
+    let Some(range) = PENDING_RANGE.get() else {
+        KillTimer(hwnd, RECOVER_EDIT);
+        return;
+    };
+    let field = range.field;
+    let current = || {
+        Instant::now() < range.expires + Duration::from_millis(250)
+            && FIELD.load(Acquire) == stamp
+            && PREFS.get().enabled
+            && GetForegroundWindow() == range.owner.2
+            && focused_control(range.owner.2) == Some(field)
+            && control_owner(field) == range.owner
+            && hook_owns(field)
+            && GetWindowLongW(field, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER) == 0
+    };
+    let flags = SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT;
+    if current() {
+        let mut bounds = read_selection(field, 4);
+        if !collapsed && bounds == Some((range.start, range.end)) && current() {
+            // Only request this collapse once. A timeout here may still be
+            // followed by the expected caret on a later timer tick.
+            bounded_message(
+                field,
+                EM_SETSEL,
+                range.end,
+                range.end as isize,
+                flags,
+                6,
+                null_mut(),
+            );
+            collapsed = true;
+            bounds = read_selection(field, 6);
+        }
+        if bounds.is_none() && current() {
+            DEFERRED_CHAR.set(Some((stamp, unit, collapsed)));
+            return;
+        }
+        if collapsed && bounds == Some((range.end, range.end)) && current() {
+            PENDING_RANGE.set(None);
+            let text = [unit, 0];
+            // One undoable insertion. Never replay even on timeout.
+            bounded_message(
+                field,
+                EM_REPLACESEL,
+                1,
+                text.as_ptr() as isize,
+                flags,
+                12,
+                null_mut(),
+            );
+        }
+    }
+    KillTimer(hwnd, RECOVER_EDIT);
 }
 
 // Never queue Backspace for an edit we can address to a specific control.
@@ -657,7 +766,7 @@ unsafe fn replace_native(
         expires: Instant::now() + Duration::from_secs(2),
     };
     let collapse_ours = |timed_out: bool| {
-        let restored = range.restore(if timed_out { 36 } else { 4 }, false);
+        let restored = range.restore(if timed_out { 8 } else { 4 }, false);
         // A responsive control may reject (end, end) but accept the
         // standard (-1, 0) deselection. Recheck owner and exact selection
         // first, while we still know which control made the selection.
@@ -853,6 +962,7 @@ fn observe(rx: mpsc::Receiver<()>) {
         {
             let mut retry = FocusRetry::default();
             let mut delay = None;
+            let mut settling: Option<(usize, Instant)> = None;
             loop {
                 match delay.take() {
                     Some(wait) => match rx.recv_timeout(wait) {
@@ -882,6 +992,21 @@ fn observe(rx: mpsc::Receiver<()>) {
                     }
                 }
                 let stamp = FIELD.load(Acquire);
+                // Let the host process Esc before querying the old focus.
+                // Only the UIA worker waits. A new generation bypasses the wait.
+                if stamp & 7 == AFTER_ESCAPE {
+                    let now = Instant::now();
+                    let end = match settling {
+                        Some((old, end)) if old == stamp => end,
+                        _ => now + Duration::from_millis(24),
+                    };
+                    settling = Some((stamp, end));
+                    if end > now {
+                        delay = Some(end - now);
+                        continue;
+                    }
+                }
+                settling = None;
                 let hwnd = GetForegroundWindow();
                 let mut kind = UNKNOWN;
                 let mut chat_edit = false;
@@ -948,6 +1073,7 @@ fn observe(rx: mpsc::Receiver<()>) {
     }
 }
 fn clear_composition(keep: bool) {
+    DEFERRED_CHAR.set(None);
     HANDOFF.set(None);
     MISSED_START.set(None);
     FIRST_FOCUS_KEY.set(false);
@@ -963,11 +1089,13 @@ fn clear_composition(keep: bool) {
 }
 
 fn reset(keep: bool) {
+    invalidate(keep, UNKNOWN);
+}
+
+fn invalidate(keep: bool, state: usize) {
     clear_composition(keep);
     FIELD
-        .try_update(AcqRel, Acquire, |v| {
-            Some((v.wrapping_add(8) & !7) | UNKNOWN)
-        })
+        .try_update(AcqRel, Acquire, |v| Some((v.wrapping_add(8) & !7) | state))
         .ok();
     if let Some(tx) = NOTIFY.get() {
         let _ = tx.try_send(());
@@ -1001,11 +1129,7 @@ unsafe extern "system" fn click(code: i32, msg: usize, data: isize) -> isize {
             } else {
                 focused_control(GetForegroundWindow()).unwrap_or(null_mut())
             };
-            if Instant::now() >= range.expires
-                || target.is_null()
-                || target == range.field
-                || IsChild(range.field, target) != 0
-            {
+            if target.is_null() || target == range.field || IsChild(range.field, target) != 0 {
                 PENDING_RANGE.set(None);
             }
         }
@@ -1049,15 +1173,14 @@ unsafe fn ctrl_shift(vk: u16, up: bool) -> bool {
 // entire field to find the selection.
 thread_local! {
     static KEY_LIMIT: Cell<Option<Instant>> = const { Cell::new(None) };
+    static RECOVERY_LIMIT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-// One budget per callback. Reserve 8 ms for recovering a selection.
+// Stop ordinary sends at 32 ms. Only verified recovery may use the last 16 ms.
 // An OS call can still overrun its timeout, so check again before every send.
 fn work_until(ms: u64) -> Instant {
     let until = Instant::now() + Duration::from_millis(ms);
-    KEY_LIMIT
-        .get()
-        .map_or(until, |end| until.min(end - Duration::from_millis(8)))
+    KEY_LIMIT.get().map_or(until, |end| until.min(end))
 }
 
 unsafe fn bounded_message(
@@ -1132,6 +1255,11 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
     } else {
         0
     };
+    if action == 0 && matches!(vk, VK_RETURN | VK_ESCAPE) {
+        // A modified command belongs to the host even while chat is open.
+        clear_composition(false);
+        return 0;
+    }
     let edit = mode == game::AUTO && FIELD.load(Acquire) & 7 == CHAT_EDIT;
     let result = game::tk_game_event(mode, vk as u8, action, false, false, edit);
     if result & game::CHANGED != 0 {
@@ -1145,7 +1273,9 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
             // Warm up only on opening, never infer editability from Enter.
             reset(false);
             FIRST_FOCUS_KEY.set(true);
-        } else if mode == game::AUTO && matches!(action, game::RETURN_KEY | game::ESCAPE) {
+        } else if mode == game::AUTO && action == game::ESCAPE {
+            invalidate(false, AFTER_ESCAPE);
+        } else if mode == game::AUTO && action == game::RETURN_KEY {
             reset(false);
         } else {
             clear_composition(false);
@@ -1162,8 +1292,25 @@ pub(super) unsafe fn watchdog() {
 }
 
 unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
+    let vk = event.vkCode as u8;
+    let first = !up
+        && event.dwExtraInfo != TAG
+        && event.flags & LLKHF_INJECTED == 0
+        && GAME_MODE.load(Acquire) != 0
+        && !game::tracked(vk);
+    let consumed = process_key(event, up);
+    if consumed && first && game::tracked(vk) {
+        game::mark_consumed(vk);
+    }
+    consumed
+}
+
+unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if event.dwExtraInfo == TAG {
         return false;
+    }
+    if !up {
+        DEFERRED_CHAR.set(None);
     }
     if event.flags & LLKHF_INJECTED != 0 {
         HANDOFF.set(None);
@@ -1278,9 +1425,7 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     let missed = MISSED_START.take();
     if let Some(range) = PENDING_RANGE.get() {
         // Navigation or an explicit selection belongs to the user.
-        if Instant::now() >= range.expires {
-            PENDING_RANGE.set(None);
-        } else if matches!(vk, VK_ESCAPE | VK_PRIOR..=VK_DOWN) || (vk == VK_A && down(VK_CONTROL)) {
+        if matches!(vk, VK_ESCAPE | VK_PRIOR..=VK_DOWN) || (vk == VK_A && down(VK_CONTROL)) {
             if focused_control(active) == Some(range.field) {
                 PENDING_RANGE.set(None);
             }
@@ -1298,9 +1443,11 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         ) && focused_control(active) == Some(range.field)
         {
             PENDING_RANGE.set(None);
+            // Expiry ends suppression, not our last verified cleanup attempt.
+            // Unknown is not proof that the selection went away. Keep the
+            // original deadline so a stalled editor cannot lock input forever.
             if !range.restore(4, true)
-                && read_selection(range.field, 4)
-                    .is_some_and(|selection| selection == (range.start, range.end))
+                && Instant::now() < range.expires
                 && focused_control(active) == Some(range.field)
                 && GetForegroundWindow() == active
             {
@@ -1314,6 +1461,9 @@ unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
                     && matches!(vk, VK_BACK|VK_DELETE|VK_SPACE|VK_RETURN|VK_0..=VK_9|VK_A..=VK_Z|VK_NUMPAD0..=VK_DIVIDE|VK_OEM_1..=VK_OEM_3|VK_OEM_4..=VK_OEM_8|VK_OEM_102)
                 {
                     PENDING_RANGE.set(Some(range));
+                    if !defer {
+                        defer_printable(range, event);
+                    }
                     return true;
                 }
             }
@@ -1852,13 +2002,15 @@ unsafe extern "system" fn key(code: i32, msg: usize, data: isize) -> isize {
             && GAME_MODE.load(Acquire) != 0
             && event.dwExtraInfo != TAG
             && event.flags & LLKHF_INJECTED == 0
-            && game::tracked(event.vkCode as u8)
+            && game::can_reconcile(event.vkCode as u8)
             && !down(event.vkCode as u16)
         {
             game::tk_game_event(0, event.vkCode as u8, 0, true, false, false);
         }
-        let old = KEY_LIMIT.replace(Some(start + Duration::from_millis(48)));
+        let old = KEY_LIMIT.replace(Some(start + Duration::from_millis(32)));
+        let recovery = RECOVERY_LIMIT.replace(Some(start + Duration::from_millis(48)));
         let handled = process(event, up);
+        RECOVERY_LIMIT.set(recovery);
         KEY_LIMIT.set(old);
         if start.elapsed() >= SLOW_HOOK {
             REHOOK.set(true);

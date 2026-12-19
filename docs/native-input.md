@@ -1,6 +1,6 @@
 # tKey E10 · Chọn nguồn nhập và bộ gõ tương thích
 
-E10 là bản thử cho Windows 10 trở lên và macOS 13 trở lên. Ứng dụng khay, DLL TSF và app InputMethodKit được build riêng. **Dựng mọi thành phần từ cùng commit [E10 R4](e10-r4.md). IMK hiện dùng build 13.** Trước khi thử hãy đóng các bộ gõ khác và bỏ chọn nguồn nhập E9. Không cài đè bản đang dùng. Ứng dụng khay giữ mã phiên bản 0.3.8 vì chưa phát hành.
+E10 là bản thử cho Windows 10 trở lên và macOS 13 trở lên. Ứng dụng khay, DLL TSF và app InputMethodKit được build riêng. **Dựng mọi thành phần từ cùng commit [E10 R5](e10-r5.md). IMK hiện dùng build 14.** Trước khi thử hãy đóng các bộ gõ khác và bỏ chọn nguồn nhập E9. Không cài đè bản đang dùng. Ứng dụng khay giữ mã phiên bản 0.3.8 vì chưa phát hành.
 
 ## Cách sử dụng
 
@@ -110,3 +110,10 @@ R2 giữ mã phiên bản khay 0.3.8 và định danh hồ sơ của E10. Dùng 
 - Windows dùng đúng DLL cùng kiến trúc. Với tài khoản thử được phép, ghi riêng từng bước cài, gỡ, cài lại, HRESULT và kết quả hoàn tác. Bước VerifyRemoval dừng nếu CLSID còn được liệt kê. Giữ DLL và thông tin COM để chẩn đoán. Không xóa thủ công dịch vụ dùng chung. Mã lỗi Wine và Windows có thể khác nhau.
 - Chỉ trình cài đặt tin cậy mới được dùng DllInstall với tham số machine. Nếu dùng regsvr32 cho riêng DllInstall thì phải kết hợp /n với /i:machine để tránh gọi thêm DllRegisterServer. R4 kiểm tra đường dẫn thực dưới Program Files hoặc thư mục hệ thống. Trình cài đặt vẫn phải kiểm tra chữ ký và quyền ghi. Không dùng phạm vi máy cho DLL thử chưa ký.
 - TSF và IMK bỏ qua phím chữ lặp từ hệ điều hành, vẫn xử lý Backspace lặp. Kiểm tra cả lặp ngoài game. TSF dùng cùng điều kiện sơ bộ ở hai callback. Sau kiểm tra tài liệu, dịch vụ vẫn có thể từ chối sửa. Nếu chưa xác nhận cuối văn bản và chưa đọc được ký tự phải, không suy ra biên từ. Ghi bố cục thực tế cho `1234[]`, Shift và VNI. Không ép bố cục US.
+
+## E10 R5 · Bàn giao
+
+- Trên macOS, dựng lại khay và IMK. Chỉ dùng **build 14** trong lần thử R5. Các bước xác nhận nguồn đang chạy vẫn như R4. Không ghép với app còn chạy từ build 13.
+- Trên Windows, nếu RegisterProfile trả lỗi, kiểm tra bước, HRESULT và rollback. Nếu dịch vụ còn được liệt kê hoặc không kiểm tra được, R5 giữ khóa COM để phục hồi. Dùng đúng DLL và tài khoản sở hữu khi gỡ. Nếu VerifyRemoval không xác nhận được việc gỡ, dừng ở bước đó và ghi cả hai mã. Không xóa thủ công dịch vụ dùng chung.
+- Đăng ký toàn máy chỉ dành cho bộ cài tin cậy với DLL đã ký trong Program Files. Kiểm tra cả hai chế độ xem registry và yêu cầu đường dẫn thực khớp đường dẫn đăng ký. Không dùng System32 làm thư mục cài tKey. Kiểm tra ACL và chữ ký vẫn thuộc trách nhiệm bộ cài.
+- Để dựng chéo bằng Zig 0.13, cần llvm-nm và llvm-objcopy hoặc bộ llvm-tools-preview của Rust. Công cụ đóng gói dùng bản sao riêng của thư viện unwind cho đúng kiến trúc. Không sửa bộ nhớ đệm Zig. Kiểm tra danh sách xuất so với service.def và DependentLoadFlags sau khi đổi toolchain.

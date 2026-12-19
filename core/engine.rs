@@ -627,7 +627,10 @@ impl Engine {
         true
     }
     pub fn set_expansion(&mut self, enabled: bool) {
-        self.expand = enabled;
+        if self.expand != enabled {
+            self.reset();
+            self.expand = enabled;
+        }
     }
     pub fn suppress_expansion(&mut self) {
         self.writing.block();
