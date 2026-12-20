@@ -253,6 +253,11 @@ final class Input {
   // text read from the application, or carry it across a focus change.
   private var delivered = DeliveredSuffix()
   private var keyGeneration = 0
+  // Applications whose Accessibility range setter says "done" but never moves
+  // the selection (ChatGPT, Chromium...). Learned at run time, so a new app
+  // needs no entry in a list: its edits use the verified key-event path.
+  private var rangeUnreliable = Set<String>()
+  private var appID = ""
   // True between the real Backspace press and its release.
   private var backspaceDown = false
   private var codePointErase = false
@@ -274,9 +279,12 @@ final class Input {
 
   // The embedded editor can accept Backspace but interpret the rewritten
   // physical event as its original key. Never start that two-step edit there.
+  // The ChatGPT desktop app is "com.openai.codex": it ignores an AXSelectedText
+  // write, so a tone key would be dropped ("chaof" gave "chao"). It keeps the
+  // split-key event path that worked in 0.3.8.
   static func requiresRangeEdit(_ identifier: String?) -> Bool {
     guard let id = identifier?.lowercased() else { return false }
-    return ["com.openai.chat", "com.openai.chatgpt", "com.openai.codex", "com.openai.atlas"]
+    return ["com.openai.chat", "com.openai.chatgpt", "com.openai.atlas"]
       .contains { id == $0 || id.hasPrefix($0 + ".") }
   }
 
@@ -1011,7 +1019,7 @@ final class Input {
     // The selected source and the committed output need not be the same size.
     let count = replacing ?? text.count
     guard !text.isEmpty, text.count <= 12, (web || (!browser && !codePointErase)), !searchPanel,
-      count > 0, count <= 12, budget.canWait(0.006),
+      count > 0, count <= 12, !rangeUnreliable.contains(appID), budget.canWait(0.006),
       let role = budget.attribute(field, "AXRole") as? String,
       role == "AXTextArea" || role == "AXTextField"
     else { return nil }
@@ -1094,7 +1102,15 @@ final class Input {
         if at != pos || size != 0 { break }
       }
     }
-    if !observed && (status == .success || status == .cannotComplete) {
+    if !observed && status == .success {
+      // Acknowledged but the selection never appeared: this application does
+      // not honour the setter. Cancel any late selection, remember it, and let
+      // the key-event path make this edit instead of dropping the key.
+      _ = collapseOurs(mayArriveLate: true)
+      rangeUnreliable.insert(appID)
+      return nil
+    }
+    if !observed && status == .cannotComplete {
       _ = collapseOurs(mayArriveLate: true)
       reset()
       return true
@@ -1418,6 +1434,7 @@ final class Input {
     if !sameApp {
       reset()
       pid = app.processIdentifier
+      appID = app.bundleIdentifier ?? ""
       searchPanel = app.bundleIdentifier == "com.apple.Spotlight"
       browser = Self.isBrowser(app.bundleIdentifier ?? "")
       codePointErase = Self.eraseByCodePoint(
@@ -1583,7 +1600,7 @@ final class Input {
     }
     // A shape key (ee, dd, ...) can replace text too. A verified range
     // avoids interpreting a physical key as the new Unicode string.
-    let strict = Self.requiresRangeEdit(app.bundleIdentifier)
+    let strict = Self.requiresRangeEdit(app.bundleIdentifier) && !rangeUnreliable.contains(appID)
     let web = Self.rangeEdit(strict: strict, browser: browser, codePointErase: codePointErase)
     let rewrite = command == nil && !completion && erase > 0 && erase <= 12 && n > 0
       && c != 8 && c != 32 && n <= 12 && modifiers.isEmpty

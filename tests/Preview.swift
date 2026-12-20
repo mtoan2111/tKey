@@ -52,9 +52,12 @@ func preview() {
   for id in ["com.apple.Safari", "org.mozilla.firefox", "app.zen-browser.zen"] {
     precondition(rangeEdit(id), id)
   }
-  for id in ["com.openai.codex", "com.openai.atlas", "com.openai.chatgpt"] {
+  for id in ["com.openai.atlas", "com.openai.chatgpt"] {
     precondition(rangeEdit(id, electron: true), id)
   }
+  // The ChatGPT desktop app ignores an AXSelectedText write (regression: a tone
+  // key was dropped, "chaof" gave "chao"), so it keeps the event path.
+  precondition(!rangeEdit("com.openai.codex", electron: true))
   precondition(!rangeEdit("com.apple.TextEdit"))
   precondition(Input.webFlag("org.example.chat", electron: true) == "AXManualAccessibility")
   let teams = URL(fileURLWithPath: "/Applications/Microsoft Teams.app")
