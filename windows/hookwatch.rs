@@ -38,9 +38,97 @@ impl Heartbeat {
     }
 }
 
+/// Raw keyboard messages in one sample needed before it says anything: a key
+/// press and its release.
+const MIN_RAW: u32 = 2;
+/// Samples with no typing in a row after which an old suspicion is forgotten.
+const QUIET: u8 = 6;
+
+/// Notices that the keyboard hook is gone while the mouse hook still works.
+///
+/// Listening to raw keyboard input costs a message per press and per release,
+/// so it is only done for a short sample each watchdog interval. A sample says
+/// how many raw keyboard messages arrived and how many keyboard hook callbacks
+/// ran in the same stretch of time. Typing the hook never saw is a strike.
+#[derive(Default)]
+pub struct Sampled {
+    strikes: u8,
+    quiet: u8,
+}
+
+impl Sampled {
+    /// True when the keyboard hook should be renewed.
+    pub fn check(&mut self, raw: u32, events: u32) -> bool {
+        if raw < MIN_RAW {
+            // Nobody typed during the sample, so it proves nothing. A strike
+            // is kept for the next sample that does, but not for ever.
+            self.quiet += 1;
+            if self.quiet >= QUIET {
+                self.quiet = 0;
+                self.strikes = 0;
+            }
+            return false;
+        }
+        self.quiet = 0;
+        if events == 0 {
+            self.strikes += 1;
+            if self.strikes >= STRIKES {
+                self.strikes = 0;
+                return true;
+            }
+        } else {
+            self.strikes = 0;
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sample_without_typing_is_never_suspect() {
+        let mut sample = Sampled::default();
+        assert!((0..20).all(|_| !sample.check(0, 0)));
+        assert!((0..20).all(|_| !sample.check(1, 0)));
+    }
+
+    #[test]
+    fn typing_the_hook_saw_is_left_alone() {
+        let mut sample = Sampled::default();
+        assert!((0..20).all(|_| !sample.check(12, 12)));
+    }
+
+    #[test]
+    fn typing_the_hook_missed_twice_renews_it() {
+        let mut sample = Sampled::default();
+        assert!(!sample.check(8, 0));
+        assert!(sample.check(8, 0));
+        assert!(!sample.check(8, 0));
+        assert!(sample.check(8, 0));
+    }
+
+    #[test]
+    fn a_strike_survives_a_quiet_sample_but_not_a_seen_one() {
+        let mut sample = Sampled::default();
+        assert!(!sample.check(8, 0));
+        assert!(!sample.check(0, 0));
+        assert!(sample.check(8, 0));
+        assert!(!sample.check(8, 0));
+        assert!(!sample.check(8, 3));
+        assert!(!sample.check(8, 0));
+    }
+
+    #[test]
+    fn an_old_strike_is_forgotten_after_a_long_quiet_spell() {
+        let mut sample = Sampled::default();
+        assert!(!sample.check(8, 0));
+        for _ in 0..QUIET {
+            assert!(!sample.check(0, 0));
+        }
+        assert!(!sample.check(8, 0));
+    }
 
     #[test]
     fn quiet_machine_is_never_suspect() {

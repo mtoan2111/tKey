@@ -46,7 +46,11 @@ const RESUME_SUSPEND: usize = 7;
 const RESUME_AUTOMATIC: usize = 18;
 pub(super) const WATCHDOG: usize = 803;
 pub(super) const RECOVER_EDIT: usize = 821;
+pub(super) const RAW_SAMPLE: usize = 822;
 pub(super) const WATCHDOG_MS: u32 = 5000;
+// How long raw keyboard input is listened to in each watchdog interval. Windows
+// sends one message per key press and per release while it is registered.
+const RAW_SAMPLE_MS: u32 = 500;
 thread_local! {
     // No text is retained while a field is unclassified. This token
     // permits a single bounded re-read on the very next key.
@@ -81,7 +85,9 @@ thread_local! {
     // Only counts. The window never reads the raw keyboard data.
     static RAW_KEYS: Cell<u32> = const { Cell::new(0) };
     static KEY_EVENTS: Cell<u32> = const { Cell::new(0) };
-    static KEY_BEAT: RefCell<crate::hookwatch::Heartbeat> = RefCell::new(crate::hookwatch::Heartbeat::default());
+    // Raw and hook counts at the start of the sample being taken, if any.
+    static SAMPLE: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+    static KEY_BEAT: RefCell<crate::hookwatch::Sampled> = RefCell::new(crate::hookwatch::Sampled::default());
     // Letter and digit presses handed to the game untouched while chat was closed.
     static PASSED: Cell<u32> = const { Cell::new(0) };
     static GAME_EXE: RefCell<String> = const { RefCell::new(String::new()) };
@@ -1466,17 +1472,52 @@ pub(super) unsafe fn game_sync(seq: u32, game_window: HWND, open: bool) {
     }
 }
 
-// Request keyboard activity notifications only. Do not disable legacy input,
-// inspect the packet, or require this optional signal to install the hooks.
-pub(super) unsafe fn watch_keyboard(hwnd: HWND) {
-    use windows_sys::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK};
+// Ask for keyboard activity notifications, or stop asking. Only counts are
+// kept: the packet is never inspected and legacy input stays enabled. This is
+// an optional signal and never required to install the hooks.
+unsafe fn raw_keyboard(hwnd: HWND, on: bool) -> bool {
+    use windows_sys::Win32::UI::Input::{
+        RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE,
+    };
     let keyboard = RAWINPUTDEVICE {
         usUsagePage: 1, // Generic Desktop
         usUsage: 6,     // Keyboard
-        dwFlags: RIDEV_INPUTSINK,
-        hwndTarget: hwnd,
+        dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+        hwndTarget: if on { hwnd } else { null_mut() },
     };
-    RegisterRawInputDevices(&keyboard, 1, size_of::<RAWINPUTDEVICE>() as u32);
+    RegisterRawInputDevices(&keyboard, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0
+}
+
+// Listen to raw keyboard input for a short sample. Each message wakes the
+// thread that also runs the hooks, so doing it all the time doubled tKey's
+// processor time per key.
+unsafe fn begin_sample(hwnd: HWND) {
+    if hwnd.is_null() || SAMPLE.get().is_some() {
+        return;
+    }
+    if raw_keyboard(hwnd, true) {
+        SAMPLE.set(Some((RAW_KEYS.get(), KEY_EVENTS.get())));
+        if SetTimer(hwnd, RAW_SAMPLE, RAW_SAMPLE_MS, None) == 0 {
+            raw_keyboard(hwnd, false);
+            SAMPLE.set(None);
+        }
+    }
+}
+
+pub(super) unsafe fn end_sample() {
+    let hwnd = WINDOW.get();
+    KillTimer(hwnd, RAW_SAMPLE);
+    raw_keyboard(hwnd, false);
+    let Some((raw, events)) = SAMPLE.take() else {
+        return;
+    };
+    // A surviving mouse hook can hide the loss of the keyboard hook.
+    let typed = RAW_KEYS.get().wrapping_sub(raw);
+    let seen = KEY_EVENTS.get().wrapping_sub(events);
+    if KEY_BEAT.with_borrow_mut(|beat| beat.check(typed, seen)) {
+        REHOOK.set(true);
+        configure_route(PREFS.get());
+    }
 }
 
 pub(super) fn keyboard_activity() {
@@ -1484,10 +1525,6 @@ pub(super) fn keyboard_activity() {
 }
 
 pub(super) unsafe fn watchdog() {
-    // A surviving mouse hook can hide the loss of the keyboard hook.
-    if KEY_BEAT.with_borrow_mut(|beat| beat.check(RAW_KEYS.get(), KEY_EVENTS.get())) {
-        REHOOK.set(true);
-    }
     // Input that neither hook saw for two intervals means Windows removed them.
     let mut last = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
@@ -1502,6 +1539,7 @@ pub(super) unsafe fn watchdog() {
         game::reconcile(|vk| down(u16::from(vk)));
     }
     configure_route(PREFS.get());
+    begin_sample(WINDOW.get());
 }
 
 /// A synthetic key that tKey must leave alone. Remote-desktop tools (AnyDesk,
