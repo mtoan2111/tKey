@@ -75,6 +75,9 @@ thread_local! {
     static HOT:Cell<bool>=const {Cell::new(false)};
     // True only while this hook thread is inside its own SendInput call.
     static SENDING: Cell<bool> = const { Cell::new(false) };
+    // Hook callbacks seen so far, and the watchdog's view of them.
+    static HOOK_EVENTS: Cell<u32> = const { Cell::new(0) };
+    static BEAT: RefCell<crate::hookwatch::Heartbeat> = RefCell::new(crate::hookwatch::Heartbeat::default());
     // Game events so far, and the executable of the game in front.
     static GAME_SEQ: Cell<u32> = const { Cell::new(0) };
     // Letter and digit presses handed to the game untouched while chat was closed.
@@ -1207,6 +1210,9 @@ fn key_name(vk: u16) -> &'static str {
     }
 }
 unsafe extern "system" fn click(code: i32, msg: usize, data: isize) -> isize {
+    if code == 0 {
+        HOOK_EVENTS.set(HOOK_EVENTS.get().wrapping_add(1));
+    }
     if code == 0 && matches!(msg as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
         if GAME_MODE.load(Acquire) != 0 && gamelog::enabled() {
             gamelog::mouse(msg as u32, GAME_CHAT.get(), GetForegroundWindow());
@@ -1444,6 +1450,16 @@ pub(super) unsafe fn game_sync(seq: u32, open: bool) {
 }
 
 pub(super) unsafe fn watchdog() {
+    // Input that neither hook saw for two intervals means Windows removed them.
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    if GetLastInputInfo(&mut last) != 0
+        && BEAT.with_borrow_mut(|beat| beat.check(last.dwTime, HOOK_EVENTS.get()))
+    {
+        REHOOK.set(true);
+    }
     if GAME_MODE.load(Acquire) != 0 {
         game::reconcile(|vk| down(u16::from(vk)));
     }
@@ -2223,6 +2239,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     enter || (sent != 0 && !tapped)
 }
 unsafe extern "system" fn key(code: i32, msg: usize, data: isize) -> isize {
+    if code == 0 {
+        HOOK_EVENTS.set(HOOK_EVENTS.get().wrapping_add(1));
+    }
     if code == 0 && data != 0 {
         let start = Instant::now();
         let event = &*(data as *const KBDLLHOOKSTRUCT);
