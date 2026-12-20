@@ -18,6 +18,7 @@ use windows_sys::Win32::{
 };
 
 const TAG: usize = 0x744b6579;
+const VK_PACKET: u16 = 0xE7;
 const PASSWORD: usize = 1;
 const UNKNOWN: usize = 3;
 const ADDRESS: usize = 2;
@@ -72,6 +73,8 @@ thread_local! {
     static DEFERRED: Cell<bool> = const { Cell::new(false) };
     static GAME_CHAT: Cell<bool> = const { Cell::new(false) };
     static HOT:Cell<bool>=const {Cell::new(false)};
+    // True only while this hook thread is inside its own SendInput call.
+    static SENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 // Keep the whole word on one backend. The independent native sources
@@ -1363,6 +1366,18 @@ pub(super) unsafe fn watchdog() {
     configure_route(PREFS.get());
 }
 
+/// A synthetic key that tKey must leave alone. Remote-desktop tools (AnyDesk,
+/// TeamViewer, RDP) inject the controller's keys with SendInput, so those carry
+/// LLKHF_INJECTED too and have to be composed like typed keys. What stays
+/// ignored: Unicode packets (text that is already composed), anything while
+/// Game Mode tracks held keys, and tKey's own output.
+fn ignored_synthetic(event: &KBDLLHOOKSTRUCT) -> bool {
+    event.flags & LLKHF_INJECTED != 0
+        && (event.vkCode == u32::from(VK_PACKET)
+            || SENDING.get()
+            || GAME_MODE.load(Acquire) != 0)
+}
+
 unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     let vk = event.vkCode as u8;
     let first = !up
@@ -1382,7 +1397,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         return false;
     }
     if !up
-        && (PENDING_RANGE.get().is_none() || event.flags & LLKHF_INJECTED != 0)
+        && (PENDING_RANGE.get().is_none() || ignored_synthetic(event))
         && !matches!(
             event.vkCode as u16,
             VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CAPITAL
@@ -1390,7 +1405,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     {
         DEFERRED_CHAR.set(None);
     }
-    if event.flags & LLKHF_INJECTED != 0 {
+    if ignored_synthetic(event) {
         HANDOFF.set(None);
         MISSED_START.set(None);
         // A foreign synthetic event invalidates the predicted caret, but
@@ -2109,7 +2124,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         crate::tk_reset();
         return enter;
     }
+    SENDING.set(true);
     let sent = SendInput((2 * n) as u32, batch.as_ptr(), size_of::<INPUT>() as i32);
+    SENDING.set(false);
     if sent != 2 * n as u32 {
         crate::tk_reset();
     }
