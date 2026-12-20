@@ -126,9 +126,7 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (2, ABBR, "Viết tắt", 311, 242, 84, 22),
     (2, VALUE, "Nội dung thay thế", 423, 242, 200, 22),
     (2, ADD, "Lưu", 641, 234, 58, 38),
-    (2, LIST, "Danh sách gõ tắt", 300, 290, 306, 180),
-    (2, REMOVE, "Xoá", 615, 290, 84, 34),
-    (2, COPY_PAIR, "Sao chép", 615, 332, 84, 34),
+    (2, LIST, "Danh sách gõ tắt", 281, 285, 432, 204),
     (2, EXPAND, "Gõ tắt", 727, 178, 360, 59),
     (2, MACRO_KEY, "Phím gõ tắt", 973, 249, 96, 34),
     (2, CASE, "Phân biệt hoa thường", 727, 296, 360, 59),
@@ -138,14 +136,12 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     // Gõ tắt, tab Tự sửa lỗi
     (FIX_VIEW, AUTOCORRECT, "Tự sửa lỗi gõ", 281, 178, 806, 59),
     (FIX_VIEW, CAPITALIZE, "Viết hoa chữ đầu câu", 281, 237, 806, 59),
-    (FIX_VIEW, TYPO, "Khi gõ, ví dụ ko", 311, 373, 210, 22),
-    (FIX_VIEW, FIX, "Thay bằng, ví dụ không", 549, 373, 210, 22),
-    (FIX_VIEW, RULE_SEARCH, "Tìm từ gốc hoặc từ thay thế", 787, 373, 210, 22),
-    (FIX_VIEW, SAVE_RULE, "Lưu", 1015, 365, 58, 38),
-    (FIX_VIEW, RULE_LIST, "Từ điển chính tả", 300, 413, 660, 180),
-    (FIX_VIEW, NEW_RULE, "Tạo mới", 979, 413, 94, 34),
-    (FIX_VIEW, DELETE_RULE, "Xoá / Tắt", 979, 455, 94, 34),
-    (FIX_VIEW, RESET_RULE, "Khôi phục", 979, 497, 94, 34),
+    (FIX_VIEW, TYPO, "Khi gõ, ví dụ ko", 311, 380, 280, 22),
+    (FIX_VIEW, FIX, "Thay bằng, ví dụ không", 650, 380, 280, 22),
+    (FIX_VIEW, SAVE_RULE, "Thêm quy tắc", 957, 372, 116, 38),
+    (FIX_VIEW, RULE_SEARCH, "Tìm trong từ điển", 568, 460, 285, 20),
+    (FIX_VIEW, RESET_RULE, "Khôi phục từ điển mặc định", 897, 452, 176, 36),
+    (FIX_VIEW, RULE_LIST, "Từ điển chính tả", 281, 500, 806, 235),
     // Ứng dụng
     (3, FORGET, "Quên lựa chọn", 772, 132, 146, 34),
     (3, EXCLUSIONS, "+  Thêm ứng dụng", 930, 132, 143, 34),
@@ -160,22 +156,22 @@ const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     // Chung
     (5, LIGHT, "Sáng", 304, 195, 115, 34),
     (5, DARK, "Tối", 421, 195, 115, 34),
-    (5, AUTO, "Theo Windows", 539, 195, 115, 34),
+    (5, AUTO, "Theo Windows", 537, 195, 115, 34),
     (5, LOGIN, "Khởi động cùng Windows", 281, 248, 396, 59),
     (5, SOUND, "Âm thanh khi chuyển Việt / Anh", 281, 307, 396, 59),
-    (5, TRAY_VIEW, "Biểu tượng khay E", 298, 420, 44, 44),
-    (5, TRAY_VIEW + 1, "Biểu tượng khay V", 298, 512, 44, 44),
-    (5, TRAY_FILL, "Màu chữ E", 298, 466, 120, 34),
-    (5, TRAY_FILL + 1, "Màu chữ V", 298, 558, 120, 34),
-    (5, TRAY_EDGE, "Màu viền E", 426, 466, 120, 34),
-    (5, TRAY_EDGE + 1, "Màu viền V", 426, 558, 120, 34),
-    (5, TRAY_RESET, "Mặc định E", 554, 466, 108, 34),
-    (5, TRAY_RESET + 1, "Mặc định V", 554, 558, 108, 34),
-    (5, AUTO_CHECK, "Tự kiểm tra mỗi ngày", 691, 147, 396, 59),
-    (5, PRELOAD, "Tải sẵn bản mới", 691, 206, 396, 59),
-    (5, CHECK_UPDATE, "Kiểm tra cập nhật", 929, 277, 140, 34),
-    (5, LICENSES, "Xem", 1019, 469, 54, 32),
-    (5, FOLDER, "Mở thư mục", 978, 526, 95, 32),
+    (5, TRAY_VIEW, "Biểu tượng khay E", 299, 424, 40, 40),
+    (5, TRAY_VIEW + 1, "Biểu tượng khay V", 299, 533, 40, 40),
+    (5, TRAY_FILL, "Màu chữ E", 299, 475, 114, 34),
+    (5, TRAY_FILL + 1, "Màu chữ V", 299, 584, 114, 34),
+    (5, TRAY_EDGE, "Màu viền E", 421, 475, 114, 34),
+    (5, TRAY_EDGE + 1, "Màu viền V", 421, 584, 114, 34),
+    (5, TRAY_RESET, "Mặc định E", 543, 475, 114, 34),
+    (5, TRAY_RESET + 1, "Mặc định V", 543, 584, 114, 34),
+    (5, AUTO_CHECK, "Tự kiểm tra mỗi ngày", 693, 147, 394, 64),
+    (5, PRELOAD, "Tải sẵn bản mới", 693, 212, 394, 64),
+    (5, CHECK_UPDATE, "Kiểm tra cập nhật", 929, 304, 140, 36),
+    (5, LICENSES, "Xem", 1019, 529, 54, 32),
+    (5, FOLDER, "Mở thư mục", 978, 586, 95, 32),
     // Hộp thoại chuyển mã
     (DIALOG_VIEW, DIALOG_CLOSE, "Đóng", 891, 286, 32, 32),
     (DIALOG_VIEW, SOURCE, "Từ", 453, 388, 213, 38),
@@ -255,9 +251,10 @@ const AUTOCORRECT: usize = 160;
 const TYPO: usize = 161;
 const FIX: usize = 162;
 const SAVE_RULE: usize = 163;
+// Row buttons of the dictionary, which have no window of their own.
+const ENABLE_RULE: usize = 166;
 const RULE_LIST: usize = 164;
 const DELETE_RULE: usize = 165;
-const NEW_RULE: usize = 166;
 const RULE_SEARCH: usize = 167;
 const RESET_RULE: usize = 168;
 const LOCATION: usize = 104;
@@ -298,7 +295,7 @@ mod layout_tests {
             assert_eq!(section == ALL, matches!(id, SEARCH | MINIMIZE | HIDE));
             assert!(section == ALL || section <= DIALOG_VIEW);
         }
-        for id in CAPITALIZE..=RESET_RULE {
+        for id in [CAPITALIZE, TYPO, FIX, SAVE_RULE, RULE_LIST, RESET_RULE] {
             assert!(ids.contains(&id), "{id}");
         }
     }

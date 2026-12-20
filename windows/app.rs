@@ -142,6 +142,8 @@ const HOTKEYS: [(&str, u16, bool, bool, bool); 7] = [
 thread_local! {
     static AUTOSTART:Cell<bool>=const{Cell::new(false)};
     static ROWS:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
+    // The macro row whose value was just copied.
+    static COPIED:Cell<isize>=const{Cell::new(-1)};
     static RULES:RefCell<Vec<(String,String)>>=const{RefCell::new(Vec::new())};
     static PAIR_BACKUP_SAVED:Cell<bool>=const{Cell::new(false)};
     static PAIR_READ_ERROR:Cell<bool>=const{Cell::new(false)};
@@ -579,8 +581,7 @@ unsafe fn action(id: usize) {
         SPELL => p.spell = !p.spell,
         CAPITALIZE => p.capitalize = !p.capitalize,
         AUTOCORRECT => p.autocorrect = !p.autocorrect,
-        NEW_RULE => return clear_rule(),
-        DELETE_RULE | SAVE_RULE | RESET_RULE => {
+        DELETE_RULE | SAVE_RULE | RESET_RULE | ENABLE_RULE => {
             let mut rules = RULES.with_borrow(Clone::clone);
             let selected = selected_rule().map(|(key, _)| key);
             if id == SAVE_RULE {
@@ -611,12 +612,26 @@ unsafe fn action(id: usize) {
                     rules.push((key, value))
                 }
                 p.autocorrect = true;
+            } else if id == RESET_RULE {
+                if !rules.iter().any(|(k, _)| builtin(k).is_some()) {
+                    return message("Từ điển có sẵn đang ở mặc định.");
+                }
+                if MessageBoxW(
+                    hwnd,
+                    w!("Khôi phục toàn bộ từ điển có sẵn về mặc định? Quy tắc riêng của bạn được giữ nguyên."),
+                    w!("tKey"),
+                    MB_YESNO | MB_ICONQUESTION,
+                ) != IDYES
+                {
+                    return;
+                }
+                rules.retain(|(k, _)| builtin(k).is_none());
             } else {
                 let Some(key) = selected else {
                     return message("Chọn một mục trong danh sách trước.");
                 };
                 let built = builtin(&key).is_some();
-                if id == RESET_RULE && !built {
+                if id == ENABLE_RULE && !built {
                     return message("Chỉ có thể khôi phục mục có sẵn.");
                 }
                 rules.retain(|(k, _)| k != &key);
@@ -631,7 +646,7 @@ unsafe fn action(id: usize) {
             }
             RULES.replace(rules);
             sync_rules();
-            clear_rule();
+            clear_rule(id == SAVE_RULE);
         }
         RESTORE => p.restore = !p.restore,
         SOUND => p.sound = !p.sound,
@@ -667,7 +682,8 @@ unsafe fn action(id: usize) {
                 return message("Không thể sao chép. Hãy thử lại.");
             }
             if SetTimer(hwnd, COPY_FEEDBACK, 1500, None) != 0 {
-                SetWindowTextW(child(COPY_PAIR), w!("Đã chép"));
+                COPIED.set(index as isize);
+                InvalidateRect(child(LIST), null(), 0);
             }
             return;
         }
@@ -1166,12 +1182,14 @@ unsafe fn set_preset(index: usize, mode: AppMode) {
     SendMessageW(list, LB_SETCURSEL, index, 0);
     SendMessageW(list, LB_SETTOPINDEX, top as usize, 0);
 }
-unsafe fn clear_rule() {
+unsafe fn clear_rule(focus: bool) {
     SendMessageW(child(RULE_LIST), LB_SETCURSEL, usize::MAX, 0);
     SetWindowTextW(child(TYPO), w!(""));
     SetWindowTextW(child(FIX), w!(""));
-    SetFocus(child(TYPO));
-    SetWindowTextW(child(DELETE_RULE), w!("Xoá / Tắt"));
+    if focus {
+        SetFocus(child(TYPO));
+    }
+    SetWindowTextW(child(SAVE_RULE), w!("Thêm quy tắc"));
 }
 fn builtin(key: &str) -> Option<&'static str> {
     crate::writing::DATA
@@ -1221,17 +1239,8 @@ unsafe fn sync_rules() {
 }
 unsafe fn show_pairs() {
     let visible = view() == 2 && PAIRS.with_borrow(|items| !items.is_empty());
-    ShowWindow(
-        child(COPY_PAIR),
-        if visible && PREFS.get().macro_copy {
-            SW_SHOW
-        } else {
-            SW_HIDE
-        },
-    );
-    for id in [LIST, REMOVE] {
-        ShowWindow(child(id), if visible { SW_SHOW } else { SW_HIDE });
-    }
+    ShowWindow(child(LIST), if visible { SW_SHOW } else { SW_HIDE });
+    InvalidateRect(child(LIST), null(), 0);
 }
 
 unsafe fn commit_pairs(next: Vec<(String, String)>) -> bool {
@@ -1398,7 +1407,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 sync_rules();
                 SetWindowTextW(child(TYPO), w!(""));
                 SetWindowTextW(child(FIX), w!(""));
-                SetWindowTextW(child(DELETE_RULE), w!("Xoá / Tắt"));
+                SetWindowTextW(child(SAVE_RULE), w!("Thêm quy tắc"));
                 return 0;
             }
             if id == SEARCH && event == EN_CHANGE {
@@ -1421,14 +1430,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 redraw();
             } else if id == RULE_LIST && event == LBN_SELCHANGE {
                 if let Some((k, v)) = selected_rule() {
-                    SetWindowTextW(
-                        child(DELETE_RULE),
-                        if builtin(&k).is_some() {
-                            w!("Tắt")
-                        } else {
-                            w!("Xoá")
-                        },
-                    );
+                    SetWindowTextW(child(SAVE_RULE), w!("Lưu quy tắc"));
                     SetWindowTextW(child(TYPO), wide(&k).as_ptr());
                     SetWindowTextW(child(FIX), wide(&v).as_ptr());
                 }
@@ -1444,7 +1446,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         }
         WM_TIMER if wp == COPY_FEEDBACK => {
             KillTimer(hwnd, COPY_FEEDBACK);
-            SetWindowTextW(child(COPY_PAIR), w!("Sao chép"));
+            COPIED.set(-1);
+            InvalidateRect(child(LIST), null(), 0);
         }
         WM_TIMER if wp == input::WATCHDOG => input::watchdog(),
         WM_TIMER if wp == input::RECOVER_EDIT => input::recover_edit(),

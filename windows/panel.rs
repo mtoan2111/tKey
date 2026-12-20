@@ -243,8 +243,8 @@ fn view() -> usize {
         PAGE.get()
     }
 }
-// Where each navigation button rests: grouped under three headings.
-const NAV_TOPS: [i32; 6] = [92, 173, 221, 302, 350, 431];
+// Where each navigation button rests.
+const NAV_TOPS: [i32; 6] = [94, 144, 194, 244, 294, 344];
 fn nav_top(i: usize) -> i32 {
     NAV_TOPS[i]
 }
@@ -328,7 +328,7 @@ unsafe fn filter_nav() -> Option<usize> {
                 px(46),
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            y += 48;
+            y += 50;
         } else {
             ShowWindow(button, SW_HIDE);
         }
@@ -649,8 +649,8 @@ unsafe fn control_surfaces(canvas: &mut Canvas, view: usize) {
             ADD | CLIP | EXCLUSIONS | SAVE_RULE | CHECK_UPDATE => {
                 accent_tile(canvas, pill, (8, 18, -8));
             }
-            MAP | IMPORT | EXPORT | REMOVE | COPY_PAIR | CONVERT | FORGET | LICENSES | FOLDER
-            | NEW_RULE | DELETE_RULE | RESET_RULE | SOURCE | DEST | HOTKEY | MACRO_KEY
+            MAP | IMPORT | EXPORT | CONVERT | FORGET | LICENSES | FOLDER
+            | RESET_RULE | SOURCE | DEST | HOTKEY | MACRO_KEY
             | ALL_KEYS | CONVERT_OPEN | TRAY_FILL..=TRAY_EDGE_LAST
             | TRAY_RESET..=TRAY_RESET_LAST => {
                 chip(canvas, pill, g.edge);
@@ -741,11 +741,13 @@ unsafe fn compose() -> Canvas {
             tray_at(canvas, 280, 119, 242, 46);
             card_at(canvas, 280, 177, 808, 119);
             hairline(canvas, 281, 237, 806);
-            card_at(canvas, 280, 308, 808, 296);
-            input_box(canvas, TYPO, 301, 365, 230, 38);
-            input_box(canvas, FIX, 539, 365, 230, 38);
-            input_box(canvas, RULE_SEARCH, 777, 365, 230, 38);
-            hairline(canvas, 301, 410, 772);
+            card_at(canvas, 280, 308, 808, 119);
+            input_box(canvas, TYPO, 301, 372, 300, 38);
+            input_box(canvas, FIX, 640, 372, 300, 38);
+            card_at(canvas, 280, 439, 808, 329);
+            input_box(canvas, RULE_SEARCH, 526, 452, 340, 36);
+            hairline(canvas, 281, 499, 806);
+            hairline(canvas, 281, 742, 806);
         }
         3 => {
             card_at(canvas, 280, 119, 808, 353);
@@ -761,19 +763,19 @@ unsafe fn compose() -> Canvas {
             card_at(canvas, 280, 555, 808, 118);
         }
         5 => {
-            card_at(canvas, 280, 146, 398, 221);
+            card_at(canvas, 280, 146, 396, 221);
             tray_at(canvas, 299, 190, 360, 44);
-            hairline(canvas, 281, 247, 396);
-            hairline(canvas, 281, 306, 396);
-            card_at(canvas, 280, 410, 398, 196);
-            hairline(canvas, 281, 508, 396);
-            card_at(canvas, 690, 146, 398, 178);
-            hairline(canvas, 691, 206, 396);
-            hairline(canvas, 691, 265, 396);
-            card_at(canvas, 690, 367, 398, 204);
-            accent_tile(canvas, shape(709, 384, 56, 56, 18), (10, 22, -10));
-            hairline(canvas, 691, 452, 396);
-            hairline(canvas, 691, 515, 396);
+            hairline(canvas, 281, 247, 394);
+            hairline(canvas, 281, 306, 394);
+            card_at(canvas, 280, 412, 396, 219);
+            hairline(canvas, 281, 521, 394);
+            card_at(canvas, 692, 146, 396, 221);
+            hairline(canvas, 693, 211, 394);
+            hairline(canvas, 693, 276, 394);
+            card_at(canvas, 692, 412, 396, 219);
+            accent_tile(canvas, shape(711, 437, 56, 56, 18), (10, 22, -10));
+            hairline(canvas, 693, 515, 394);
+            hairline(canvas, 693, 573, 394);
         }
         DIALOG_VIEW => {
             // The page stays behind as bare glass; the dialog sits on top.
@@ -877,11 +879,6 @@ unsafe fn paint(dc: HDC) {
     let searching = !text(SEARCH).is_empty();
     if (0..PAGES.len()).all(|i| IsWindowVisible(child(NAV + i)) == 0) && searching {
         line(26, 102, 206, 36, "Không tìm thấy cài đặt", 13, c.muted);
-    }
-    if !searching {
-        for (top, title) in [(152, "GÕ"), (281, "DÙNG HẰNG NGÀY"), (410, "HỆ THỐNG")] {
-            line(22, top, 220, 15, title, 18, c.muted);
-        }
     }
     middle(27, 717, 34, 34, if p.enabled { "V" } else { "E" }, 7, WHITE);
     line(73, 718, 165, 17, mode(), 15, c.ink);
@@ -1017,26 +1014,25 @@ unsafe fn paint(dc: HDC) {
         5 => {
             line(284, 119, 390, 19, "Giao diện và khởi động", 5, c.ink);
             line(299, 161, 360, 19, "Màu giao diện", 8, c.ink);
-            line(284, 383, 390, 19, "Biểu tượng khay hệ thống", 5, c.ink);
-            row(350, 420, 310, "Biểu tượng khay · E", "Chữ E khi gõ nguyên văn, không có nền");
-            row(350, 512, 310, "Biểu tượng khay · V", "Chữ V khi gõ tiếng Việt, không có nền");
-            line(694, 119, 390, 19, "Cập nhật", 5, c.ink);
-            line(709, 283, 205, 16, &updater::status(), 9, c.muted);
-            line(694, 340, 390, 19, "Về tKey", 5, c.ink);
-            middle(709, 384, 56, 56, "V", 12, WHITE);
-            line(779, 385, 290, 22, "tKey", 1, c.ink);
-            line(779, 407, 290, 16, "Bộ gõ tiếng Việt / English cho Windows", 9, c.muted);
+            line(284, 385, 390, 19, "Biểu tượng khay hệ thống", 5, c.ink);
+            row(351, 428, 310, "Biểu tượng khay · E", "Khi gõ nguyên văn");
+            row(351, 537, 310, "Biểu tượng khay · V", "Khi gõ tiếng Việt");
+            line(696, 119, 390, 19, "Cập nhật", 5, c.ink);
+            line(711, 306, 206, 32, &updater::status(), 9, c.muted);
+            line(696, 385, 390, 19, "Về tKey", 5, c.ink);
+            middle(711, 437, 56, 56, "V", 12, WHITE);
+            line(781, 438, 290, 22, "tKey", 1, c.ink);
+            line(781, 460, 290, 16, "Bộ gõ tiếng Việt / English cho Windows", 9, c.muted);
             let admin = if admin::active() {
                 " · Quyền quản trị"
             } else {
                 ""
             };
-            line(779, 423, 290, 16, &format!("Phiên bản {VERSION}{admin}"), 9, c.muted);
-            line(709, 460, 298, 19, "Giấy phép sử dụng", 8, c.ink);
-            line(709, 479, 298, 16, "GNU GPL v2+, kế thừa X-UniKey 1.0.4", 9, c.muted);
-            line(709, 495, 298, 16, "của Phạm Kim Long", 9, c.muted);
-            line(709, 525, 257, 19, "Vị trí ứng dụng", 8, c.ink);
-            line(709, 544, 257, 16, "Mở thư mục chứa tKey.exe", 9, c.muted);
+            line(781, 476, 290, 16, &format!("Phiên bản {VERSION}{admin}"), 9, c.muted);
+            line(711, 528, 298, 19, "Giấy phép sử dụng", 8, c.ink);
+            line(711, 547, 298, 16, "GNU GPL v2+, kế thừa X-UniKey 1.0.4", 9, c.muted);
+            line(711, 585, 257, 19, "Vị trí ứng dụng", 8, c.ink);
+            line(711, 604, 257, 16, "Mở thư mục chứa tKey.exe", 9, c.muted);
         }
         DIALOG_VIEW => {
             line(453, 286, 426, 24, "Chuyển mã văn bản", 7, c.ink);
@@ -1088,9 +1084,38 @@ unsafe fn paint(dc: HDC) {
     }
     if now == FIX_VIEW {
         let total = crate::writing::DATA.lines().count();
-        line(301, 328, 160, 19, "Từ điển và quy tắc riêng", 5, c.ink);
-        line(488, 330, 250, 16, &format!("· {total} mục có sẵn"), 9, c.muted);
-        right(740, 328, 330, 19, "Chọn một dòng để sửa. Enter để lưu.", 9, c.muted);
+        let mine = RULES.with_borrow(|rules| rules.iter().filter(|(k, _)| builtin(k).is_none()).count());
+        line(301, 323, 700, 19, "Thêm quy tắc riêng", 5, c.ink);
+        line(
+            301,
+            344,
+            760,
+            16,
+            "Khi bạn gõ chữ bên trái, tKey đổi thành chữ bên phải. Dùng cho lỗi hay gặp của riêng bạn.",
+            9,
+            c.muted,
+        );
+        middle(601, 372, 39, 38, "\u{e72a}", 4, c.muted);
+        line(301, 461, 60, 19, "Từ điển", 5, c.ink);
+        line(
+            353,
+            463,
+            170,
+            16,
+            &format!("· {total} mục có sẵn, {mine} của bạn"),
+            9,
+            c.muted,
+        );
+        line(536, 461, 24, 20, "\u{e721}", 16, c.muted);
+        line(
+            301,
+            750,
+            780,
+            16,
+            "Quy tắc có sẵn chỉ bật hoặc tắt được. Quy tắc của bạn có thể sửa hoặc xoá.",
+            9,
+            c.muted,
+        );
     }
     for (x, y, shortcut) in page_keys(now) {
         for (i, (x, width, key)) in keycaps(x, &shortcut).into_iter().enumerate() {
@@ -1212,11 +1237,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 MACRO_LINK => (
                     2,
                     "Gõ tắt và sửa lỗi",
-                    format!(
-                        "{} gõ tắt, sửa lỗi {}",
-                        PAIRS.with_borrow(Vec::len),
-                        if p.autocorrect { "bật" } else { "tắt" }
-                    ),
+                    format!("{} gõ tắt", PAIRS.with_borrow(Vec::len)),
                 ),
                 _ => (
                     3,
@@ -1434,8 +1455,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             present(item, &mut canvas, inner);
             center(&name, if active { 15 } else { 13 }, if active { c.tint } else { c.ink });
         }
-        MAP | IMPORT | EXPORT | REMOVE | COPY_PAIR | CONVERT | FORGET | LICENSES | FOLDER
-        | NEW_RULE | DELETE_RULE | RESET_RULE | ALL_KEYS | CONVERT_OPEN => {
+        MAP | IMPORT | EXPORT | CONVERT | FORGET | LICENSES | FOLDER | RESET_RULE | ALL_KEYS
+        | CONVERT_OPEN => {
             if pressed {
                 canvas.fill(face(R_PILL), g.soft.0, g.soft.1);
             }
