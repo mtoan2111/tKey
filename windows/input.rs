@@ -77,6 +77,8 @@ thread_local! {
     static SENDING: Cell<bool> = const { Cell::new(false) };
     // Game events so far, and the executable of the game in front.
     static GAME_SEQ: Cell<u32> = const { Cell::new(0) };
+    // Letter and digit presses handed to the game untouched while chat was closed.
+    static PASSED: Cell<u32> = const { Cell::new(0) };
     static GAME_EXE: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -1380,6 +1382,12 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
         if chat != previous {
             configure_route(PREFS.get());
         }
+        if chat && !previous && gamelog::enabled() {
+            gamelog::note(format!(
+                "chat opens; {} letter or digit presses went to the game untouched while it was closed",
+                PASSED.replace(0)
+            ));
+        }
         if chat && !previous && mode != game::AUTO {
             // The game may have focused a different (even protected) field.
             // Warm up only on opening, never infer editability from Enter.
@@ -1518,6 +1526,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     if mode != 0 && !up {
         let result = game_key(mode, vk);
         if result & game::COMPOSE == 0 {
+            if !GAME_CHAT.get() && matches!(vk, VK_A..=VK_Z | VK_0..=VK_9) {
+                PASSED.set(PASSED.get().wrapping_add(1));
+            }
             return result & game::SUPPRESS_REPEAT != 0;
         }
     }
@@ -2199,6 +2210,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     {
         crate::tk_reset();
         return enter;
+    }
+    if GAME_MODE.load(Acquire) != 0 && !GAME_CHAT.get() {
+        gamelog::note(format!("WRONG: tKey typed {n} units while the game's chat was closed"));
     }
     SENDING.set(true);
     let sent = SendInput((2 * n) as u32, batch.as_ptr(), size_of::<INPUT>() as i32);
