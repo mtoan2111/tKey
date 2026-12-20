@@ -144,7 +144,7 @@ func preview() {
   precondition(Settings(prefs: prefs).enabled)
   settings.apps = ["com.apple.TextEdit": AppPreset(name: "TextEdit", vietnamese: false)]
   print("Ctrl + Shift and per-app preset tests passed")
-  precondition(SectionID.method.matches("go tat"))
+  precondition(SectionID.text.matches("go tat"))
   precondition(settings.sound)
   settings.sound = false
   var length = 0
@@ -189,7 +189,7 @@ func preview() {
   settings.rules = ["ko": "không", "chỉnh sữa": "chỉnh sửa"]
   let writing = Settings(prefs: prefs)
   precondition(writing.autocorrect && writing.capitalize && writing.rules == settings.rules)
-  precondition(SectionID.writing.matches("viet hoa"))
+  precondition(SectionID.text.matches("viet hoa"))
   var output = [UInt16](repeating: 0, count: 64)
   let count = tk_preview("ok. ko ", &output, output.count)
   precondition(String(decoding: output.prefix(count), as: UTF16.self) == "ok. Không ")
@@ -215,9 +215,12 @@ func preview() {
   let screens = SectionID.allCases.map { ($0, true, "page-\($0.rawValue)", 1) }
   for (page, enabled, file, theme) in screens + [
     (.home, false, "settings-off", 1), (.home, true, "settings", 1), (.home, true, "dark", 2),
-    (.advanced, true, "advanced", 1),
+    (.general, true, "general-dark", 2), (.text, true, "fix", 1), (.method, true, "convert", 1),
+    (.text, true, "fix-dark", 2),
   ] {
     settings.page = page
+    settings.textTab = file.hasPrefix("fix") || file == "page-2" && false ? 1 : 0
+    settings.convertOpen = file == "convert"
     settings.theme = theme
     settings.enabled = enabled
     settings.hot = 0
@@ -230,7 +233,7 @@ func preview() {
     window.contentView = host
     host.frame.size = size
     host.layoutSubtreeIfNeeded()
-    if page == .writing { consecutiveRules(window, settings) }
+    if file == "fix" { consecutiveRules(window, settings) }
     let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
     host.cacheDisplay(in: host.bounds, to: rep)
     try! rep.representation(using: .png, properties: [:])!.write(
