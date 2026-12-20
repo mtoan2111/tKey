@@ -30,190 +30,171 @@ const TRAY_VIEW_LAST: usize = TRAY_VIEW + 1;
 // Type through a temporary character so a selected completion is replaced.
 const COMPLETION: usize = 178;
 const NAV: usize = 200;
-const LAST_NAV: usize = NAV + 7;
+const LAST_NAV: usize = NAV + 5;
 const METHOD_LINK: usize = 210;
-const CODE_LINK: usize = 211;
 const APPS_LINK: usize = 212;
 const MACRO_LINK: usize = 213;
 const MACRO_KEY: usize = 214;
 const MACRO_COPY: usize = 215;
 const COPY_PAIR: usize = 216;
+const TAB_MACRO: usize = 217;
+const TAB_FIX: usize = 218;
+const ALL_KEYS: usize = 219;
+const CONVERT_OPEN: usize = 220;
+const DIALOG_CLOSE: usize = 221;
 // Shared controls must never use a real page index.
 const ALL: usize = usize::MAX;
+// What the content area shows. The six pages come first; the spelling tab of
+// the third page and the convert dialog are views of their own.
+const FIX_VIEW: usize = 6;
+const DIALOG_VIEW: usize = 7;
 const _: () = assert!(LAST_NAV - NAV + 1 == PAGES.len());
 
-const PAGES: [(&str, &str, &str, &str); 8] = [
+const PAGES: [(&str, &str, &str, &str); 6] = [
     (
         "Tổng quan",
-        "Trạng thái bộ gõ và các thiết lập thường dùng",
+        "Trạng thái bộ gõ và lối tắt tới các thiết lập chính",
         "\u{e80f}",
-        "gõ thử trạng thái Việt English",
+        "gõ thử trạng thái Việt English phím hay dùng",
     ),
     (
-        "Kiểu gõ",
-        "Chọn cách bạn nhập dấu tiếng Việt",
+        "Cách gõ",
+        "Kiểu gõ, bảng mã và cách đặt dấu",
         "\u{e765}",
-        "Telex VNI Simple VIQR đặt dấu tự do khôi phục chính tả gõ tắt viết tắt phím gõ tắt Space Enter Shift",
+        "Telex VNI Simple VIQR bảng mã Unicode dựng sẵn tổ hợp TCVN3 VNI Windows chuyển mã clipboard tệp kiểm tra âm tiết đặt dấu kiểu mới tự do khôi phục chính tả",
     ),
     (
-        "Bảng mã",
-        "Bảng mã đầu ra và ký tự tiếng Việt",
-        "\u{e943}",
-        "Unicode dựng sẵn tổ hợp VNI Windows TCVN3 VIQR chuyển mã clipboard tệp",
+        "Gõ tắt và sửa lỗi",
+        "Tự thay chữ khi bạn gõ: theo ý bạn, hoặc theo từ điển",
+        "\u{e8d2}",
+        "gõ tắt viết tắt phím gõ tắt Space Enter Shift phân biệt hoa thường dấu câu clipboard dán sao chép chính tả từ điển viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace",
+    ),
+    (
+        "Ứng dụng",
+        "Chế độ riêng cho từng ứng dụng, game và các tuỳ chọn tương thích",
+        "\u{e7f4}",
+        "theo ứng dụng loại trừ tiếng anh việt ghi nhớ danh sách chương trình exe game mode chat wasd ô tự điền gợi ý excel quyền quản trị admin administrator uac trình duyệt thanh địa chỉ tương thích",
     ),
     (
         "Phím tắt",
         "Điều khiển bộ gõ mà không cần rời bàn phím",
         "\u{2318}",
-        "ctrl shift alt chuyển chế độ âm thanh",
+        "ctrl shift alt chuyển chế độ phím tắt mở rộng tìm cài đặt thu gọn",
     ),
     (
-        "Theo ứng dụng",
-        "Chọn Việt, Anh hoặc Game Mode",
-        "\u{e7f4}",
-        "ứng dụng loại trừ tiếng anh việt ghi nhớ danh sách chương trình exe game mode chat wasd",
-    ),
-    (
-        "Nâng cao",
-        "Giao diện, khởi động và tương thích",
+        "Chung",
+        "Giao diện, khởi động, cập nhật và thông tin về tKey",
         "\u{e9e9}",
-        "ô tự điền gợi ý excel hoàn thành quyền quản trị admin administrator uac game trình duyệt địa chỉ màu sáng tối khởi động đăng nhập gõ tắt phân biệt hoa thường dấu câu sao chép tự dán mật khẩu clipboard biểu tượng khay tray icon màu chữ viền",
+        "màu sáng tối giao diện khởi động đăng nhập âm thanh biểu tượng khay tray icon màu chữ viền cập nhật github phiên bản giấy phép thư mục tKey",
     ),
-    (
-        "Giới thiệu",
-        "Thông tin phiên bản và giấy phép",
-        "\u{e946}",
-        "tKey phiên bản giấy phép thoát cập nhật github",
-    ),
-    ("Chính tả", "Viết hoa và sửa lỗi khi gõ tiếng Việt hoặc tiếng Anh", "\u{e8d2}", "từ điển viết hoa dấu chấm tự sửa lỗi quy tắc riêng backspace"),
 ];
-// page, control, accessible name, bounds, measured from the design
+// view, control, accessible name, bounds, measured from the design
 const CONTROLS: &[(usize, usize, &str, i32, i32, i32, i32)] = &[
     (ALL, SEARCH, "Tìm cài đặt", 52, 54, 180, 20),
-    (0, VI, "V · Tiếng Việt", 798, 187, 124, 68),
-    (0, EN, "E · English", 926, 187, 124, 68),
-    (0, METHOD_LINK, "Kiểu gõ", 280, 330, 261, 82),
-    (0, CODE_LINK, "Bảng mã", 553, 330, 262, 82),
-    (0, APPS_LINK, "Theo ứng dụng", 827, 330, 261, 82),
-    (0, SAMPLE_BUTTON, "Xoá", 946, 436, 122, 30),
-    (0, EDIT, "Nhập phím ở đây", 319, 511, 320, 24),
-    (1, METHOD_ROW, "Telex", 280, 155, 396, 55),
-    (1, METHOD_ROW + 1, "VNI", 280, 216, 396, 55),
-    (1, METHOD_ROW + 2, "Simple Telex", 280, 277, 396, 55),
-    (1, METHOD_ROW + 3, "VIQR", 280, 338, 396, 55),
-    (1, METHOD_ROW + 4, "VIQR*", 280, 399, 396, 55),
-    (1, LAST_METHOD_ROW, "Tự định nghĩa", 280, 460, 396, 55),
-    (1, MAP, "Nạp sơ đồ…", 560, 118, 116, 32),
-    (1, SPELL, "Kiểm tra âm tiết", 693, 156, 394, 55),
-    (1, RESTORE, "Tự khôi phục phím gốc", 693, 211, 394, 55),
-    (1, MODERN, "Đặt dấu kiểu mới", 693, 266, 394, 55),
-    (1, FREE, "Đặt dấu tự do", 693, 321, 394, 55),
-    (1, EXPAND, "Gõ tắt", 693, 376, 394, 55),
-    (1, MACRO_KEY, "Phím gõ tắt", 921, 455, 147, 36),
-    (1, IMPORT, "Nhập…", 824, 541, 116, 32),
-    (1, EXPORT, "Xuất…", 952, 541, 116, 32),
-    (1, ABBR, "Viết tắt", 310, 592, 112, 22),
-    (1, VALUE, "Nội dung thay thế", 452, 592, 501, 22),
-    (1, ADD, "Lưu", 978, 585, 90, 36),
-    (1, LIST, "Danh sách gõ tắt", 300, 633, 663, 116),
-    (1, REMOVE, "Xoá", 978, 633, 90, 36),
-    (1, COPY_PAIR, "Sao chép", 978, 680, 90, 36),
-    (2, ENCODING_ROW, "Unicode", 280, 155, 396, 55),
-    (2, ENCODING_ROW + 1, "Unicode tổ hợp", 280, 216, 396, 55),
-    (2, ENCODING_ROW + 2, "TCVN3", 280, 277, 396, 55),
-    (2, ENCODING_ROW + 3, "VNI Windows", 280, 338, 396, 55),
-    (2, LAST_ENCODING_ROW, "VIQR", 280, 399, 396, 55),
-    (2, SOURCE, "Từ", 717, 252, 346, 38),
-    (2, DEST, "Sang", 717, 318, 346, 38),
-    (2, CLIP, "Chuyển mã clipboard", 717, 376, 168, 36),
-    (2, CONVERT, "Chuyển tệp…", 895, 376, 168, 36),
-    (3, HOTKEY, "Chuyển Việt / Anh", 824, 138, 244, 36),
-    (
-        3,
-        SOUND,
-        "Âm thanh khi chuyển Việt / Anh",
-        281,
-        322,
-        806,
-        55,
-    ),
-    (3, EXTENDED, "Phím tắt mở rộng", 281, 377, 806, 55),
-    (4, EXCLUSIONS, "+  Thêm ứng dụng", 914, 138, 154, 36),
-    (4, APP_LIST, "Danh sách ứng dụng", 281, 186, 806, 318),
-    (4, FORGET, "Quên lựa chọn", 300, 522, 186, 36),
-    (
-        4,
-        REMEMBER,
-        "Ghi nhớ Việt / Anh theo ứng dụng",
-        281,
-        585,
-        806,
-        55,
-    ),
-    (5, LIGHT, "Sáng", 817, 146, 65, 34),
-    (5, DARK, "Tối", 884, 146, 54, 34),
-    (5, AUTO, "Theo Windows", 939, 146, 124, 34),
-    (5, LOGIN, "Khởi động cùng Windows", 281, 212, 806, 50),
-    (
-        5,
-        LOCATION,
-        "Tiếng Việt trên thanh địa chỉ",
-        281,
-        262,
-        806,
-        50,
-    ),
-    (5, CASE, "Phân biệt hoa thường", 281, 312, 806, 50),
-    (5, EN_MACRO, "Gõ tắt trong chế độ Anh", 281, 362, 806, 50),
-    (5, PUNCT, "Gõ tắt trước dấu câu", 281, 412, 806, 50),
-    (5, ADMIN, "Chạy với quyền quản trị", 281, 462, 806, 50),
-    (5, COMPLETION, "Ô tự điền gợi ý", 281, 512, 806, 50),
-    (5, MACRO_COPY, "Sao chép gõ tắt để tự dán", 281, 580, 617, 50),
-    (5, MACRO_LINK, "Mở Kiểu gõ", 918, 587, 150, 36),
-    (5, TRAY_VIEW, "Biểu tượng khay E", 300, 654, 44, 44),
-    (5, TRAY_VIEW + 1, "Biểu tượng khay V", 300, 710, 44, 44),
-    (5, TRAY_FILL, "Màu chữ E", 800, 659, 96, 34),
-    (5, TRAY_FILL + 1, "Màu chữ V", 800, 715, 96, 34),
-    (5, TRAY_EDGE, "Màu viền E", 904, 659, 96, 34),
-    (5, TRAY_EDGE + 1, "Màu viền V", 904, 715, 96, 34),
-    (5, TRAY_RESET, "Mặc định E", 1008, 659, 72, 34),
-    (5, TRAY_RESET + 1, "Mặc định V", 1008, 715, 72, 34),
-    (6, CHECK_UPDATE, "Kiểm tra cập nhật", 919, 178, 140, 36),
-    (6, LICENSES, "Xem", 1007, 288, 60, 36),
-    (6, FOLDER, "Mở thư mục", 955, 341, 112, 36),
-    (6, AUTO_CHECK, "Tự kiểm tra mỗi ngày", 281, 452, 806, 55),
-    (6, PRELOAD, "Tải sẵn bản mới", 281, 507, 806, 55),
-    (7, CAPITALIZE, "Viết hoa sau dấu chấm", 281, 126, 806, 55),
-    (7, AUTOCORRECT, "Tự sửa chính tả", 281, 181, 806, 55),
-    (7, TYPO, "Khi gõ, ví dụ ko", 310, 327, 270, 22),
-    (7, FIX, "Thay bằng, ví dụ không", 615, 327, 338, 22),
-    (7, SAVE_RULE, "Lưu", 978, 320, 90, 36),
-    (
-        7,
-        RULE_SEARCH,
-        "Tìm từ gốc hoặc từ thay thế",
-        310,
-        403,
-        640,
-        22,
-    ),
-    (7, RULE_LIST, "Từ điển chính tả", 300, 444, 663, 300),
-    (7, NEW_RULE, "Tạo mới", 978, 444, 90, 36),
-    (7, DELETE_RULE, "Xoá / Tắt", 978, 492, 90, 36),
-    (7, RESET_RULE, "Khôi phục", 978, 540, 90, 36),
+    // Tổng quan
+    (0, VI, "V · Tiếng Việt", 798, 181, 124, 68),
+    (0, EN, "E · English", 926, 181, 124, 68),
+    (0, METHOD_LINK, "Cách gõ", 280, 324, 261, 78),
+    (0, MACRO_LINK, "Gõ tắt và sửa lỗi", 553, 324, 261, 78),
+    (0, APPS_LINK, "Ứng dụng", 827, 324, 261, 78),
+    (0, SAMPLE_BUTTON, "Xoá", 946, 426, 122, 30),
+    (0, EDIT, "Nhập phím ở đây", 319, 495, 320, 24),
+    (0, ALL_KEYS, "Tất cả phím tắt", 943, 581, 120, 36),
+    // Cách gõ
+    (1, MAP, "Nạp sơ đồ…", 571, 132, 94, 30),
+    (1, METHOD_ROW, "Telex", 289, 172, 380, 51),
+    (1, METHOD_ROW + 1, "VNI", 289, 225, 380, 51),
+    (1, METHOD_ROW + 2, "Simple Telex", 289, 278, 380, 51),
+    (1, METHOD_ROW + 3, "VIQR", 289, 331, 380, 51),
+    (1, METHOD_ROW + 4, "VIQR*", 289, 384, 380, 51),
+    (1, LAST_METHOD_ROW, "Tự định nghĩa", 289, 437, 380, 51),
+    (1, CONVERT_OPEN, "Chuyển mã văn bản…", 931, 132, 144, 30),
+    (1, ENCODING_ROW, "Unicode", 699, 172, 380, 51),
+    (1, ENCODING_ROW + 1, "Unicode tổ hợp", 699, 225, 380, 51),
+    (1, ENCODING_ROW + 2, "TCVN3", 699, 278, 380, 51),
+    (1, ENCODING_ROW + 3, "VNI Windows", 699, 331, 380, 51),
+    (1, LAST_ENCODING_ROW, "VIQR", 699, 384, 380, 51),
+    (1, SPELL, "Kiểm tra âm tiết", 281, 488, 402, 60),
+    (1, MODERN, "Đặt dấu kiểu mới", 685, 488, 402, 60),
+    (1, FREE, "Đặt dấu tự do", 281, 549, 402, 60),
+    (1, RESTORE, "Tự khôi phục phím gốc", 685, 549, 402, 60),
+    // Gõ tắt, tab Gõ tắt của bạn
+    (2, TAB_MACRO, "Gõ tắt của bạn", 285, 124, 130, 36),
+    (2, TAB_FIX, "Tự sửa lỗi", 417, 124, 99, 36),
+    (2, IMPORT, "Nhập…", 560, 190, 68, 32),
+    (2, EXPORT, "Xuất…", 636, 190, 63, 32),
+    (2, ABBR, "Viết tắt", 311, 242, 84, 22),
+    (2, VALUE, "Nội dung thay thế", 423, 242, 200, 22),
+    (2, ADD, "Lưu", 641, 234, 58, 38),
+    (2, LIST, "Danh sách gõ tắt", 281, 285, 432, 204),
+    (2, EXPAND, "Gõ tắt", 727, 178, 360, 59),
+    (2, MACRO_KEY, "Phím gõ tắt", 973, 249, 96, 34),
+    (2, CASE, "Phân biệt hoa thường", 727, 296, 360, 59),
+    (2, EN_MACRO, "Gõ tắt trong chế độ Anh", 727, 355, 360, 59),
+    (2, PUNCT, "Gõ tắt trước dấu câu", 727, 414, 360, 59),
+    (2, MACRO_COPY, "Dán qua clipboard", 727, 473, 360, 59),
+    // Gõ tắt, tab Tự sửa lỗi
+    (FIX_VIEW, AUTOCORRECT, "Tự sửa lỗi gõ", 281, 178, 806, 59),
+    (FIX_VIEW, CAPITALIZE, "Viết hoa chữ đầu câu", 281, 237, 806, 59),
+    (FIX_VIEW, TYPO, "Khi gõ, ví dụ ko", 311, 380, 280, 22),
+    (FIX_VIEW, FIX, "Thay bằng, ví dụ không", 650, 380, 280, 22),
+    (FIX_VIEW, SAVE_RULE, "Thêm quy tắc", 957, 372, 116, 38),
+    (FIX_VIEW, RULE_SEARCH, "Tìm trong từ điển", 568, 460, 285, 20),
+    (FIX_VIEW, RESET_RULE, "Khôi phục từ điển mặc định", 897, 452, 176, 36),
+    (FIX_VIEW, RULE_LIST, "Từ điển chính tả", 281, 500, 806, 235),
+    // Ứng dụng
+    (3, FORGET, "Quên lựa chọn", 772, 132, 146, 34),
+    (3, EXCLUSIONS, "+  Thêm ứng dụng", 930, 132, 143, 34),
+    (3, APP_LIST, "Danh sách ứng dụng", 281, 182, 806, 159),
+    (3, REMEMBER, "Ghi nhớ Việt / Anh theo ứng dụng", 281, 414, 806, 58),
+    (3, LOCATION, "Tiếng Việt trên thanh địa chỉ", 281, 516, 806, 59),
+    (3, COMPLETION, "Ô tự điền gợi ý", 281, 575, 806, 59),
+    (3, ADMIN, "Chạy với quyền quản trị", 281, 634, 806, 59),
+    // Phím tắt
+    (4, HOTKEY, "Chuyển Việt / Anh", 919, 134, 150, 36),
+    (4, EXTENDED, "Phím tắt mở rộng", 281, 198, 806, 59),
+    // Chung
+    (5, LIGHT, "Sáng", 304, 195, 115, 34),
+    (5, DARK, "Tối", 421, 195, 115, 34),
+    (5, AUTO, "Theo Windows", 537, 195, 115, 34),
+    (5, LOGIN, "Khởi động cùng Windows", 281, 248, 396, 59),
+    (5, SOUND, "Âm thanh khi chuyển Việt / Anh", 281, 307, 396, 59),
+    (5, TRAY_VIEW, "Biểu tượng khay E", 299, 424, 40, 40),
+    (5, TRAY_VIEW + 1, "Biểu tượng khay V", 299, 533, 40, 40),
+    (5, TRAY_FILL, "Màu chữ E", 299, 475, 114, 34),
+    (5, TRAY_FILL + 1, "Màu chữ V", 299, 584, 114, 34),
+    (5, TRAY_EDGE, "Màu viền E", 421, 475, 114, 34),
+    (5, TRAY_EDGE + 1, "Màu viền V", 421, 584, 114, 34),
+    (5, TRAY_RESET, "Mặc định E", 543, 475, 114, 34),
+    (5, TRAY_RESET + 1, "Mặc định V", 543, 584, 114, 34),
+    (5, AUTO_CHECK, "Tự kiểm tra mỗi ngày", 693, 147, 394, 64),
+    (5, PRELOAD, "Tải sẵn bản mới", 693, 212, 394, 64),
+    (5, CHECK_UPDATE, "Kiểm tra cập nhật", 929, 304, 140, 36),
+    (5, LICENSES, "Xem", 1019, 529, 54, 32),
+    (5, FOLDER, "Mở thư mục", 978, 586, 95, 32),
+    // Hộp thoại chuyển mã
+    (DIALOG_VIEW, DIALOG_CLOSE, "Đóng", 891, 286, 32, 32),
+    (DIALOG_VIEW, SOURCE, "Từ", 453, 388, 213, 38),
+    (DIALOG_VIEW, DEST, "Sang", 710, 388, 213, 38),
+    (DIALOG_VIEW, CLIP, "Chuyển mã clipboard", 453, 446, 161, 36),
+    (DIALOG_VIEW, CONVERT, "Chuyển tệp…", 624, 446, 109, 36),
     (ALL, MINIMIZE, "Thu nhỏ", 1028, 0, 46, 40),
     (ALL, HIDE, "Đóng", 1074, 0, 46, 40),
 ];
 
-fn visible(page: usize, section: usize, id: usize) -> bool {
-    page == section || section == ALL || (page == 2 && matches!(id, EDIT | SAMPLE_BUTTON))
+fn visible(view: usize, section: usize, id: usize) -> bool {
+    view == section
+        || section == ALL
+        || (id == EDIT && matches!(view, 0 | 1))
+        || (matches!(id, TAB_MACRO | TAB_FIX) && matches!(view, 2 | FIX_VIEW))
 }
 
-// The try-it box is shared with the encoding page, where it sits lower.
-const ENCODING_SAMPLE_DROP: i32 = 44;
-fn bounds(page: usize, id: usize, table: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
-    match (page, id) {
-        (2, EDIT | SAMPLE_BUTTON) => (table.0, table.1 + ENCODING_SAMPLE_DROP, table.2, table.3),
+// A sixth typing method makes the first card of Cách gõ one row taller.
+const CUSTOM_DROP: i32 = 53;
+fn bounds(view: usize, id: usize, table: (i32, i32, i32, i32), drop: i32) -> (i32, i32, i32, i32) {
+    match (view, id) {
+        (1, EDIT) => (387, 641 + drop, 310, 24),
+        (1, SPELL | MODERN | FREE | RESTORE) => (table.0, table.1 + drop, table.2, table.3),
         _ => table,
     }
 }
@@ -270,9 +251,10 @@ const AUTOCORRECT: usize = 160;
 const TYPO: usize = 161;
 const FIX: usize = 162;
 const SAVE_RULE: usize = 163;
+// Row buttons of the dictionary, which have no window of their own.
+const ENABLE_RULE: usize = 166;
 const RULE_LIST: usize = 164;
 const DELETE_RULE: usize = 165;
-const NEW_RULE: usize = 166;
 const RULE_SEARCH: usize = 167;
 const RESET_RULE: usize = 168;
 const LOCATION: usize = 104;
@@ -306,43 +288,54 @@ mod layout_tests {
     }
 
     #[test]
-    fn spelling_fields_only_appear_on_the_spelling_page() {
+    fn each_control_belongs_to_one_view_and_exists_once() {
         let mut ids = std::collections::HashSet::new();
         for &(section, id, ..) in CONTROLS {
             assert!(ids.insert(id), "duplicate control {id}");
             assert_eq!(section == ALL, matches!(id, SEARCH | MINIMIZE | HIDE));
-            assert!(section == ALL || section < PAGES.len());
-            if (CAPITALIZE..=RESET_RULE).contains(&id) {
-                for page in 0..PAGES.len() {
-                    assert_eq!(visible(page, section, id), page == 7, "{id} on page {page}");
-                }
-            }
+            assert!(section == ALL || section <= DIALOG_VIEW);
         }
-        for id in CAPITALIZE..=RESET_RULE {
-            assert!(ids.contains(&id));
+        for id in [CAPITALIZE, TYPO, FIX, SAVE_RULE, RULE_LIST, RESET_RULE] {
+            assert!(ids.contains(&id), "{id}");
         }
     }
 
     #[test]
-    fn controls_fit_each_page() {
-        for dpi in [60, 72, 88, 96, 120, 144, 168, 192, 240] {
-            let px = |n| scale(n, dpi);
-            for page in 0..PAGES.len() {
-                let mut boxes = Vec::new();
-                for &(section, id, _, x, y, w, h) in CONTROLS {
-                    if !visible(page, section, id) {
-                        continue;
+    fn the_spelling_tab_and_dialog_hide_the_page_controls() {
+        for &(section, id, ..) in CONTROLS {
+            if matches!(id, AUTOCORRECT | CAPITALIZE | RULE_LIST) {
+                assert!(visible(FIX_VIEW, section, id));
+                assert!(!visible(2, section, id) && !visible(0, section, id));
+            }
+            if matches!(id, SOURCE | DEST | CLIP | CONVERT) {
+                assert!(visible(DIALOG_VIEW, section, id));
+                assert!(!visible(1, section, id));
+            }
+        }
+    }
+
+    #[test]
+    fn controls_fit_each_view() {
+        for drop in [0, CUSTOM_DROP] {
+            for dpi in [60, 72, 88, 96, 120, 144, 168, 192, 240] {
+                let px = |n| scale(n, dpi);
+                for view in 0..=DIALOG_VIEW {
+                    let mut boxes = Vec::new();
+                    for &(section, id, _, x, y, w, h) in CONTROLS {
+                        if !visible(view, section, id) {
+                            continue;
+                        }
+                        let (x, y, w, h) = bounds(view, id, (x, y, w, h), drop);
+                        let (x1, y1, x2, y2) = (px(x), px(y), px(x + w), px(y + h));
+                        assert!(x1 >= 0 && y1 >= 0 && x2 <= px(WIDTH) && y2 <= px(HEIGHT));
+                        for &(other, left, top, right, bottom) in &boxes {
+                            assert!(
+                                x1 >= right || y1 >= bottom || x2 <= left || y2 <= top,
+                                "View {view}, DPI {dpi}, controls {id} and {other} overlap"
+                            );
+                        }
+                        boxes.push((id, x1, y1, x2, y2));
                     }
-                    let (x, y, w, h) = bounds(page, id, (x, y, w, h));
-                    let (x1, y1, x2, y2) = (px(x), px(y), px(x + w), px(y + h));
-                    assert!(x1 >= 0 && y1 >= 0 && x2 <= px(WIDTH) && y2 <= px(HEIGHT));
-                    for &(other, left, top, right, bottom) in &boxes {
-                        assert!(
-                            x1 >= right || y1 >= bottom || x2 <= left || y2 <= top,
-                            "Page {page}, DPI {dpi}, controls {id} and {other} overlap"
-                        );
-                    }
-                    boxes.push((id, x1, y1, x2, y2));
                 }
             }
         }

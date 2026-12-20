@@ -12,11 +12,62 @@ thread_local! {
 const THUMB_STRIP: i32 = 14;
 
 fn row_height(id: usize) -> i32 {
-    if id == APP_LIST {
-        53
-    } else {
-        36
+    match id {
+        APP_LIST => 53,
+        LIST => 51,
+        RULE_LIST => 47,
+        _ => 36,
     }
+}
+
+// The buttons a row carries itself, in the macro and dictionary lists.
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Copy,
+    Edit,
+    Delete,
+    Switch,
+}
+// Kind of a dictionary row: the word after the dot of its text.
+fn row_kind(text: &str) -> &str {
+    text.rsplit_once('·').map_or("", |(_, kind)| kind.trim())
+}
+// Each button as kind, left, top, width and height in logical pixels from the
+// left of its row. `wide` is the width of the list.
+fn row_tools(id: usize, wide: i32, kind: &str) -> Vec<(Tool, i32, i32, i32, i32)> {
+    if id == LIST {
+        let delete = wide - THUMB_STRIP - 4 - 34;
+        let mut tools = vec![(Tool::Edit, delete - 46, 8, 34, 34), (Tool::Delete, delete, 8, 34, 34)];
+        if PREFS.get().macro_copy {
+            tools.insert(0, (Tool::Copy, delete - 92, 8, 34, 34));
+        }
+        tools
+    } else if kind == "Riêng" {
+        vec![
+            (Tool::Edit, wide - 99, 6, 34, 34),
+            (Tool::Delete, wide - 63, 6, 34, 34),
+        ]
+    } else {
+        vec![(Tool::Switch, wide - 69, 11, 40, 24)]
+    }
+}
+// The button under a point of the macro or dictionary list, with its row.
+unsafe fn tool_at(list: HWND, id: usize, x: i32, y: i32) -> Option<(usize, Tool)> {
+    let (count, _, top) = list_extent(list);
+    let row = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
+    let index = top + y / row;
+    if y < 0 || index >= count {
+        return None;
+    }
+    let mut area: RECT = zeroed();
+    GetClientRect(list, &mut area);
+    let wide = area.right * 96 / px(96).max(1);
+    let text = item_text(list, index as u32);
+    let (lx, ly) = (x * 96 / px(96).max(1), (y % row) * 96 / px(96).max(1));
+    row_tools(id, wide, row_kind(&text))
+        .into_iter()
+        .find(|&(_, left, top, w, h)| (left..left + w).contains(&lx) && (top..top + h).contains(&ly))
+        .map(|(tool, ..)| (index as usize, tool))
 }
 
 unsafe fn setup_list(id: usize, bounds: RECT) {
@@ -51,8 +102,18 @@ const APP_MODES: [(AppMode, &str); 6] = [
     (AppMode::Game(crate::game::ENTER), "Game Enter"),
     (AppMode::Game(crate::game::T), "Game T"),
 ];
-const CHOICE_WIDTH: i32 = 85;
-const TRACK: i32 = APP_MODES.len() as i32 * CHOICE_WIDTH;
+// The label showing an application's mode; it opens the list of modes.
+const SELECT_WIDTH: i32 = 148;
+const SELECT_HEIGHT: i32 = 34;
+// What each mode says about itself in the list, beside its name.
+const MODE_NOTES: [&str; 6] = [
+    "",
+    "",
+    "Dùng chế độ chung của tKey",
+    "Tự nhận ô nhập chữ",
+    "Mở chat bằng Enter, đóng bằng Enter hoặc Esc",
+    "Mở chat bằng phím T, đóng bằng Enter hoặc Esc",
+];
 // The × after the choices, and the space before it.
 const REMOVE_SIZE: i32 = 30;
 const REMOVE_GAP: i32 = 10;
@@ -65,10 +126,10 @@ fn mode_name(mode: AppMode) -> &'static str {
 }
 // Where the choices start, in logical pixels from the left of a row.
 fn choices_left(width: i32) -> i32 {
-    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - REMOVE_SIZE - REMOVE_GAP - TRACK
+    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - REMOVE_SIZE - REMOVE_GAP - SELECT_WIDTH
 }
 enum Hit {
-    Choice(usize),
+    Mode,
     Remove,
 }
 // The row of the application list under a point, and what is there.
@@ -82,9 +143,9 @@ unsafe fn row_hit(list: HWND, x: i32, y: i32) -> Option<(usize, Hit)> {
     if along < 0 || y < 0 || index >= count {
         return None;
     }
-    let remove = px(TRACK + REMOVE_GAP);
-    let hit = if along < px(TRACK) {
-        Hit::Choice((along / px(CHOICE_WIDTH).max(1)).min(APP_MODES.len() as i32 - 1) as usize)
+    let remove = px(SELECT_WIDTH + REMOVE_GAP);
+    let hit = if along < px(SELECT_WIDTH) {
+        Hit::Mode
     } else if (remove..remove + px(REMOVE_SIZE)).contains(&along) {
         Hit::Remove
     } else {
@@ -92,20 +153,48 @@ unsafe fn row_hit(list: HWND, x: i32, y: i32) -> Option<(usize, Hit)> {
     };
     Some((index as usize, hit))
 }
-// The choice of the selected row, moved by `step` from where it stands.
-unsafe fn step_choice(list: HWND, step: usize) {
-    let selected = SendMessageW(list, LB_GETCURSEL, 0, 0);
-    let Some(mode) =
-        PRESETS.with_borrow(|apps| apps.values().nth(selected.max(0) as usize).copied())
-    else {
+// Opens the list of modes under the label of a row and applies the choice.
+unsafe fn choose_mode(list: HWND, index: usize) {
+    let Some(mode) = PRESETS.with_borrow(|apps| apps.values().nth(index).copied()) else {
         return;
     };
-    if selected >= 0 {
-        let at = APP_MODES.iter().position(|c| c.0 == mode).unwrap_or(2);
-        set_preset(
-            selected as usize,
-            APP_MODES[(at + step) % APP_MODES.len()].0,
-        );
+    let (_, _, top) = list_extent(list);
+    let row = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
+    let mut area: RECT = zeroed();
+    GetClientRect(list, &mut area);
+    let mut at: RECT = zeroed();
+    GetWindowRect(list, &mut at);
+    let left = at.left + px(choices_left(area.right));
+    let up = at.top + (index as i32 - top) * row + (row - px(SELECT_HEIGHT)) / 2;
+    let anchor = RECT {
+        left,
+        top: up,
+        right: left + px(SELECT_WIDTH),
+        bottom: up + px(SELECT_HEIGHT),
+    };
+    let mut entries = vec![Entry::Header("NGÔN NGỮ")];
+    for (i, (_, name)) in APP_MODES.iter().enumerate() {
+        if i == 3 {
+            entries.push(Entry::Separator);
+            entries.push(Entry::Header("GAME"));
+        }
+        entries.push(if MODE_NOTES[i].is_empty() {
+            Entry::Item(name.to_string())
+        } else {
+            Entry::Detailed(name.to_string(), MODE_NOTES[i])
+        });
+    }
+    // Entries and modes line up except for the headings and the separator.
+    let place = |i: usize| i + 1 + (i >= 3) as usize * 2;
+    let current = APP_MODES.iter().position(|c| c.0 == mode).unwrap_or(2);
+    SetFocus(list);
+    SendMessageW(list, LB_SETCURSEL, index, 0);
+    InvalidateRect(list, null(), 1);
+    let Some(chosen) = dropdown_at(anchor, &entries, Some(place(current))) else {
+        return;
+    };
+    if let Some(i) = (0..APP_MODES.len()).find(|&i| place(i) == chosen) {
+        set_preset(index, APP_MODES[i].0);
     }
 }
 
@@ -192,14 +281,46 @@ unsafe extern "system" fn list_proc(
                 drag_thumb(hwnd, y);
                 return 0;
             }
+            if let Some((index, tool)) = tool_at(hwnd, id, x, y).filter(|_| matches!(id, LIST | RULE_LIST)) {
+                SetFocus(hwnd);
+                SendMessageW(hwnd, LB_SETCURSEL, index, 0);
+                InvalidateRect(hwnd, null(), 1);
+                // The row fills the boxes above the list, as a click on it does.
+                SendMessageW(
+                    WINDOW.get(),
+                    WM_COMMAND,
+                    ((LBN_SELCHANGE as usize) << 16) | id,
+                    hwnd as isize,
+                );
+                // A double click must not act twice on the row that moves up.
+                if message == WM_LBUTTONDBLCLK {
+                    return 0;
+                }
+                let top = SendMessageW(hwnd, LB_GETTOPINDEX, 0, 0) as i32;
+                let kind = row_kind(&item_text(hwnd, index as u32)).to_owned();
+                match (id, tool) {
+                    (LIST, Tool::Edit) => {
+                        SetFocus(child(ABBR));
+                    }
+                    (LIST, Tool::Copy) => action(COPY_PAIR),
+                    (LIST, _) => {
+                        action(REMOVE);
+                        SetWindowTextW(child(ABBR), w!(""));
+                        SetWindowTextW(child(VALUE), w!(""));
+                    }
+                    (_, Tool::Edit) => {
+                        SetFocus(child(FIX));
+                    }
+                    (_, Tool::Switch) if kind == "Đã tắt" => action(ENABLE_RULE),
+                    _ => action(DELETE_RULE),
+                }
+                scroll_list(hwnd, top);
+                return 0;
+            }
             if let Some((index, hit)) = row_hit(hwnd, x, y).filter(|_| id == APP_LIST) {
                 match hit {
-                    Hit::Choice(choice) => {
-                        SetFocus(hwnd);
-                        SendMessageW(hwnd, LB_SETCURSEL, index, 0);
-                        InvalidateRect(hwnd, null(), 1);
-                        set_preset(index, APP_MODES[choice].0);
-                    }
+                    Hit::Mode if message == WM_LBUTTONDOWN => choose_mode(hwnd, index),
+                    Hit::Mode => {}
                     // A double click must not also remove the row that moves up.
                     Hit::Remove if message == WM_LBUTTONDOWN => remove_app(index),
                     Hit::Remove => {}
@@ -223,15 +344,19 @@ unsafe extern "system" fn list_proc(
             }
             return 0;
         }
-        WM_KEYDOWN if id == APP_LIST && matches!(wp as u16, VK_SPACE | VK_RIGHT | VK_LEFT) => {
-            step_choice(
-                hwnd,
-                if wp as u16 == VK_LEFT {
-                    APP_MODES.len() - 1
-                } else {
-                    1
-                },
-            );
+        WM_KEYDOWN if id == APP_LIST && matches!(wp as u16, VK_SPACE | VK_RETURN | VK_RIGHT | VK_LEFT) => {
+            let selected = SendMessageW(hwnd, LB_GETCURSEL, 0, 0);
+            if selected >= 0 {
+                choose_mode(hwnd, selected as usize);
+            }
+            return 0;
+        }
+        WM_KEYDOWN if matches!(id, LIST | RULE_LIST) && wp as u16 == VK_DELETE => {
+            if SendMessageW(hwnd, LB_GETCURSEL, 0, 0) >= 0 {
+                let top = SendMessageW(hwnd, LB_GETTOPINDEX, 0, 0) as i32;
+                action(if id == LIST { REMOVE } else { DELETE_RULE });
+                scroll_list(hwnd, top);
+            }
             return 0;
         }
         // Space changes the mode; it does not start a name to look for.
@@ -330,20 +455,31 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
     if id == APP_LIST {
         let tile = part(left + px(20), top + px(9), px(34), px(34), px(11));
         accent_fill(&mut canvas, tile);
-    } else if let Some((_, kind)) = text.rsplit_once('·') {
-        let kind = kind.trim().to_owned();
-        let pill_width = 20 + kind.chars().count() as i32 * 7;
-        let x = end - pill_width;
-        let pill = part(left + px(x), top + px(7), px(pill_width), px(22), px(11));
+    } else if id == RULE_LIST {
+        let kind = row_kind(&text).to_owned();
         let own = matches!(kind.as_str(), "Riêng" | "Đã sửa");
-        if own {
-            canvas.fill(pill, g.soft.0, g.soft.1);
-        } else if kind == "Đã tắt" {
-            canvas.border(pill, px(1) as f32, g.edge.0, g.edge.1);
-        } else {
-            canvas.fill(pill, g.line.0, g.line.1);
+        let (x, pill_width) = (wide - 195, 66);
+        let pill = part(left + px(x), top + px(12), px(pill_width), px(22), px(11));
+        canvas.fill(pill, if own { g.soft.0 } else { g.line.0 }, if own { g.soft.1 } else { g.line.1 });
+        let shown = match kind.as_str() {
+            "Riêng" => "Của bạn",
+            "Đã tắt" => "Có sẵn",
+            other => other,
+        };
+        badge = Some((x, pill_width, shown.to_owned(), own));
+        // Built in rules answer with a switch of their own.
+        if let Some(&(_, sx, sy, sw, sh)) = row_tools(id, wide, &kind).iter().find(|t| t.0 == Tool::Switch) {
+            let on = kind != "Đã tắt";
+            let track = part(left + px(sx), top + px(sy), px(sw), px(sh), px(sh / 2));
+            canvas.fill(track, hex(c.off), 1.0);
+            if on {
+                accent_blend(&mut canvas, track, 1.0);
+            }
+            let knob_left = left + px(sx + if on { 19 } else { 3 });
+            let knob = Shape::new(knob_left, top + px(sy + 3), knob_left + px(18), top + px(sy + 21), px(9));
+            cast(&mut canvas, knob, (1, 3, 0), (0x000000, 0.3));
+            canvas.fill(knob, 0xffffff, 1.0);
         }
-        badge = Some((x, pill_width, kind, own));
     }
     // The thumb runs down the whole list; each row paints its share of it.
     if let Some((from, length)) = thumb(list) {
@@ -371,40 +507,22 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
         let (file, mode) = text.rsplit_once('·').unwrap_or((&text, ""));
         let (file, mode) = (file.trim(), mode.trim());
         let left_edge = choices_left(width);
-        let (track, size) = (TRACK, (px(TRACK), px(30)));
-        let origin = (left + px(left_edge), top + px(11));
-        let mut choices = with_backdrop(|whole| whole.crop(origin.0, origin.1, size.0, size.1));
+        let size = (px(SELECT_WIDTH), px(SELECT_HEIGHT));
+        let origin = (left + px(left_edge), top + (height - size.1) / 2);
+        let mut label_box = with_backdrop(|whole| whole.crop(origin.0, origin.1, size.0, size.1));
         if selected {
-            choices.fill(body, g.soft.0, g.soft.1);
+            label_box.fill(body, g.soft.0, g.soft.1);
         }
-        let pill = part(origin.0, origin.1, px(track), size.1, size.1 / 2);
-        choices.fill(pill, 0xffffff, g.chip);
-        choices.border(pill, px(1) as f32, g.line.0, g.line.1);
-        if let Some(at) = APP_MODES.iter().position(|c| c.1 == mode) {
-            let chosen = part(
-                origin.0 + px(at as i32 * CHOICE_WIDTH + 3),
-                origin.1 + px(3),
-                px(CHOICE_WIDTH - 6),
-                size.1 - px(6),
-                (size.1 - px(6)) / 2,
-            );
-            choices.fill(chosen, g.chosen.0, g.chosen.1);
-        }
-        blit_at(item.hDC, r.left + px(left_edge), r.top + px(11), &choices);
-        for (i, choice) in APP_MODES.iter().enumerate() {
-            let on = choice.1 == mode;
-            write(
-                left_edge + i as i32 * CHOICE_WIDTH,
-                11,
-                CHOICE_WIDTH,
-                30,
-                choice.1,
-                if on { 14 } else { 9 },
-                if on { c.tint } else { c.muted },
-                DT_CENTER,
-            );
-        }
-        let cross = left_edge + TRACK + REMOVE_GAP;
+        let pill = part(origin.0, origin.1, size.0, size.1, size.1 / 2);
+        label_box.fill(pill, 0xffffff, g.chip);
+        label_box.border(pill, px(1) as f32, g.line.0, g.line.1);
+        blit_at(item.hDC, r.left + px(left_edge), r.top + (height - size.1) / 2, &label_box);
+        // Special modes are pink, so the applications that use one stand out.
+        let special = APP_MODES.iter().position(|c| c.1 == mode).is_some_and(|i| i >= 3);
+        let row_top = (height - size.1) / 2 * 96 / px(96).max(1);
+        write(left_edge + 16, row_top, SELECT_WIDTH - 46, SELECT_HEIGHT, mode, if special { 15 } else { 13 }, if special { c.tint } else { c.ink }, DT_LEFT);
+        write(left_edge + SELECT_WIDTH - 30, row_top, 20, SELECT_HEIGHT, "\u{e70d}", 16, c.muted, DT_CENTER);
+        let cross = left_edge + SELECT_WIDTH + REMOVE_GAP;
         write(
             cross,
             11,
@@ -434,18 +552,34 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
         write(68, 28, left_edge - 80, 16, file, 9, c.muted, DT_LEFT);
         return;
     }
-    let line = text
-        .rsplit_once('·')
-        .map_or(text.as_str(), |(line, _)| line);
+    let line = if id == RULE_LIST {
+        text.rsplit_once('·').map_or(text.as_str(), |(line, _)| line)
+    } else {
+        text.as_str()
+    };
     let (from, to) = line.split_once('→').unwrap_or((line, ""));
-    let off = badge.as_ref().is_some_and(|b| b.2 == "Đã tắt");
-    write(16, 0, 220, 35, from.trim(), 8, c.muted, DT_LEFT);
-    write(244, 0, 24, 35, "→", 9, c.muted, DT_CENTER);
-    let room = badge.as_ref().map_or(end, |b| b.0 - 8) - 280;
-    let color = if off { c.muted } else { c.ink };
-    write(280, 0, room, 35, to.trim(), 5, color, DT_LEFT);
+    let kind = row_kind(&text);
+    let off = id == RULE_LIST && kind == "Đã tắt";
+    let tools = row_tools(id, wide, if id == RULE_LIST { kind } else { "" });
+    let (first, middle, last) = if id == LIST { (20, 96, 134) } else { (20, 202, 228) };
+    let (ty, th) = (0, (r.bottom - r.top) * 96 / px(96).max(1) - 1);
+    write(first, ty, middle - first - 8, th, from.trim(), 8, c.muted, DT_LEFT);
+    write(middle, ty, 24, th, "→", 9, c.muted, DT_CENTER);
+    let stop = tools.iter().map(|t| t.1).min().unwrap_or(end) - 8;
+    let stop = badge.as_ref().map_or(stop, |b| b.0 - 8);
+    write(last, ty, stop - last, th, to.trim(), 5, if off { c.muted } else { c.ink }, DT_LEFT);
     if let Some((x, pill_width, kind, own)) = badge {
         let color = if own { c.tint } else { c.muted };
-        write(x, 7, pill_width, 22, &kind, 14, color, DT_CENTER);
+        write(x, 12, pill_width, 22, &kind, 14, color, DT_CENTER);
+    }
+    let copied = COPIED.get() == item.itemID as isize;
+    for (tool, x, y, w, h) in tools {
+        match tool {
+            Tool::Edit => write(x, y, w, h, "\u{e70f}", 4, c.muted, DT_CENTER),
+            Tool::Delete => write(x, y, w, h, "\u{e74d}", 4, c.tint, DT_CENTER),
+            Tool::Copy if copied => write(x, y, w, h, "\u{e73e}", 4, c.tint, DT_CENTER),
+            Tool::Copy => write(x, y, w, h, "\u{e8c8}", 4, c.muted, DT_CENTER),
+            Tool::Switch => write(x - 48, y - 4, 40, 32, if off { "Tắt" } else { "Dùng" }, 9, c.muted, DT_RIGHT),
+        }
     }
 }

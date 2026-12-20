@@ -6,6 +6,10 @@ thread_local! {
     static THEME:Cell<usize>=const{Cell::new(0)};
     static IS_DARK:Cell<bool>=const{Cell::new(false)};
     static PAGE:Cell<usize>=const{Cell::new(0)};
+    // The tab of the third page: 0 for shortcuts, 1 for spelling.
+    static TAB:Cell<usize>=const{Cell::new(0)};
+    // The convert dialog over the second page.
+    static DIALOG:Cell<bool>=const{Cell::new(false)};
     static SAMPLE:Cell<bool>=const{Cell::new(false)};
     static BACKDROP:RefCell<Option<Canvas>>=const{RefCell::new(None)};
     // The window gradient depends only on the theme and size.
@@ -21,9 +25,6 @@ const R_PILL: i32 = 999;
 const R_INPUT: i32 = 14;
 const R_TILE: i32 = 14;
 const R_KEY: i32 = 7;
-
-// Top of the try-it card on the overview; the encoding page drops it.
-const SAMPLE_CARD: i32 = 424;
 
 // Text colors, as COLORREF.
 struct Palette {
@@ -125,7 +126,7 @@ unsafe fn setup_panel() {
             w!("BUTTON"),
             page.0,
             BS_OWNERDRAW as u32,
-            rect(12, 100 + i as i32 * 50, 232, 46),
+            rect(12, nav_top(i), 232, 46),
         );
     }
     for &(page, id, name, x, y, width, height) in CONTROLS {
@@ -223,7 +224,7 @@ unsafe fn sync_apps() {
     show_apps();
 }
 unsafe fn show_apps() {
-    let show = PAGE.get() == 4 && PRESETS.with_borrow(|apps| !apps.is_empty());
+    let show = view() == 3 && PRESETS.with_borrow(|apps| !apps.is_empty());
     for id in [APP_LIST] {
         ShowWindow(child(id), if show { SW_SHOW } else { SW_HIDE });
     }
@@ -232,24 +233,66 @@ unsafe fn show_apps() {
 unsafe fn focus_page() {
     SetFocus(child(NAV + PAGE.get()));
 }
+// What the content area shows: a page, the spelling tab, or the dialog.
+fn view() -> usize {
+    if DIALOG.get() {
+        DIALOG_VIEW
+    } else if PAGE.get() == 2 && TAB.get() == 1 {
+        FIX_VIEW
+    } else {
+        PAGE.get()
+    }
+}
+// Where each navigation button rests.
+const NAV_TOPS: [i32; 6] = [94, 144, 194, 244, 294, 344];
+fn nav_top(i: usize) -> i32 {
+    NAV_TOPS[i]
+}
 unsafe fn go(page: usize) {
-    // Hold painting while controls move, then show the finished page at once.
-    let shown = IsWindowVisible(WINDOW.get()) != 0;
-    if page != PAGE.get() {
+    if page != PAGE.get() || DIALOG.get() {
         leave_page();
     }
+    DIALOG.set(false);
+    PAGE.set(page);
+    SetWindowTextW(child(SEARCH), w!(""));
+    refresh();
+    focus_page();
+    redraw();
+    UpdateWindow(WINDOW.get());
+    reveal_page();
+}
+// Another tab of the same page, or the dialog opening and closing.
+unsafe fn change_view(tab: usize, dialog: bool) {
+    if tab == TAB.get() && dialog == DIALOG.get() {
+        return;
+    }
+    leave_page();
+    TAB.set(tab);
+    DIALOG.set(dialog);
+    refresh();
+    if dialog {
+        SetFocus(child(SOURCE));
+    } else {
+        focus_page();
+    }
+    redraw();
+    UpdateWindow(WINDOW.get());
+    reveal_page();
+}
+// Hold painting while controls move, then show the finished view at once.
+unsafe fn refresh() {
+    let shown = IsWindowVisible(WINDOW.get()) != 0;
     if shown {
         SendMessageW(WINDOW.get(), WM_SETREDRAW, 0, 0);
     }
-    PAGE.set(page);
     still();
-    SetWindowTextW(child(SEARCH), w!(""));
     filter_nav();
+    let now = view();
     for &(section, id, ..) in CONTROLS {
         if section != ALL {
             ShowWindow(
                 child(id),
-                if visible(page, section, id) {
+                if visible(now, section, id) {
                     SW_SHOW
                 } else {
                     SW_HIDE
@@ -264,25 +307,23 @@ unsafe fn go(page: usize) {
     if shown {
         SendMessageW(WINDOW.get(), WM_SETREDRAW, 1, 0);
     }
-    focus_page();
-    redraw();
-    UpdateWindow(WINDOW.get());
-    reveal_page();
 }
 unsafe fn filter_nav() -> Option<usize> {
     let query = fold(text(SEARCH).trim());
     let mut first = None;
-    let mut y = 100;
-    for i in [0, 1, 2, 3, 4, 7, 5, 6] {
+    let mut y = NAV_TOPS[0];
+    for i in 0..PAGES.len() {
         let (name, sub, _, tags) = PAGES[i];
         let button = child(NAV + i);
         if query.is_empty() || fold(&format!("{name} {sub} {tags}")).contains(&query) {
             first.get_or_insert(i);
+            // A search lists what it found; no headings between.
+            let top = if query.is_empty() { nav_top(i) } else { y };
             SetWindowPos(
                 button,
                 null_mut(),
                 px(12),
-                px(y),
+                px(top),
                 px(232),
                 px(46),
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
@@ -306,6 +347,7 @@ unsafe fn panel_key(vk: u16) -> bool {
                 -1,
             );
         }
+        VK_ESCAPE if DIALOG.get() => change_view(TAB.get(), false),
         VK_RETURN if GetFocus() == child(SEARCH) => {
             if let Some(i) = filter_nav() {
                 go(i);
@@ -342,12 +384,19 @@ fn hex(color: u32) -> u32 {
 fn shape(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Shape {
     Shape::new(px(x), px(y), px(x + w), px(y + h), px(radius))
 }
+fn custom_drop() -> i32 {
+    if view() == 1 && method_count() > 5 {
+        CUSTOM_DROP
+    } else {
+        0
+    }
+}
 fn placed(id: usize) -> (i32, i32, i32, i32) {
     CONTROLS
         .iter()
         .find(|entry| entry.1 == id)
         .map_or((0, 0, 0, 0), |&(_, _, _, x, y, w, h)| {
-            bounds(PAGE.get(), id, (x, y, w, h))
+            bounds(view(), id, (x, y, w, h), custom_drop())
         })
 }
 // A control's rectangle in the window's client coordinates.
@@ -519,11 +568,6 @@ unsafe fn field_color(id: usize) -> u32 {
     }
     FIELDS.with_borrow(|fields| fields.get(&id).copied().unwrap_or(rgb(0xfdf0f4)))
 }
-// The tray behind a row of exclusive choices.
-fn tray_box(canvas: &mut Canvas, x: i32, y: i32, w: i32) {
-    chip(canvas, shape(x, y, w, 44, R_PILL), glass().line);
-}
-
 // Position and width of each key in "Ctrl + Shift + Space".
 fn key_width(key: &str) -> i32 {
     match key {
@@ -548,54 +592,55 @@ fn keys_from(right: i32, shortcut: &str) -> i32 {
     let widths: i32 = shortcut.split(" + ").map(|k| key_width(k) + 20).sum();
     right - widths + 20
 }
-// The key hints of a page: left edge, top and shortcut.
-fn page_keys(page: usize) -> Vec<(i32, i32, String)> {
+// The key hints of a view: left edge, top and shortcut.
+fn page_keys(view: usize) -> Vec<(i32, i32, String)> {
     let hot = HOTKEYS[PREFS.get().hot].0;
-    match page {
-        0 => [(305, hot), (564, "Ctrl + F"), (824, "Esc")]
-            .map(|(x, keys)| (x, 679, keys.to_owned()))
+    match view {
+        0 => [(429, hot), (598, "Shift + F8"), (766, "Shift + F9")]
+            .map(|(x, keys)| (x, 598, keys.to_owned()))
             .to_vec(),
-        3 => {
-            let right = 1068;
+        4 => {
+            let right = 1067;
             let mut keys = vec![
-                (keys_from(right, "Ctrl + F"), 205, "Ctrl + F".to_owned()),
-                (keys_from(right, "Esc"), 266, "Esc".to_owned()),
+                (keys_from(right, "Ctrl + F"), 597, "Ctrl + F".to_owned()),
+                (keys_from(right, "Esc"), 639, "Esc".to_owned()),
             ];
             keys.extend((0..6).map(|i| {
                 let shortcut = format!("Shift + F{}", 5 + i);
-                (keys_from(right, &shortcut), 459 + i * 36, shortcut)
+                (keys_from(right, &shortcut), 272 + i * 47, shortcut)
             }));
             keys
         }
+        DIALOG_VIEW => vec![(453, 510, "Shift + F7".to_owned())],
         _ => Vec::new(),
     }
 }
 
 // The banner and the glass tray holding the two mode buttons.
 fn overview_hero(canvas: &mut Canvas) {
-    let banner = shape(280, 125, 808, 193, R_HERO);
+    let banner = shape(280, 119, 808, 193, R_HERO);
     cast(canvas, banner, (22, 44, -22), (0x6e0f32, 0.8));
     canvas.paint(banner, 1.0, hero(banner, px(96) as f32 / 96.0));
-    let tray = shape(792, 181, 264, 80, R_PILL);
+    let tray = shape(792, 175, 264, 80, R_PILL);
     canvas.fill(tray, 0xffffff, 0.14);
     canvas.border(tray, scaled(1), 0xffffff, 0.3);
     // The status pill and the key hints are glass on the banner.
-    canvas.fill(shape(312, 150, 126, 26, R_PILL), 0xffffff, 0.16);
-    canvas.fill(shape(324, 159, 7, 7, R_PILL), 0x7fe3a8, 1.0);
+    canvas.fill(shape(312, 144, 126, 26, R_PILL), 0xffffff, 0.16);
+    canvas.fill(shape(324, 153, 7, 7, R_PILL), 0x7fe3a8, 1.0);
     for (x, width, _) in keycaps(312, HOTKEYS[PREFS.get().hot].0) {
-        let cap = shape(x, 269, width, 25, R_KEY);
+        let cap = shape(x, 263, width, 25, R_KEY);
         canvas.fill(cap, 0xffffff, 0.16);
         canvas.border(cap, scaled(1), 0xffffff, 0.45);
         canvas.highlight(cap, -scaled(2), 0xffffff, 0.45);
     }
 }
 
-// The resting surface of each control shown on this page. Drawn here so that
+// The resting surface of each control shown in this view. Drawn here so that
 // shadows are not clipped to the control's own window.
-unsafe fn control_surfaces(canvas: &mut Canvas, page: usize) {
+unsafe fn control_surfaces(canvas: &mut Canvas, view: usize) {
     let g = glass();
     for &(section, id, ..) in CONTROLS {
-        if !visible(page, section, id) || IsWindowVisible(child(id)) == 0 {
+        if !visible(view, section, id) || IsWindowVisible(child(id)) == 0 {
             continue;
         }
         let (x, y, w, h) = placed(id);
@@ -604,26 +649,30 @@ unsafe fn control_surfaces(canvas: &mut Canvas, page: usize) {
             ADD | CLIP | EXCLUSIONS | SAVE_RULE | CHECK_UPDATE => {
                 accent_tile(canvas, pill, (8, 18, -8));
             }
-            MAP | IMPORT | EXPORT | REMOVE | COPY_PAIR | CONVERT | FORGET | MACRO_LINK
-            | LICENSES | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE | SOURCE | DEST | HOTKEY | MACRO_KEY
-            | TRAY_FILL..=TRAY_EDGE_LAST | TRAY_RESET..=TRAY_RESET_LAST => {
+            MAP | IMPORT | EXPORT | CONVERT | FORGET | LICENSES | FOLDER
+            | RESET_RULE | SOURCE | DEST | HOTKEY | MACRO_KEY
+            | ALL_KEYS | CONVERT_OPEN | TRAY_FILL..=TRAY_EDGE_LAST
+            | TRAY_RESET..=TRAY_RESET_LAST => {
                 chip(canvas, pill, g.edge);
             }
-            METHOD_ROW..=LAST_METHOD_ROW | ENCODING_ROW..=LAST_ENCODING_ROW => {
+            METHOD_LINK | MACRO_LINK | APPS_LINK => {
                 card_at(canvas, x, y, w, h);
-            }
-            METHOD_LINK | CODE_LINK | APPS_LINK => {
-                card_at(canvas, x, y, w, h);
-                accent_tile(canvas, shape(x + 19, y + 19, 44, 44, R_TILE), (8, 16, -8));
+                accent_tile(canvas, shape(x + 19, y + 17, 44, 44, R_TILE), (8, 16, -8));
             }
             _ => {}
         }
     }
 }
+// A flat tray holding a row of exclusive choices.
+fn tray_at(canvas: &mut Canvas, x: i32, y: i32, w: i32, h: i32) {
+    chip(canvas, shape(x, y, w, h, R_PILL), glass().line);
+}
 
 unsafe fn compose() -> Canvas {
     let g = glass();
     let page = PAGE.get();
+    let now = view();
+    let drop = custom_drop();
     let canvas = &mut ground();
 
     // Caption logo, search, navigation and the current mode.
@@ -659,75 +708,86 @@ unsafe fn compose() -> Canvas {
     card_at(canvas, 12, 704, 232, 60);
     accent_fill(canvas, shape(27, 717, 34, 34, 11));
 
-    match page {
+    match now {
         0 => {
             overview_hero(canvas);
-            card_at(canvas, 280, 606, 808, 118);
+            card_at(canvas, 280, 414, 808, 133);
+            input_box(canvas, EDIT, 305, 486, 348, 42);
+            card_at(canvas, 280, 559, 808, 81);
         }
         1 => {
-            card_at(canvas, 692, 155, 396, 360);
-            for i in 1..=5 {
-                hairline(canvas, 693, 155 + i * 55, 394);
-            }
-            card_at(canvas, 280, 529, 808, 235);
-            input_box(canvas, ABBR, 300, 585, 132, 36);
-            input_box(canvas, VALUE, 442, 585, 521, 36);
+            card_at(canvas, 280, 119, 398, 325 + drop);
+            card_at(canvas, 690, 119, 398, 325 + drop);
+            card_at(canvas, 280, 487 + drop, 808, 123);
+            hairline(canvas, 281, 548 + drop, 806);
+            canvas.fill(shape(684, 488 + drop, 1, 121, 0), g.line.0, g.line.1);
+            card_at(canvas, 280, 622 + drop, 808, 63);
+            input_box(canvas, EDIT, 373, 634 + drop, 336, 37);
+        }
+        2 => {
+            tray_at(canvas, 280, 119, 242, 46);
+            card_at(canvas, 280, 177, 434, 312);
+            input_box(canvas, ABBR, 301, 234, 104, 38);
+            input_box(canvas, VALUE, 413, 234, 220, 38);
             if PAIRS.with_borrow(|pairs| !pairs.is_empty()) {
-                hairline(canvas, 300, 632, 649);
+                hairline(canvas, 301, 282, 398);
+            }
+            card_at(canvas, 726, 177, 362, 355);
+            for y in [237, 296, 355, 414, 473] {
+                hairline(canvas, 727, y, 360);
             }
         }
-        2 => card_at(canvas, 692, 155, 396, 299),
+        FIX_VIEW => {
+            tray_at(canvas, 280, 119, 242, 46);
+            card_at(canvas, 280, 177, 808, 119);
+            hairline(canvas, 281, 237, 806);
+            card_at(canvas, 280, 308, 808, 119);
+            input_box(canvas, TYPO, 301, 372, 300, 38);
+            input_box(canvas, FIX, 640, 372, 300, 38);
+            card_at(canvas, 280, 439, 808, 329);
+            input_box(canvas, RULE_SEARCH, 526, 452, 340, 36);
+            hairline(canvas, 281, 499, 806);
+            hairline(canvas, 281, 742, 806);
+        }
         3 => {
-            card_at(canvas, 280, 125, 808, 184);
-            hairline(canvas, 281, 186, 806);
-            hairline(canvas, 281, 247, 806);
-            card_at(canvas, 280, 321, 808, 112);
-            hairline(canvas, 281, 377, 806);
-            card_at(canvas, 280, 445, 808, 236);
+            card_at(canvas, 280, 119, 808, 353);
+            hairline(canvas, 281, 414, 806);
+            card_at(canvas, 280, 515, 808, 178);
+            hairline(canvas, 281, 575, 806);
+            hairline(canvas, 281, 634, 806);
         }
         4 => {
-            card_at(canvas, 280, 125, 808, 447);
-            hairline(canvas, 281, 185, 806);
-            card_at(canvas, 280, 584, 808, 57);
+            card_at(canvas, 280, 119, 808, 66);
+            card_at(canvas, 280, 197, 808, 346);
+            hairline(canvas, 281, 257, 806);
+            card_at(canvas, 280, 555, 808, 118);
         }
         5 => {
-            card_at(canvas, 280, 125, 808, 74);
-            tray_box(canvas, 812, 141, 256);
-            card_at(canvas, 280, 211, 808, 352);
-            for i in 1..7 {
-                hairline(canvas, 281, 211 + i * 50, 806);
-            }
-            card_at(canvas, 280, 574, 808, 62);
-            card_at(canvas, 280, 648, 808, 112);
-            hairline(canvas, 281, 704, 806);
+            card_at(canvas, 280, 146, 396, 221);
+            tray_at(canvas, 299, 190, 360, 44);
+            hairline(canvas, 281, 247, 394);
+            hairline(canvas, 281, 306, 394);
+            card_at(canvas, 280, 412, 396, 219);
+            hairline(canvas, 281, 521, 394);
+            card_at(canvas, 692, 146, 396, 221);
+            hairline(canvas, 693, 211, 394);
+            hairline(canvas, 693, 276, 394);
+            card_at(canvas, 692, 412, 396, 219);
+            accent_tile(canvas, shape(711, 437, 56, 56, 18), (10, 22, -10));
+            hairline(canvas, 693, 515, 394);
+            hairline(canvas, 693, 573, 394);
         }
-        6 => {
-            card_at(canvas, 280, 125, 808, 142);
-            accent_tile(canvas, shape(309, 154, 84, 84, 26), (14, 28, -12));
-            card_at(canvas, 280, 279, 808, 160);
-            hairline(canvas, 281, 333, 806);
-            hairline(canvas, 281, 386, 806);
-            card_at(canvas, 280, 451, 808, 112);
-            hairline(canvas, 281, 507, 806);
-        }
-        7 => {
-            card_at(canvas, 280, 125, 808, 112);
-            hairline(canvas, 281, 181, 806);
-            card_at(canvas, 280, 248, 808, 516);
-            input_box(canvas, TYPO, 300, 320, 290, 36);
-            input_box(canvas, FIX, 605, 320, 358, 36);
-            input_box(canvas, RULE_SEARCH, 300, 396, 663, 36);
-            hairline(canvas, 300, 443, 649);
+        DIALOG_VIEW => {
+            // The page stays behind as bare glass; the dialog sits on top.
+            let dialog = shape(428, 263, 520, 295, R_CARD);
+            cast(canvas, dialog, (24, 60, -16), g.shade);
+            canvas.glass(dialog, 0xffffff, if IS_DARK.get() { 0.14 } else { 0.8 }, 1.7);
+            rim(canvas, dialog);
         }
         _ => {}
     }
-    if matches!(page, 0 | 2) {
-        let y = SAMPLE_CARD + sample_drop();
-        card_at(canvas, 280, y, 808, 170);
-        input_box(canvas, EDIT, 305, y + 76, 348, 45);
-    }
-    control_surfaces(canvas, page);
-    for (x, y, shortcut) in page_keys(page) {
+    control_surfaces(canvas, now);
+    for (x, y, shortcut) in page_keys(now) {
         for (x, width, _) in keycaps(x, &shortcut) {
             keycap(canvas, x, y, width);
         }
@@ -761,23 +821,17 @@ fn encoding_example(encoding: usize) -> &'static str {
         _ => "ASCII: Tie^'ng Vie^.t",
     }
 }
-fn sample_drop() -> i32 {
-    if PAGE.get() == 2 {
-        ENCODING_SAMPLE_DROP
-    } else {
-        0
-    }
-}
 unsafe fn show_methods() {
-    let custom = PAGE.get() == 1 && method_count() > 5;
+    let custom = view() == 1 && method_count() > 5;
     ShowWindow(
         child(LAST_METHOD_ROW),
         if custom { SW_SHOW } else { SW_HIDE },
     );
+    place_sample();
 }
-// The encoding page shows the same try-it box lower down.
+// The try-it box sits in a different place on the overview and typing pages.
 unsafe fn place_sample() {
-    for id in [EDIT, SAMPLE_BUTTON] {
+    for id in [EDIT, SAMPLE_BUTTON, SPELL, MODERN, FREE, RESTORE] {
         let (x, y, w, h) = placed(id);
         let r = rect(x, y, w, h);
         SetWindowPos(
@@ -794,7 +848,7 @@ unsafe fn place_sample() {
 
 fn icon_font(page: usize) -> usize {
     // The command key sign is not in the icon font.
-    if page == 3 {
+    if page == 4 {
         17
     } else {
         4
@@ -806,9 +860,13 @@ unsafe fn paint(dc: HDC) {
     let c = palette();
     let p = PREFS.get();
     let page = PAGE.get();
+    let now = view();
+    let drop = custom_drop();
     let line = |x, y, w, h, s: &str, f, color| label(dc, rect(x, y, w, h), s, f, color, DT_LEFT);
     let middle =
         |x, y, w, h, s: &str, f, color| label(dc, rect(x, y, w, h), s, f, color, DT_CENTER);
+    let right =
+        |x, y, w, h, s: &str, f, color| label(dc, rect(x, y, w, h), s, f, color, DT_RIGHT);
     // A title over a description, as in every settings row.
     let row = |x, y, w, title: &str, note: &str| {
         line(x, y, w, 19, title, 8, c.ink);
@@ -818,7 +876,8 @@ unsafe fn paint(dc: HDC) {
     middle(14, 11, 18, 18, "V", 18, WHITE);
     line(42, 11, 300, 18, "tKey — Bộ gõ Việt / Anh", 9, c.ink);
     line(27, 44, 20, 40, "\u{e721}", 16, c.muted);
-    if (0..PAGES.len()).all(|i| IsWindowVisible(child(NAV + i)) == 0) && !text(SEARCH).is_empty() {
+    let searching = !text(SEARCH).is_empty();
+    if (0..PAGES.len()).all(|i| IsWindowVisible(child(NAV + i)) == 0) && searching {
         line(26, 102, 206, 36, "Không tìm thấy cài đặt", 13, c.muted);
     }
     middle(27, 717, 34, 34, if p.enabled { "V" } else { "E" }, 7, WHITE);
@@ -833,15 +892,16 @@ unsafe fn paint(dc: HDC) {
         c.muted,
     );
 
-    line(280, 41, 700, 46, PAGES[page].0, 2, c.ink);
-    line(280, 86, 808, 19, PAGES[page].1, 0, c.muted);
-    match page {
+    line(280, 43, 700, 40, PAGES[page].0, 11, c.ink);
+    line(280, 84, 808, 19, PAGES[page].1, 0, c.muted);
+    let count = PAIRS.with_borrow(Vec::len);
+    match now {
         0 => {
-            line(337, 150, 100, 26, "Đang hoạt động", 9, WHITE);
-            line(312, 183, 440, 54, mode(), 10, WHITE);
+            line(337, 144, 100, 26, "Đang hoạt động", 9, WHITE);
+            line(312, 177, 440, 54, mode(), 10, WHITE);
             line(
                 312,
-                236,
+                230,
                 440,
                 19,
                 &format!("{} · {}", method(), ENCODINGS[p.encoding]),
@@ -851,102 +911,80 @@ unsafe fn paint(dc: HDC) {
             let mut end = 312;
             for (i, (x, width, key)) in keycaps(312, HOTKEYS[p.hot].0).into_iter().enumerate() {
                 if i > 0 {
-                    middle(x - 20, 269, 20, 24, "+", 13, WHITE);
+                    middle(x - 20, 263, 20, 24, "+", 13, WHITE);
                 }
-                middle(x, 269, width, 24, key, 14, WHITE);
+                middle(x, 263, width, 24, key, 14, WHITE);
                 end = x + width;
             }
-            line(end + 14, 269, 180, 24, "để chuyển nhanh", 13, WHITE);
-            line(305, 625, 400, 19, "Phím tắt nhanh", 5, c.ink);
+            line(end + 14, 263, 180, 24, "để chuyển nhanh", 13, WHITE);
+            let words = [(305, "Gõ thử")];
+            for (x, title) in words {
+                line(x, 433, 70, 19, title, 5, c.ink);
+            }
+            line(380, 433, 540, 19, sample_note(), 9, c.muted);
+            line(305, 464, 340, 16, &format!("Bạn gõ ({})", method()), 9, c.muted);
+            line(715, 464, 338, 16, "Kết quả", 9, c.muted);
+            line(675, 486, 30, 42, "\u{e72a}", 4, c.tint);
+            line(715, 486, 360, 42, &sample_result(), 11, c.tint);
+            line(305, 590, 100, 19, "Phím hay dùng", 5, c.ink);
             for (x, title) in [
-                (305, "Chuyển Việt / Anh"),
-                (564, "Tìm cài đặt"),
-                (824, "Thu gọn cửa sổ"),
+                (429, "Chuyển Việt / Anh"),
+                (598, "Khôi phục từ đang gõ"),
+                (766, "Bỏ qua phím kế tiếp"),
             ] {
-                line(x, 656, 239, 16, title, 9, c.muted);
+                line(x, 576, 149, 16, title, 9, c.muted);
             }
         }
         1 => {
-            line(285, 126, 260, 19, "Chọn kiểu gõ", 5, c.ink);
-            line(697, 126, 300, 19, "Tuỳ chọn", 5, c.ink);
-            line(713, 452, 196, 20, "Phím gõ tắt", 8, c.ink);
-            let hint = match p.macro_key {
-                1 => "Khớp thì không gửi Enter",
-                2 => "Nhấn rồi thả Shift riêng",
-                _ => "Giữ dấu cách sau khi thay",
-            };
-            line(713, 475, 196, 18, hint, 9, c.muted);
-            let count = PAIRS.with_borrow(Vec::len);
-            let paused = PAUSED_PAIRS.get();
-            let title = if PAIR_READ_ERROR.get() {
-                "Lỗi đọc gõ tắt · Xuất để sao lưu".to_owned()
-            } else if paused > 0 {
-                format!("Gõ tắt ({count}) · {paused} mục tạm ngừng")
-            } else {
-                format!("Danh sách gõ tắt ({count})")
-            };
-            line(
-                304,
-                541,
-                500,
-                32,
-                &title,
-                5,
-                c.ink,
-            );
-            if count == 0 && !PAIR_READ_ERROR.get() {
-                line(304, 637, 540, 28, "Chưa có từ gõ tắt", 9, c.muted);
-            }
+            line(299, 138, 200, 19, "Kiểu gõ", 5, c.ink);
+            line(709, 138, 200, 19, "Bảng mã đầu ra", 5, c.ink);
+            line(284, 460 + drop, 800, 19, "Đặt dấu và âm tiết", 5, c.ink);
+            line(301, 643 + drop, 70, 19, "Gõ thử", 5, c.ink);
+            line(722, 634 + drop, 30, 37, "\u{e72a}", 4, c.tint);
+            line(761, 634 + drop, 310, 37, &sample_result(), 19, c.tint);
         }
-        2 => {
-            line(285, 126, 260, 19, "Bảng mã đầu ra", 5, c.ink);
-            let paused = PAUSED_PAIRS.get();
-            if paused > 0 {
-                line(
-                    450, 126, 226, 19,
-                    &format!("{paused} gõ tắt tạm ngừng"),
-                    9, c.muted,
+        2 | FIX_VIEW => {
+            let hint = if now == 2 {
+                "Gõ tắt: bạn tự đặt viết tắt, ví dụ bk thành bách khoa."
+            } else {
+                "Tự sửa lỗi: tKey sửa lỗi gõ phổ biến theo từ điển và quy tắc riêng."
+            };
+            right(540, 134, 548, 16, hint, 9, c.muted);
+        }
+        3 => {
+            let apps = PRESETS.with_borrow(|apps| apps.len());
+            let heading = format!("Chế độ riêng cho từng ứng dụng ({apps})");
+            line(301, 140, 460, 19, &heading, 5, c.ink);
+            if apps == 0 {
+                middle(281, 240, 806, 22, "Chưa có ứng dụng nào", 5, c.ink);
+                middle(
+                    281,
+                    266,
+                    806,
+                    20,
+                    "Thêm ứng dụng để chọn Việt, Anh hoặc Game Mode.",
+                    13,
+                    c.muted,
                 );
             }
-            line(697, 126, 300, 19, "Công cụ", 5, c.ink);
-            line(717, 176, 346, 19, "Chuyển mã văn bản", 5, c.ink);
             line(
-                717,
-                198,
-                346,
+                301,
+                366,
+                780,
                 17,
-                "Chuyển nội dung sang bảng mã khác.",
-                13,
-                c.muted,
-            );
-            line(717, 232, 100, 16, "Từ", 9, c.muted);
-            line(717, 298, 100, 16, "Sang", 9, c.muted);
-            line(
-                717,
-                420,
-                346,
-                16,
-                "Clipboard thành văn bản thuần; tệp lưu riêng.",
+                "Bấm vào chế độ của từng ứng dụng để đổi. “Theo tKey” là dùng chế độ chung của tKey.",
                 9,
                 c.muted,
             );
+            line(284, 488, 800, 19, "Tương thích", 5, c.ink);
         }
-        3 => {
-            row(
-                301,
-                139,
-                500,
-                "Chuyển Việt / Anh",
-                "Phím tắt chính, dùng ở mọi ứng dụng",
-            );
-            row(301, 200, 500, "Tìm cài đặt", "Trong cửa sổ tKey");
-            row(
-                301,
-                261,
-                500,
-                "Thu gọn cửa sổ",
-                "tKey tiếp tục chạy trong khay hệ thống",
-            );
+        4 => {
+            let note = if HOTKEYS[p.hot].1 == MODIFIERS_ONLY {
+                "Phím chính, dùng ở mọi ứng dụng. Nhấn rồi thả cả hai phím."
+            } else {
+                "Phím chính, dùng ở mọi ứng dụng."
+            };
+            row(299, 135, 606, "Chuyển Việt / Anh", note);
             for (i, title) in [
                 "Đổi kiểu gõ",
                 "Đổi bảng mã",
@@ -958,150 +996,125 @@ unsafe fn paint(dc: HDC) {
             .iter()
             .enumerate()
             {
-                line(301, 454 + i as i32 * 36, 550, 34, title, 8, c.ink);
+                line(301, 275 + i as i32 * 47, 550, 19, title, 8, c.ink);
             }
-            if HOTKEYS[p.hot].1 == MODIFIERS_ONLY {
-                line(285, 692, 802, 18, "Nhấn Ctrl và Shift, rồi thả cả hai. Nếu có thêm phím khác, tKey sẽ giữ nguyên chế độ.", 9, c.muted);
-            }
-        }
-        4 => {
-            let count = PRESETS.with_borrow(|apps| apps.len());
-            let heading = format!("Ứng dụng đã chọn ({count})");
-            line(301, 146, 500, 19, &heading, 5, c.ink);
-            if count == 0 {
-                middle(281, 320, 806, 22, "Chưa có ứng dụng nào", 5, c.ink);
-                middle(
-                    281,
-                    346,
-                    806,
-                    20,
-                    "Thêm ứng dụng để chọn Việt, Anh hoặc Game Mode.",
-                    13,
-                    c.muted,
-                );
-            }
-            line(
-                285,
-                652,
-                800,
-                18,
-                "Game Auto nhận ô nhập. Game Enter hoặc T mở chat bằng phím tương ứng. Enter hoặc Esc đóng chat.",
-                9,
-                c.muted,
-            );
+            line(301, 567, 300, 16, "Trong cửa sổ tKey", 14, c.muted);
+            line(301, 600, 400, 19, "Tìm cài đặt", 8, c.ink);
+            line(301, 642, 600, 19, "Thu gọn cửa sổ, tKey vẫn chạy ở khay hệ thống", 8, c.ink);
         }
         5 => {
-            row(
-                301,
-                145,
-                480,
-                "Giao diện",
-                "Màu nhấn burgundy giữ nguyên ở cả hai chế độ",
-            );
-            row(
-                368,
-                658,
-                400,
-                "Biểu tượng khay · E",
-                "Chữ E khi gõ nguyên văn, không có nền",
-            );
-            row(
-                368,
-                714,
-                400,
-                "Biểu tượng khay · V",
-                "Chữ V khi gõ tiếng Việt, không có nền",
-            );
-        }
-        6 => {
-            middle(309, 154, 84, 84, "V", 6, WHITE);
-            line(417, 158, 480, 32, "tKey", 19, c.ink);
-            line(
-                417,
-                190,
-                480,
-                19,
-                "Bộ gõ tiếng Việt / English cho Windows",
-                0,
-                c.muted,
-            );
+            line(284, 119, 390, 19, "Giao diện và khởi động", 5, c.ink);
+            line(299, 161, 360, 19, "Màu giao diện", 8, c.ink);
+            line(284, 385, 390, 19, "Biểu tượng khay hệ thống", 5, c.ink);
+            row(351, 428, 310, "Biểu tượng khay · E", "Khi gõ nguyên văn");
+            row(351, 537, 310, "Biểu tượng khay · V", "Khi gõ tiếng Việt");
+            line(696, 119, 390, 19, "Cập nhật", 5, c.ink);
+            line(711, 306, 206, 32, &updater::status(), 9, c.muted);
+            line(696, 385, 390, 19, "Về tKey", 5, c.ink);
+            middle(711, 437, 56, 56, "V", 12, WHITE);
+            line(781, 438, 290, 22, "tKey", 1, c.ink);
+            line(781, 460, 290, 16, "Bộ gõ tiếng Việt / English cho Windows", 9, c.muted);
             let admin = if admin::active() {
                 " · Quyền quản trị"
             } else {
                 ""
             };
-            line(
-                417,
-                217,
-                480,
-                17,
-                &format!("Phiên bản {VERSION}{admin}"),
-                13,
-                c.muted,
-            );
-            row(
-                301,
-                289,
-                680,
-                "Giấy phép sử dụng",
-                "GNU GPL v2+ · Kế thừa X-UniKey 1.0.4 của Phạm Kim Long",
-            );
-            let place = std::env::current_exe()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            row(301, 342, 640, "Vị trí ứng dụng", &place);
-            row(301, 395, 760, "Cập nhật tKey", &updater::status());
+            line(781, 476, 290, 16, &format!("Phiên bản {VERSION}{admin}"), 9, c.muted);
+            line(711, 528, 298, 19, "Giấy phép sử dụng", 8, c.ink);
+            line(711, 547, 298, 16, "GNU GPL v2+, kế thừa X-UniKey 1.0.4", 9, c.muted);
+            line(711, 585, 257, 19, "Vị trí ứng dụng", 8, c.ink);
+            line(711, 604, 257, 16, "Mở thư mục chứa tKey.exe", 9, c.muted);
         }
-        7 => {
-            let count = crate::writing::DATA.lines().count();
+        DIALOG_VIEW => {
+            line(453, 286, 426, 24, "Chuyển mã văn bản", 7, c.ink);
             line(
-                301,
-                264,
-                760,
-                19,
-                &format!("Quy tắc riêng và từ điển ({count} mục có sẵn)"),
-                5,
-                c.ink,
-            );
-            line(
-                301,
-                289,
-                765,
-                17,
-                "Nhập một hoặc hai từ. Quy tắc riêng được ưu tiên và lưu trên máy này.",
+                453,
+                312,
+                470,
+                34,
+                "Đổi nội dung sang bảng mã khác, không ảnh hưởng đến cách bạn đang gõ.",
                 13,
                 c.muted,
             );
+            line(453, 366, 213, 16, "Từ", 9, c.muted);
+            line(710, 366, 213, 16, "Sang", 9, c.muted);
+            middle(672, 388, 34, 38, "\u{e72a}", 4, c.tint);
             line(
-                301,
-                366,
-                760,
-                18,
-                "Chọn một dòng để sửa. Enter để lưu và bật tự sửa. Khôi phục để dùng lại mục gốc.",
+                453,
+                494,
+                470,
+                16,
+                "Clipboard thành văn bản thuần; tệp lưu riêng. Mở nhanh bằng",
                 9,
                 c.muted,
             );
         }
         _ => {}
     }
-    for (x, y, shortcut) in page_keys(page) {
+    // Headings that belong to the lists of the macro and spelling views.
+    if now == 2 {
+        let paused = PAUSED_PAIRS.get();
+        let title = if PAIR_READ_ERROR.get() {
+            "Lỗi đọc gõ tắt · Xuất để sao lưu".to_owned()
+        } else if paused > 0 {
+            format!("Gõ tắt ({count}) · {paused} mục tạm ngừng")
+        } else {
+            format!("Danh sách gõ tắt ({count})")
+        };
+        line(301, 197, 250, 19, &title, 5, c.ink);
+        if count == 0 && !PAIR_READ_ERROR.get() {
+            line(304, 300, 280, 28, "Chưa có từ gõ tắt", 9, c.muted);
+        }
+        line(745, 249, 214, 19, "Kích hoạt bằng phím", 8, c.ink);
+        let hint = match p.macro_key {
+            1 => "Khớp thì không gửi Enter",
+            2 => "Nhấn rồi thả Shift riêng",
+            _ => "Giữ dấu cách sau khi thay",
+        };
+        line(745, 268, 214, 16, hint, 9, c.muted);
+    }
+    if now == FIX_VIEW {
+        let total = crate::writing::DATA.lines().count();
+        let mine = RULES.with_borrow(|rules| rules.iter().filter(|(k, _)| builtin(k).is_none()).count());
+        line(301, 323, 700, 19, "Thêm quy tắc riêng", 5, c.ink);
+        line(
+            301,
+            344,
+            760,
+            16,
+            "Khi bạn gõ chữ bên trái, tKey đổi thành chữ bên phải. Dùng cho lỗi hay gặp của riêng bạn.",
+            9,
+            c.muted,
+        );
+        middle(601, 372, 39, 38, "\u{e72a}", 4, c.muted);
+        line(301, 461, 60, 19, "Từ điển", 5, c.ink);
+        line(
+            353,
+            463,
+            170,
+            16,
+            &format!("· {total} mục có sẵn, {mine} của bạn"),
+            9,
+            c.muted,
+        );
+        line(536, 461, 24, 20, "\u{e721}", 16, c.muted);
+        line(
+            301,
+            750,
+            780,
+            16,
+            "Quy tắc có sẵn chỉ bật hoặc tắt được. Quy tắc của bạn có thể sửa hoặc xoá.",
+            9,
+            c.muted,
+        );
+    }
+    for (x, y, shortcut) in page_keys(now) {
         for (i, (x, width, key)) in keycaps(x, &shortcut).into_iter().enumerate() {
             if i > 0 {
                 middle(x - 20, y, 20, 24, "+", 9, c.muted);
             }
             middle(x, y, width, 24, key, 14, c.ink);
         }
-    }
-    if matches!(page, 0 | 2) {
-        let y = SAMPLE_CARD + sample_drop();
-        line(305, y + 21, 400, 19, "Gõ thử", 5, c.ink);
-        let typed = format!("Bạn gõ ({})", method());
-        line(305, y + 54, 340, 16, &typed, 9, c.muted);
-        line(715, y + 54, 338, 16, "Kết quả", 9, c.muted);
-        line(675, y + 76, 30, 45, "\u{e72a}", 4, c.tint);
-        line(715, y + 76, 360, 44, &sample_result(), 11, c.tint);
-        line(305, y + 133, 758, 16, sample_note(), 9, c.muted);
     }
 }
 
@@ -1209,24 +1222,27 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             label(dc, rect(0, 12, w, 26), key, 12, color, DT_CENTER);
             label(dc, rect(0, 39, w, 17), title, font, color, DT_CENTER);
         }
-        METHOD_LINK | CODE_LINK | APPS_LINK => {
+        METHOD_LINK | MACRO_LINK | APPS_LINK => {
             let (i, title, desc) = match id {
-                METHOD_LINK => (1, "Kiểu gõ", method().to_owned()),
-                CODE_LINK => (2, "Bảng mã", ENCODINGS[p.encoding].to_owned()),
+                METHOD_LINK => (1, "Cách gõ", format!("{} · {}", method(), ENCODINGS[p.encoding])),
+                MACRO_LINK => (
+                    2,
+                    "Gõ tắt và sửa lỗi",
+                    format!("{} gõ tắt", PAIRS.with_borrow(Vec::len)),
+                ),
                 _ => (
-                    4,
-                    "Theo ứng dụng",
-                    format!("{} ứng dụng", PRESETS.with_borrow(|apps| apps.len())),
+                    3,
+                    "Ứng dụng",
+                    format!("{} ứng dụng riêng", PRESETS.with_borrow(|apps| apps.len())),
                 ),
             };
             if pressed {
                 canvas.border(face(R_CARD), scaled(1), hex(c.tint), 1.0);
             }
             present(item, &mut canvas, face(R_CARD));
-            label(dc, rect(19, 19, 44, 44), PAGES[i].2, 4, WHITE, DT_CENTER);
-            line(77, 23, 150, 16, title, 9, c.muted);
-            line(77, 39, 154, 21, &desc, 1, c.ink);
-            line(w - 34, 33, 20, 16, "\u{e76c}", 16, c.muted);
+            label(dc, rect(17, 17, 44, 44), PAGES[i].2, icon_font(i), WHITE, DT_CENTER);
+            line(77, 21, 170, 16, title, 9, c.muted);
+            line(77, 37, 176, 21, &desc, 15, c.ink);
         }
         METHOD_ROW..=LAST_METHOD_ROW | ENCODING_ROW..=LAST_ENCODING_ROW => {
             let (active, example) = if id >= ENCODING_ROW {
@@ -1284,7 +1300,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 ),
                 SOUND => (
                     p.sound,
-                    "Phát âm báo của Windows khi chuyển Việt / Anh, như UniKey",
+                    "Phát âm báo của Windows khi chuyển Việt / Anh",
                 ),
                 REMEMBER => (
                     p.remember,
@@ -1302,7 +1318,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 FREE => (p.free, "Cho phép nhập dấu sau phụ âm cuối"),
                 MODERN => (p.modern, "Viết hoà, thuý, khoẻ thay cho hòa, thúy, khỏe"),
                 EXPAND => (p.expand, "Thay từ viết tắt khi nhấn phím đã chọn"),
-                MACRO_COPY => (p.macro_copy, "Dùng clipboard. Không lưu mật khẩu thật trong từ điển."),
+                MACRO_COPY => (p.macro_copy, "Dùng clipboard, không lưu mật khẩu thật"),
                 CAPITALIZE => (
                     p.capitalize,
                     "Viết hoa chữ đầu tiên sau dấu chấm và khoảng trắng",
@@ -1339,10 +1355,8 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             cast(&mut canvas, knob, (1, 3, 0), (0x000000, 0.3));
             canvas.fill(knob, 0xffffff, 1.0);
             present(item, &mut canvas, part(w - 72, top - 4, 56, 36, R_PILL));
-            line(20, h / 2 - 17, w - 130, 19, &name, 8, c.ink);
-            line(20, h / 2 + 2, w - 130, 16, note, 9, c.muted);
-            let state = if active { "Bật" } else { "Tắt" };
-            label(dc, rect(w - 110, 0, 26, h), state, 9, c.muted, DT_RIGHT);
+            line(20, h / 2 - 17, w - 100, 19, &name, 8, c.ink);
+            line(20, h / 2 + 2, w - 100, 16, note, 9, c.muted);
         }
         TRAY_FILL..=TRAY_EDGE_LAST => {
             let edge = id >= TRAY_EDGE;
@@ -1361,7 +1375,7 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
                 None => canvas.border(swatch, scaled(1), 0x808080, 0.8),
             }
             present(item, &mut canvas, face(R_PILL));
-            line(38, 0, w - 42, h, if edge { "Viền" } else { "Chữ" }, 13, c.ink);
+            line(38, 0, w - 42, h, if edge { "Màu viền" } else { "Màu chữ" }, 13, c.ink);
         }
         TRAY_RESET..=TRAY_RESET_LAST => {
             if pressed {
@@ -1413,8 +1427,27 @@ unsafe fn draw(item: &DRAWITEMSTRUCT) {
             present(item, &mut canvas, face(R_PILL));
             center(&name, 15, WHITE);
         }
-        MAP | IMPORT | EXPORT | REMOVE | COPY_PAIR | CONVERT | FORGET | MACRO_LINK | LICENSES
-        | FOLDER | NEW_RULE | DELETE_RULE | RESET_RULE => {
+        DIALOG_CLOSE => {
+            if pressed {
+                canvas.fill(face(R_PILL), g.soft.0, g.soft.1);
+            }
+            present(item, &mut canvas, face(R_PILL));
+            center("\u{e711}", 16, c.ink);
+        }
+        TAB_MACRO | TAB_FIX => {
+            let active = (id == TAB_FIX) == (TAB.get() == 1);
+            let inner = face(R_PILL);
+            if active {
+                cast(&mut canvas, inner.inset(1.0), (1, 4, 0), (0x3c0019, 0.22));
+                canvas.fill(inner.inset(1.0), g.chosen.0, g.chosen.1);
+            } else if pressed {
+                canvas.fill(inner, g.soft.0, g.soft.1);
+            }
+            present(item, &mut canvas, inner);
+            center(&name, if active { 15 } else { 13 }, if active { c.tint } else { c.ink });
+        }
+        MAP | IMPORT | EXPORT | CONVERT | FORGET | LICENSES | FOLDER | RESET_RULE | ALL_KEYS
+        | CONVERT_OPEN => {
             if pressed {
                 canvas.fill(face(R_PILL), g.soft.0, g.soft.1);
             }
