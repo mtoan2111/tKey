@@ -253,6 +253,8 @@ final class Input {
   // text read from the application, or carry it across a focus change.
   private var delivered = DeliveredSuffix()
   private var keyGeneration = 0
+  // True between the real Backspace press and its release.
+  private var backspaceDown = false
   private var codePointErase = false
 
   private static let tag: Int64 = 0x744b_6579
@@ -276,6 +278,18 @@ final class Input {
     guard let id = identifier?.lowercased() else { return false }
     return ["com.openai.chat", "com.openai.chatgpt", "com.openai.codex", "com.openai.atlas"]
       .contains { id == $0 || id.hasPrefix($0 + ".") }
+  }
+
+  static func isBrowser(_ id: String) -> Bool { browserIDs.contains(id) }
+
+  // Replace text through the Accessibility range setter only where it is
+  // known to work. Chromium browsers (Chrome, Edge, ...) acknowledge a write
+  // to AXSelectedText without changing the text, so an edit there would
+  // drop the key and reset the word: "dow" then "w" would give "do" + "ư".
+  // They keep the verified event path. Apps that require a range edit
+  // (ChatGPT, Atlas, Codex) are unchanged.
+  static func rangeEdit(strict: Bool, browser: Bool, codePointErase: Bool) -> Bool {
+    strict || (browser && !codePointErase)
   }
 
   static func isElectron(_ bundle: URL?) -> Bool {
@@ -441,7 +455,8 @@ final class Input {
         callback: { proxy, type, event, info in
           guard let info else { return Unmanaged.passUnretained(event) }
           let input = Unmanaged<Input>.fromOpaque(info).takeUnretainedValue()
-          return input.handle(proxy, type, event) ? nil : Unmanaged.passUnretained(event)
+          let swallowed = input.handle(proxy, type, event)
+          return swallowed ? nil : Unmanaged.passUnretained(event)
         }, userInfo: Unmanaged.passUnretained(self).toOpaque())
     else {
       return InputStatus.assess(
@@ -1192,13 +1207,26 @@ final class Input {
   // its matching key-up and avoids a second, unrelated A press while
   // the physical A is still held. Address bars and macros keep their
   // original key sequence. Chromium hosts can truncate multi-unit keys.
+  // True when a game chat is open but the game offers no text field to read.
+  // Only Game Enter and Game T: their chat state comes from the keys. Game Auto
+  // opens a chat only when it has found a text field, so it never edits blind.
+  static func chatWithoutField(gameMode: UInt8, chatting: Bool) -> Bool {
+    (2...3).contains(gameMode) && chatting
+  }
+
+  // The window server drops a key press for a key it still sees as held. When
+  // the user presses the next key before releasing Backspace, the Backspace
+  // tKey sends to erase the old letter is lost and the letter stays beside the
+  // new text. Releasing the key first, in tKey's own event, avoids that.
   static func replace(
     _ event: CGEvent, units: ArraySlice<UInt16>, count: Int,
-    direct: Bool, split: Bool, verify: () -> Bool = { true }, post: (CGEvent) -> Void
+    direct: Bool, split: Bool, backspaceHeld: Bool = false, verify: () -> Bool = { true },
+    post: (CGEvent) -> Void
   ) -> Bool? {
     guard count >= 0, !units.isEmpty, units.count >= count else { return nil }
     let tail = direct ? (split ? 1 : count) : 0
     var batch: [CGEvent] = []
+    var released = false
     var remaining = units.dropLast(tail)[...]
     while let unit = remaining.popFirst() {
       var cluster = [unit]
@@ -1212,6 +1240,16 @@ final class Input {
         deleting
         ? kVK_Delete
         : (direct && split ? Int(event.getIntegerValueField(.keyboardEventKeycode)) : 0)
+      if deleting && backspaceHeld && !released {
+        released = true
+        guard
+          let up = CGEvent(
+            keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: false)
+        else { return nil }
+        up.flags = []
+        up.setIntegerValueField(.eventSourceUserData, value: tag)
+        batch.append(up)
+      }
       for down in [true, false] {
         guard
           let key = CGEvent(
@@ -1246,7 +1284,14 @@ final class Input {
   }
 
   private func handle(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent) -> Bool {
+    if (type == .keyDown || type == .keyUp)
+      && event.getIntegerValueField(.eventSourceUserData) != Self.tag
+      && event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Delete)
+    {
+      backspaceDown = type == .keyDown
+    }
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+      backspaceDown = false
       if gameMode != 0 { clearGame() } else { reset() }
       if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
       return false
@@ -1374,7 +1419,7 @@ final class Input {
       reset()
       pid = app.processIdentifier
       searchPanel = app.bundleIdentifier == "com.apple.Spotlight"
-      browser = browserIDs.contains(app.bundleIdentifier ?? "")
+      browser = Self.isBrowser(app.bundleIdentifier ?? "")
       codePointErase = Self.eraseByCodePoint(
         app.bundleIdentifier ?? "", electron: Self.isElectron(app.bundleURL))
     }
@@ -1418,9 +1463,18 @@ final class Input {
     }
     // Let the engine track visible separators after checking focus, so
     // deleting punctuation can reopen the word before it.
-    guard updateFocus(budget) else {
-      reset()
-      return false
+    // A game draws its own chat box. Accessibility shows no text field there,
+    // so the edit cannot be checked against the text: the engine's own word is
+    // the only state, rebuilt from the key that opened the chat.
+    var blind = false
+    if !updateFocus(budget) {
+      guard Self.chatWithoutField(gameMode: gameMode, chatting: chatting) else {
+        reset()
+        return false
+      }
+      blind = true
+      focus = nil
+      address = false
     }
     var singleLetter = false
     var missingRange = false
@@ -1458,7 +1512,7 @@ final class Input {
     }
     if searchPanel { tk_suppress_expansion() }
     let result: Int32
-    let correction = moved && sameApp && vietnamese && !inBar && !searchPanel
+    let correction = moved && !blind && sameApp && vietnamese && !inBar && !searchPanel
       && command == nil && modifiers.isEmpty && tk_caret_tone(UInt32(c))
     var verify: (() -> Bool)?
     if correction {
@@ -1504,7 +1558,8 @@ final class Input {
     {
       repair = (Array(value.utf16), start, length)
     }
-    guard total > 0, correction || stillFocused(budget, erase: erase, inBar: completion) else {
+    guard total > 0, correction || blind || stillFocused(budget, erase: erase, inBar: completion)
+    else {
       reset()
       return enter
     }
@@ -1513,6 +1568,10 @@ final class Input {
     let tone = command == nil && !completion && erase > 0 && n == erase
       && modifiers.isEmpty && tk_caret_tone(UInt32(c))
     func current() -> Bool {
+      if blind {
+        return generation == keyGeneration && tk_hook_owns_input()
+          && !IsSecureEventInputEnabled() && chatting
+      }
       guard generation == keyGeneration, tk_hook_owns_input(), !IsSecureEventInputEnabled(),
         let fieldAtKey, let focus, CFEqual(fieldAtKey, focus)
       else { return false }
@@ -1525,7 +1584,7 @@ final class Input {
     // A shape key (ee, dd, ...) can replace text too. A verified range
     // avoids interpreting a physical key as the new Unicode string.
     let strict = Self.requiresRangeEdit(app.bundleIdentifier)
-    let web = strict || browser
+    let web = Self.rangeEdit(strict: strict, browser: browser, codePointErase: codePointErase)
     let rewrite = command == nil && !completion && erase > 0 && erase <= 12 && n > 0
       && c != 8 && c != 32 && n <= 12 && modifiers.isEmpty
       && out.prefix(Int(n)).allSatisfy { Self.comparable($0) != nil && $0 > 32 }
@@ -1556,7 +1615,7 @@ final class Input {
         direct: command == nil && c != 8 && c != 32 && !inBar && n <= 12
           && !out.prefix(Int(n)).contains(where: { (0xd800...0xdfff).contains($0) })
           && !event.flags.contains(.maskShift), split: split,
-        verify: current, post: { $0.tapPostEvent(proxy) })
+        backspaceHeld: backspaceDown, verify: current, post: { $0.tapPostEvent(proxy) })
     else {
       reset()
       return enter
