@@ -6,7 +6,7 @@ Kiểm thử bản `main` [7be9965](https://github.com/mtoan2111/tKey/commit/7be
 
 **Máy thử:** macOS 15.7.7, Apple M1 Pro, bàn phím vật lý. Cả hai bản dựng cục bộ, chữ ký ad-hoc (`python3 scripts/macos.py`). Nguồn gõ ABC, Telex, Unicode dựng sẵn, gõ tắt tắt tạm khi đo rồi hoàn nguyên. Mỗi lúc chỉ chạy một tKey.
 
-**Phạm vi.** Tài liệu này chỉ có kết quả của máy Mac. Phiên này **không chạy Windows thật**. Số liệu Windows trong [bàn giao R6](e10-r6.md) vẫn là Wine và mô phỏng. Kết quả trên Windows thật phải do người thử trên Windows ghi bổ sung.
+**Phạm vi.** Tài liệu này chỉ có kết quả của máy Mac. Phiên này **không chạy Windows thật**. Số liệu Windows trong [bàn giao R6](e10-r6.md) vẫn là Wine và mô phỏng. Kết quả trên Windows thật nằm ở [kết quả Windows](e10-r6-windows-results.md).
 
 ## 1. Kiểm thử tự động (đạt)
 
