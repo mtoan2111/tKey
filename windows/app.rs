@@ -1454,7 +1454,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
         WM_TIMER if wp == input::WATCHDOG => input::watchdog(),
-        WM_TIMER if wp == input::RAW_SAMPLE => input::end_sample(),
         WM_TIMER if wp == input::RECOVER_EDIT => input::recover_edit(),
         WM_TIMER if wp == MOTION => move_frame(),
         WM_TIMER if wp == FADE => fade_frame(),
@@ -1815,7 +1814,9 @@ pub unsafe extern "system" fn WinMain(
     }
     SetTimer(hwnd, updater::DAILY, 1800000, None);
     // Wakes the loop so a hook flagged as slow is renewed within seconds.
-    SetTimer(hwnd, input::WATCHDOG, input::WATCHDOG_MS, None);
+    if SetTimer(hwnd, input::WATCHDOG, input::WATCHDOG_MS, None) != 0 {
+        input::watch_keyboard(hwnd, true);
+    }
     updater::check(false);
     let mut msg: MSG = zeroed();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

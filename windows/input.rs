@@ -46,11 +46,7 @@ const RESUME_SUSPEND: usize = 7;
 const RESUME_AUTOMATIC: usize = 18;
 pub(super) const WATCHDOG: usize = 803;
 pub(super) const RECOVER_EDIT: usize = 821;
-pub(super) const RAW_SAMPLE: usize = 822;
 pub(super) const WATCHDOG_MS: u32 = 5000;
-// How long raw keyboard input is listened to in each watchdog interval. Windows
-// sends one message per key press and per release while it is registered.
-const RAW_SAMPLE_MS: u32 = 500;
 thread_local! {
     // No text is retained while a field is unclassified. This token
     // permits a single bounded re-read on the very next key.
@@ -85,9 +81,8 @@ thread_local! {
     // Only counts. The window never reads the raw keyboard data.
     static RAW_KEYS: Cell<u32> = const { Cell::new(0) };
     static KEY_EVENTS: Cell<u32> = const { Cell::new(0) };
-    // Raw and hook counts at the start of the sample being taken, if any.
-    static SAMPLE: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
-    static KEY_BEAT: RefCell<crate::hookwatch::Sampled> = RefCell::new(crate::hookwatch::Sampled::default());
+    static LISTENING: Cell<bool> = const { Cell::new(false) };
+    static KEY_BEAT: RefCell<crate::hookwatch::KeyboardWatch> = RefCell::new(crate::hookwatch::KeyboardWatch::default());
     // Letter and digit presses handed to the game untouched while chat was closed.
     static PASSED: Cell<u32> = const { Cell::new(0) };
     static GAME_EXE: RefCell<String> = const { RefCell::new(String::new()) };
@@ -1354,6 +1349,27 @@ unsafe fn read_selection(field: HWND, timeout: u32) -> Option<(usize, usize)> {
     (ok != 0 && start <= end && end != u32::MAX).then_some((start as usize, end as usize))
 }
 
+// A native editor can still report the previous caret while processing
+// the preceding key. Re-read once, without sleeping or replaying any key.
+// A real move, selection, new target or failed read still breaks composition.
+unsafe fn typing_selection(
+    active: HWND,
+    field: HWND,
+    stamp: usize,
+    expected: Option<(HWND, usize)>,
+) -> Option<(usize, usize)> {
+    let (start, end) = edit_selection(field)?;
+    if start != end || !expected.is_some_and(|(h, pos)| h == field && pos.abs_diff(start) == 1) {
+        return Some((start, end));
+    }
+    let range = read_selection(field, 2)?;
+    (FIELD.load(Acquire) == stamp
+        && GetForegroundWindow() == active
+        && focused_control(active) == Some(field)
+        && GetWindowLongW(field, GWL_STYLE) & ES_PASSWORD == 0)
+        .then_some(range)
+}
+
 fn moved(field: HWND, expected: Option<(HWND, usize)>, start: usize, end: usize) -> bool {
     start != end || expected.is_some_and(|pos| pos != (field, start))
 }
@@ -1488,40 +1504,23 @@ unsafe fn raw_keyboard(hwnd: HWND, on: bool) -> bool {
     RegisterRawInputDevices(&keyboard, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0
 }
 
-// Listen to raw keyboard input for a short sample. Each message wakes the
-// thread that also runs the hooks, so doing it all the time doubled tKey's
-// processor time per key.
-unsafe fn begin_sample(hwnd: HWND) {
-    if hwnd.is_null() || SAMPLE.get().is_some() {
-        return;
+// Watch the entire silent interval, including the gaps between ticks. Once
+// a hook callback proves the keyboard is alive, stop on the window thread,
+// outside the low-level callback. No recurring raw traffic while typing.
+pub(super) unsafe fn watch_keyboard(hwnd: HWND, on: bool) {
+    if !hwnd.is_null() && LISTENING.get() != on && raw_keyboard(hwnd, on) {
+        LISTENING.set(on);
     }
-    if raw_keyboard(hwnd, true) {
-        SAMPLE.set(Some((RAW_KEYS.get(), KEY_EVENTS.get())));
-        if SetTimer(hwnd, RAW_SAMPLE, RAW_SAMPLE_MS, None) == 0 {
-            raw_keyboard(hwnd, false);
-            SAMPLE.set(None);
+}
+
+pub(super) unsafe fn keyboard_activity() {
+    if LISTENING.get() {
+        if KEY_EVENTS.get() != 0 {
+            watch_keyboard(WINDOW.get(), false);
+        } else {
+            RAW_KEYS.set(RAW_KEYS.get().saturating_add(1));
         }
     }
-}
-
-pub(super) unsafe fn end_sample() {
-    let hwnd = WINDOW.get();
-    KillTimer(hwnd, RAW_SAMPLE);
-    raw_keyboard(hwnd, false);
-    let Some((raw, events)) = SAMPLE.take() else {
-        return;
-    };
-    // A surviving mouse hook can hide the loss of the keyboard hook.
-    let typed = RAW_KEYS.get().wrapping_sub(raw);
-    let seen = KEY_EVENTS.get().wrapping_sub(events);
-    if KEY_BEAT.with_borrow_mut(|beat| beat.check(typed, seen)) {
-        REHOOK.set(true);
-        configure_route(PREFS.get());
-    }
-}
-
-pub(super) fn keyboard_activity() {
-    RAW_KEYS.set(RAW_KEYS.get().wrapping_add(1));
 }
 
 pub(super) unsafe fn watchdog() {
@@ -1539,7 +1538,19 @@ pub(super) unsafe fn watchdog() {
         game::reconcile(|vk| down(u16::from(vk)));
     }
     configure_route(PREFS.get());
-    begin_sample(WINDOW.get());
+    // Mouse activity can keep the combined heartbeat alive indefinitely.
+    let seen = KEY_EVENTS.take();
+    let raw = RAW_KEYS.take();
+    if KEY_BEAT.with_borrow_mut(|beat| beat.check(raw, seen)) {
+        REHOOK.set(true);
+    }
+    let hwnd = WINDOW.get();
+    watch_keyboard(hwnd, seen == 0);
+    // Renewal runs before dispatch. Wake the next iteration even if the
+    // last input has stopped and there are no other messages pending.
+    if REHOOK.get() && !hwnd.is_null() {
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+    }
 }
 
 /// A synthetic key that tKey must leave alone. Remote-desktop tools (AnyDesk,
@@ -1990,19 +2001,22 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         if native && kind == 0 && active != WINDOW.get() && (size != 4 || prefs.completion) {
             // Track where a fresh word should end even in an editor
             // with completion enabled. A selection is not a caret.
-            if let Some((start, end)) = edit_selection(info.hwndFocus) {
+            if let Some((start, end)) = typing_selection(active, info.hwndFocus, stamp, expected) {
                 if start == end {
                     caret = Some(start);
                     if moved(info.hwndFocus, expected, start, end) {
                         crate::tk_reset();
                     }
                 }
+            } else if expected.is_some() {
+                crate::tk_reset();
+                return false;
             }
         }
         if native && size == 4 {
             let field = info.hwndFocus;
             if !prefs.completion && kind != ADDRESS {
-                if let Some((start, end)) = edit_selection(field) {
+                if let Some((start, end)) = typing_selection(active, field, stamp, expected) {
                     // A real selection range is stronger evidence than Ctrl+A.
                     cleared = start == 0 || (start == 1 && end == 1);
                     if moved(field, expected, start, end) {

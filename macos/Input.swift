@@ -259,6 +259,7 @@ final class Input {
   private var spotlight: NSRunningApplication?
   private var searchPanel = false
   private var browser = false
+  private var suggestions = false
   private var locationShortcut = false
   private var address = false
   private var focus: AXUIElement?
@@ -377,24 +378,29 @@ final class Input {
       guard AXUIElementSetMessagingTimeout(target, 0.15) == .success else { return }
       var role: CFTypeRef?
       _ = AXUIElementCopyAttributeValue(target, "AXRole" as CFString, &role)
-      let electron =
-        bundle.map {
-          FileManager.default.fileExists(
-            atPath: $0.appendingPathComponent(
-              "Contents/Frameworks/Electron Framework.framework"
-            ).path)
-        } ?? false
-      guard let flag = Self.webFlag(id, electron: electron) else { return }
-      var enabled: CFTypeRef?
-      if AXUIElementCopyAttributeValue(target, flag as CFString, &enabled) == .success,
-        (enabled as? Bool) == true
-      {
-        return
+      if let flag = Self.webFlag(id, electron: Self.isElectron(bundle)) {
+        var enabled: CFTypeRef?
+        if AXUIElementCopyAttributeValue(target, flag as CFString, &enabled) != .success
+          || (enabled as? Bool) != true
+        {
+          let result = AXUIElementSetAttributeValue(target, flag as CFString, kCFBooleanTrue)
+          if flag == "AXManualAccessibility" && result == .attributeUnsupported {
+            _ = AXUIElementSetAttributeValue(
+              target, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+          }
+        }
       }
-      let result = AXUIElementSetAttributeValue(target, flag as CFString, kCFBooleanTrue)
-      if flag == "AXManualAccessibility" && result == .attributeUnsupported {
-        _ = AXUIElementSetAttributeValue(
-          target, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+      // Asking only for the application role does not initialize the focused
+      // renderer. This also covers Firefox, which has no Chromium AX flag.
+      guard Self.isBrowser(id) else { return }
+      for delay in [0.0, 0.05, 0.10] {
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        guard app.isActive, !app.isTerminated else { return }
+        let budget = AXBudget(limit: 0.050)
+        if let field = asElement(budget.attribute(target, "AXFocusedUIElement")),
+          let role = budget.attribute(field, "AXRole") as? String,
+          Self.canCompose(role: role, subrole: nil, protectedInput: false)
+        { return }
       }
     }
   }
@@ -524,6 +530,8 @@ final class Input {
       let active =
         notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
       if active?.processIdentifier != self?.pid { self?.reset() }
+      // A previous activation may have ended before the provider was ready.
+      self?.prepared = -1
       self?.teamsRefresh = 0
       self?.prepareFrontApp()
       if self?.gamePID != active?.processIdentifier {
@@ -636,8 +644,26 @@ final class Input {
     return field
   }
 
+  static func hasSuggestions(role: String?, autocomplete: String?, popup: Bool) -> Bool {
+    role == "AXComboBox" || popup || ["inline", "list", "both"].contains(autocomplete ?? "")
+  }
+
   private func updateFocus(_ budget: AXBudget) -> Bool {
-    guard let raw = readFocus(budget), let field = editor(raw, budget) else { return false }
+    let generation = keyGeneration
+    let raw = readFocus(budget)
+    var resolved = raw.flatMap { editor($0, budget) }
+    // Retry a cold browser lookup or a transiently missing focus. Always
+    // resolve the new element from scratch and discard state if it changed.
+    if resolved == nil && browser && (focus == nil || raw == nil),
+      !IsSecureEventInputEnabled(), budget.canWait(0.002)
+    {
+      Thread.sleep(forTimeInterval: 0.002)
+      guard generation == keyGeneration, target(budget)?.processIdentifier == pid,
+        !IsSecureEventInputEnabled()
+      else { return false }
+      resolved = readFocus(budget).flatMap { editor($0, budget) }
+    }
+    guard let field = resolved, generation == keyGeneration else { return false }
     if searchPanel && (budget.attribute(field, "AXFocused") as? Bool) != true { return false }
     if let focus, CFEqual(field, focus) { return true }
     if focus != nil {
@@ -645,16 +671,23 @@ final class Input {
       locationShortcut = false
     }
     address = false
+    suggestions = false
     if browser && !locationShortcut {
-      let keys = ["AXIdentifier", "AXDescription", "AXPlaceholderValue", "AXTitle"]
+      let keys = [
+        "AXIdentifier", "AXDescription", "AXPlaceholderValue", "AXTitle",
+        "AXRole", "AXAutocompleteValue", "AXHasPopup",
+      ]
       var values: CFArray?
       if budget.query(
         field,
         {
           AXUIElementCopyMultipleAttributeValues(field, keys as CFArray, [], &values)
-        }), let metadata = values as? [Any]
+        }), let metadata = values as? [Any], metadata.count == keys.count
       {
-        address = metadata.compactMap { $0 as? String }.contains { tk_address_label($0) }
+        address = metadata.prefix(4).compactMap { $0 as? String }.contains { tk_address_label($0) }
+        suggestions = Self.hasSuggestions(
+          role: metadata[4] as? String, autocomplete: metadata[5] as? String,
+          popup: (metadata[6] as? Bool) == true)
       }
     }
     focus = field
@@ -673,12 +706,14 @@ final class Input {
   // retried like a short caret, because a slow provider may lag behind.
   static func allowErase(
     _ erase: Int, inBar: Bool, requireMatch: Bool = false,
-    read: () -> Caret, retry: (Int) -> Bool,
+    settling: Bool = false, read: () -> Caret, retry: (Int) -> Bool,
     confirm: (Int) -> Bool? = { _ in nil }
   ) -> Bool {
     guard erase > 0 else { return true }
     var mismatched = false
-    for attempt in 0...3 {
+    let retries = settling ? 5 : 3
+    var selectionStart: Int?
+    for attempt in 0...retries {
       switch read() {
       case .unavailable:
         // Some editors never expose a range. A missing retry must not
@@ -688,17 +723,22 @@ final class Input {
         return false
       case .position(let start, let length):
         guard start >= 0, start != NSNotFound, length >= 0,
-          inBar || length == 0
+          selectionStart == nil || selectionStart == start
         else { return false }
-        if start >= erase {
+        if !inBar && length > 0 {
+          // Never delete a selection. A transient suggestion may disappear
+          // by itself. Require positive suffix evidence on both sides.
+          guard settling, start >= erase, confirm(start) == true else { return false }
+          selectionStart = start
+        } else if start >= erase {
           if let matches = confirm(start) {
             if matches { return true }
             mismatched = true
-          } else if !mismatched && !requireMatch {
+          } else if !mismatched && !requireMatch && selectionStart == nil {
             return true
           }
         }
-        guard attempt < 3, retry(attempt) else { return false }
+        guard attempt < retries, retry(attempt) else { return false }
       }
     }
     return false
@@ -1258,28 +1298,33 @@ final class Input {
 
   private func stillFocused(_ budget: AXBudget, erase: Int32, inBar: Bool) -> Bool {
     guard let focus else { return false }
-    func sameTarget() -> Bool {
+    func sameTarget(afterWait: Bool = false) -> Bool {
       guard !IsSecureEventInputEnabled(),
         target(budget)?.processIdentifier == pid,
         let raw = readFocus(budget)
       else { return false }
-      return CFEqual(focus, raw) || editor(raw, budget).map({ CFEqual(focus, $0) }) == true
+      if !afterWait && CFEqual(focus, raw) { return true }
+      return editor(raw, budget).map { CFEqual(focus, $0) } == true
     }
     guard sameTarget() else { return false }
+    let settling = !inBar && (browser || backspaceDown)
+    var selected = false
     let safe = Self.allowErase(
       Int(erase), inBar: inBar, requireMatch: delivered.uncertain && !inBar,
-      read: {
-        caret(focus, budget)
+      settling: settling, read: {
+        let range = caret(focus, budget)
+        if case .position(_, let length) = range, length > 0 && !inBar { selected = true }
+        return range
       },
       retry: { attempt in
-        // Only wait for a short caret, never a selection or changed field.
-        let delay = Double(attempt + 1) * 0.001
+        // Share the original key deadline, including the final preflight.
+        let delay = Double(min(attempt + 1, 3)) * 0.001
         guard budget.canWait(delay) else { return false }
         Thread.sleep(forTimeInterval: delay)
-        return sameTarget()
+        return sameTarget(afterWait: true)
       },
       confirm: { start in
-        delivered.matches(erase: Int(erase)) { count in
+        delivered.matches(erase: Int(erase), full: selected) { count in
           units(before: start, count: count, in: focus, budget)
         }
       })
@@ -1336,6 +1381,7 @@ final class Input {
     let tail = direct ? (split ? 1 : count) : 0
     var batch: [CGEvent] = []
     var released = false
+    var textKey: Int?
     var remaining = units.dropLast(tail)[...]
     while let unit = remaining.popFirst() {
       var cluster = [unit]
@@ -1345,10 +1391,15 @@ final class Input {
         cluster.append(remaining.removeFirst())
       }
       let deleting = unit == 8
-      let code =
-        deleting
-        ? kVK_Delete
-        : (direct && split ? Int(event.getIntegerValueField(.keyboardEventKeycode)) : 0)
+      // Do not synthesize a second press of the physical key, or a
+      // letter still held from the previous syllable, while splitting text.
+      if !deleting && textKey == nil {
+        let current = Int(event.getIntegerValueField(.keyboardEventKeycode))
+        textKey = [kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_D, kVK_ANSI_F, kVK_ANSI_J, kVK_ANSI_K]
+          .first { $0 != current && !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
+        guard textKey != nil else { return nil }
+      }
+      let code = deleting ? kVK_Delete : (textKey ?? kVK_ANSI_A)
       if deleting && backspaceHeld && !released {
         released = true
         guard
@@ -1716,13 +1767,16 @@ final class Input {
       reset()
       return false
     }
+    // Some web suggestions interpret the physical tone key even when its
+    // Unicode payload has changed. Use a single tagged batch for these edits.
+    let batchTone = browser && codePointErase && suggestions && tone && !correction
     let split =
       browser || app.bundleIdentifier == TeamsAccessibility.host
       || app.bundleIdentifier == "com.openai.codex"
     guard
       let consumed = Self.replace(
         event, units: seq.prefix(Int(total)), count: Int(n),
-        direct: command == nil && c != 8 && c != 32 && !inBar && n <= 12
+        direct: !batchTone && command == nil && c != 8 && c != 32 && !inBar && n <= 12
           && !out.prefix(Int(n)).contains(where: { (0xd800...0xdfff).contains($0) })
           && !event.flags.contains(.maskShift), split: split,
         backspaceHeld: backspaceDown, verify: current, post: { $0.tapPostEvent(proxy) })

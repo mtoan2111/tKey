@@ -46,10 +46,7 @@ const QUIET: u8 = 6;
 
 /// Notices that the keyboard hook is gone while the mouse hook still works.
 ///
-/// Listening to raw keyboard input costs a message per press and per release,
-/// so it is only done for a short sample each watchdog interval. A sample says
-/// how many raw keyboard messages arrived and how many keyboard hook callbacks
-/// ran in the same stretch of time. Typing the hook never saw is a strike.
+/// A callback seen during a sample cancels the suspicion.
 #[derive(Default)]
 pub struct Sampled {
     strikes: u8,
@@ -80,6 +77,26 @@ impl Sampled {
             self.strikes = 0;
         }
         false
+    }
+}
+
+/// Count a press and release split across adjacent watchdog ticks once.
+/// A single message on its own is never sufficient evidence.
+#[derive(Default)]
+pub struct KeyboardWatch {
+    sample: Sampled,
+    partial: bool,
+}
+
+impl KeyboardWatch {
+    pub fn check(&mut self, raw: u32, events: u32) -> bool {
+        if events != 0 {
+            *self = Self::default();
+            return false;
+        }
+        let count = raw.saturating_add(u32::from(self.partial));
+        self.partial = raw == 1 && count < MIN_RAW;
+        self.sample.check(count, 0)
     }
 }
 
