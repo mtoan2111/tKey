@@ -1,0 +1,58 @@
+# tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
+
+[Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+
+Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
+
+## Chưa giải quyết
+
+### 1. Ô "Ga đi" trên trang bán vé tàu trong Edge mất dấu ở từ đầu tiên
+
+- **Hiện tượng.** Trong Edge, ô "Ga đi" của một trang bán vé tàu (ô `input` AngularJS có gợi ý `typeahead`, `autocomplete="off"`, đang mở DevTools): gõ `haf noi` ra `haf nội`. Từ đầu tiên không có dấu, từ sau có dấu.
+- **Phạm vi đã thử.** Cùng chuỗi gõ trong một ô khác (ô tìm kiếm Google) ra `hà` đúng. Lỗi giống nhau ở bản 0.3.8, `8a115ea` và `58399fd` kèm bản sửa ChatGPT. Vì vậy **không phải hồi quy** của nhánh 0.3.9. Chưa thử Chrome, Safari hay Firefox trên cùng trang.
+- **Dấu vết đã thu.** Với Edge, đường sửa chữ là gửi phím (không dùng Trợ năng): bộ gõ trả kết quả đúng, `stillFocused` đạt, rồi gửi chuỗi xoá và chèn, nhưng chữ hiện ra vẫn là phím gốc.
+- **Nguyên nhân.** Chưa xác định. Chưa đối chiếu với cách trang xử lý sự kiện phím và thay đổi giá trị của ô.
+- **Cách tái hiện.** Mở trang, nhấp vào ô, gõ `haf noi` bằng bàn phím vật lý.
+
+### 2. Gõ `baos`, Space, Backspace rồi `s` ra `báo`, không phải `baos`
+
+- **Hiện tượng.** Gõ `baos` rồi Space ra `báo `. Nhấn Backspace xoá khoảng trắng rồi gõ `s`: kết quả vẫn là `báo`. Người dùng mong đợi `baos`, tức là phím `s` huỷ dấu sắc của từ vừa mở lại.
+- **Bản đã thử.** 0.3.8, trong ứng dụng ChatGPT. **Chưa thử** trong ứng dụng khác nên chưa biết lỗi riêng của ChatGPT hay chung.
+- **Nguyên nhân.** Chưa xác định.
+
+### 3. Kết quả `ưs` trong phép thử Backspace nhanh
+
+- **Hiện tượng.** Phép thử `ắ`, `d`, Backspace nhanh, `s` (bản có sửa Backspace gối đầu): cả 19 lần cho `ăs` hoặc `ưs`. Phần `ăs` là đúng. Kết quả `ưs` thuộc một vấn đề khác liên quan đến phím `w`, chưa được phân tích.
+- **Nguyên nhân.** Chưa xác định.
+
+### 4. Game Mode trên macOS chưa thử hết
+
+- Gõ tiếng Việt trong khung chat đã thử với **Game Enter** trong League of Legends: gõ được.
+- **Chưa thử** Game Auto và Game T trong game thật. Game Auto chỉ sửa khi tìm thấy ô nhập chữ, không sửa mù.
+- **Chưa thử lại** Game Enter sau các sửa lỗi cuối cùng của 0.3.9.
+
+## Không phải lỗi (đã giải thích)
+
+- **`usserr` cho `user`.** Telex huỷ dấu khi gõ hai lần phím dấu (`ss` huỷ dấu sắc, `rr` huỷ dấu hỏi). Gõ `usser` ra `user`. Nút **Tự khôi phục phím gốc** (trang Cách gõ) tắt theo mặc định. Bật nút này thì gõ `user` rồi nhấn Space sẽ trả lại `user`.
+- **`d` rồi Space ra `fddffddfsdfdf`.** Đó là quy tắc gõ tắt riêng của người dùng (`d` → `fddffddfsdfdf`) trong danh sách "Gõ tắt của bạn". Xoá quy tắc đó thì hết.
+
+## Đã sửa trong lần phát hành này
+
+| Hiện tượng | Cách xử lý |
+|---|---|
+| `dowwwwwwww` trong ô tìm kiếm Chromium ra `do` rồi nhiều `ư` | Trình duyệt Chromium dùng đường gửi phím như 0.3.7 thay vì ghi `AXSelectedText`. |
+| Gõ tiếng Việt trong khung chat game không ra dấu | Game Enter và Game T sửa chữ không cần ô nhập, dựa vào trạng thái chat từ phím mở khung. |
+| `ắ`, `d`, Backspace nhanh, `s` ra `ắăs` | tKey gửi cú nhả Backspace của chính nó trước khi xoá, vì hệ thống bỏ phím xoá khi phím thật còn đang giữ. |
+| ChatGPT (`com.openai.codex`) mất dấu: `chaof` ra `chao` | ChatGPT báo đã đặt vùng chọn nhưng vùng chọn không đổi. tKey nhận ra điều đó khi chạy, nhớ ứng dụng không nhận ghi Trợ năng và dùng đường gửi phím như 0.3.8. Không cần thêm ứng dụng vào danh sách. |
+| Gói Windows không dựng được bằng Zig (`undefined symbol: ImmGetDefaultIMEWnd`) | Thêm `-limm32` vào lệnh liên kết trong `scripts/windows.py`. |
+
+Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `RangeTrust` (`macos/Input.swift`). Nó bắt hai kiểu lỗi: lệnh đặt vùng chọn báo thành công nhưng vùng chọn không đổi, và lệnh ghi chữ báo thành công nhưng chữ không đổi ở lần xem lại thứ hai. Phần đã học chỉ nằm trong bộ nhớ của một lần chạy. Hai danh sách còn lại là danh sách mã trình duyệt Chromium và `requiresRangeEdit` (Atlas và các mã ChatGPT khác).
+
+## Chưa kiểm tra
+
+- **macOS 26 (Liquid Glass).** Máy thử là 15.7.
+- **Trình duyệt và ô nhập:** Chrome, Firefox, ô mật khẩu.
+- **Bảng mã và kiểu gõ:** TCVN3, VNI Windows, VIQR khi gõ thật.
+- **Các gói Windows** (x64, x86, arm64) được dựng chéo bằng Zig trên Mac và chưa chạy trên Windows thật trong lần này.
+- **Cơ chế tự nhận ra ứng dụng không nhận ghi Trợ năng** chỉ thử bằng ChatGPT. Kiểu lỗi thứ hai (ghi chữ không đổi) chỉ có kiểm thử cho điều kiện, chưa thử trên ứng dụng thật. Chưa thử Claude, Zalo, Teams hay ứng dụng Electron nào khác.
+- **`dowwwwwwww` trong ô tìm kiếm Google của Chromium** trên bản phát hành: chưa có xác nhận bằng tay trong phiên này.
