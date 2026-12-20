@@ -969,19 +969,10 @@ unsafe fn paint(dc: HDC) {
             }
             line(
                 301,
-                364,
+                366,
                 780,
                 17,
-                "Theo tKey: dùng chế độ chung. Game Auto: tự nhận ô nhập.",
-                9,
-                c.muted,
-            );
-            line(
-                301,
-                382,
-                780,
-                17,
-                "Game Enter hoặc Game T: mở chat bằng phím tương ứng, Enter hoặc Esc để đóng chat.",
+                "Bấm vào chế độ của từng ứng dụng để đổi. “Theo tKey” là dùng chế độ chung của tKey.",
                 9,
                 c.muted,
             );

@@ -15,6 +15,8 @@ thread_local! {
 
 enum Entry {
     Item(String),
+    // An item with a line of explanation under its name.
+    Detailed(String, &'static str),
     Header(&'static str),
     Separator,
 }
@@ -22,6 +24,7 @@ impl Entry {
     fn height(&self) -> i32 {
         match self {
             Entry::Item(_) => 32,
+            Entry::Detailed(..) => 50,
             Entry::Header(_) => 26,
             Entry::Separator => 9,
         }
@@ -32,6 +35,10 @@ impl Entry {
 unsafe fn dropdown(id: usize, entries: &[Entry], checked: Option<usize>) -> Option<usize> {
     let mut anchor: RECT = zeroed();
     GetWindowRect(child(id), &mut anchor);
+    dropdown_at(anchor, entries, checked)
+}
+/// The same, under a part of the window given in screen coordinates.
+unsafe fn dropdown_at(anchor: RECT, entries: &[Entry], checked: Option<usize>) -> Option<usize> {
     let mut reading = 0i32;
     SystemParametersInfoW(
         SPI_GETSCREENREADER,
@@ -51,6 +58,16 @@ unsafe fn system_menu(anchor: RECT, entries: &[Entry], checked: Option<usize>) -
         match entry {
             Entry::Separator => AppendMenuW(menu, MF_SEPARATOR, 0, null()),
             Entry::Header(title) => AppendMenuW(menu, MF_GRAYED, 0, wide(title).as_ptr()),
+            Entry::Detailed(name, note) => AppendMenuW(
+                menu,
+                if checked == Some(i) {
+                    MF_CHECKED
+                } else {
+                    MF_STRING
+                },
+                i + 1,
+                wide(&format!("{}\t{note}", name.replace('&', "&&"))).as_ptr(),
+            ),
             Entry::Item(name) => AppendMenuW(
                 menu,
                 if checked == Some(i) {
@@ -141,11 +158,24 @@ impl<'a> Menu<'a> {
         let longest = entries
             .iter()
             .filter_map(|entry| {
-                let text = match entry {
-                    Entry::Item(name) => wide(name),
-                    Entry::Header(title) => wide(title),
+                let (text, font) = match entry {
+                    Entry::Item(name) => (wide(name), 8),
+                    Entry::Detailed(name, note) => {
+                        // The explanation is smaller; count it by its own font.
+                        let both = [(wide(name), 8), (wide(note), 9)];
+                        let mut widest = 0;
+                        for (text, font) in both {
+                            SelectObject(screen, FONTS.get()[font]);
+                            let mut size: SIZE = zeroed();
+                            GetTextExtentPoint32W(screen, text.as_ptr(), text.len() as i32 - 1, &mut size);
+                            widest = widest.max(logical(size.cx));
+                        }
+                        return Some(widest);
+                    }
+                    Entry::Header(title) => (wide(title), 8),
                     Entry::Separator => return None,
                 };
+                SelectObject(screen, FONTS.get()[font]);
                 let mut size: SIZE = zeroed();
                 GetTextExtentPoint32W(screen, text.as_ptr(), text.len() as i32 - 1, &mut size);
                 Some(logical(size.cx))
@@ -290,7 +320,7 @@ impl<'a> Menu<'a> {
     }
     fn step(&mut self, forward: bool) {
         let items: Vec<usize> = (0..self.entries.len())
-            .filter(|&i| matches!(self.entries[i], Entry::Item(_)))
+            .filter(|&i| matches!(self.entries[i], Entry::Item(_) | Entry::Detailed(..)))
             .collect();
         let next = match self.hot.and_then(|hot| items.iter().position(|&i| i == hot)) {
             Some(at) if forward => (at + 1) % items.len(),
@@ -315,7 +345,7 @@ impl<'a> Menu<'a> {
             .find(|&(_, top, entry)| {
                 y >= px(MENU_SHADOW + top) && y < px(MENU_SHADOW + top + entry.height())
             })
-            .filter(|row| matches!(row.2, Entry::Item(_)))
+            .filter(|row| matches!(row.2, Entry::Item(_) | Entry::Detailed(..)))
             .map(|row| row.0)
     }
 
@@ -338,7 +368,7 @@ impl<'a> Menu<'a> {
                 );
             } else if self.hot == Some(i) {
                 canvas.fill(
-                    shape(s + MENU_PAD, s + top, self.width - 2 * MENU_PAD, 32, 10),
+                    shape(s + MENU_PAD, s + top, self.width - 2 * MENU_PAD, entry.height(), 10),
                     g.soft.0,
                     g.soft.1,
                 );
@@ -368,6 +398,15 @@ impl<'a> Menu<'a> {
                     }
                     let font = if chosen { 5 } else { 8 };
                     write(s + 40, s + top, self.width - 50, 32, name, font, c.ink);
+                }
+                Entry::Detailed(name, note) => {
+                    let chosen = self.checked == Some(i);
+                    if chosen {
+                        write(s + 16, s + top + 5, 18, 20, "\u{e73e}", 16, c.tint);
+                    }
+                    let font = if chosen { 5 } else { 8 };
+                    write(s + 40, s + top + 5, self.width - 50, 20, name, font, c.ink);
+                    write(s + 40, s + top + 26, self.width - 50, 18, note, 9, c.muted);
                 }
                 Entry::Header(title) => {
                     write(s + 16, s + top + 4, self.width - 28, 20, title, 14, c.muted)

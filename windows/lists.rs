@@ -102,8 +102,18 @@ const APP_MODES: [(AppMode, &str); 6] = [
     (AppMode::Game(crate::game::ENTER), "Game Enter"),
     (AppMode::Game(crate::game::T), "Game T"),
 ];
-const CHOICE_WIDTH: i32 = 85;
-const TRACK: i32 = APP_MODES.len() as i32 * CHOICE_WIDTH;
+// The label showing an application's mode; it opens the list of modes.
+const SELECT_WIDTH: i32 = 148;
+const SELECT_HEIGHT: i32 = 34;
+// What each mode says about itself in the list, beside its name.
+const MODE_NOTES: [&str; 6] = [
+    "",
+    "",
+    "Dùng chế độ chung của tKey",
+    "Tự nhận ô nhập chữ",
+    "Mở chat bằng Enter, đóng bằng Enter hoặc Esc",
+    "Mở chat bằng phím T, đóng bằng Enter hoặc Esc",
+];
 // The × after the choices, and the space before it.
 const REMOVE_SIZE: i32 = 30;
 const REMOVE_GAP: i32 = 10;
@@ -116,10 +126,10 @@ fn mode_name(mode: AppMode) -> &'static str {
 }
 // Where the choices start, in logical pixels from the left of a row.
 fn choices_left(width: i32) -> i32 {
-    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - REMOVE_SIZE - REMOVE_GAP - TRACK
+    width * 96 / px(96).max(1) - THUMB_STRIP - 12 - REMOVE_SIZE - REMOVE_GAP - SELECT_WIDTH
 }
 enum Hit {
-    Choice(usize),
+    Mode,
     Remove,
 }
 // The row of the application list under a point, and what is there.
@@ -133,9 +143,9 @@ unsafe fn row_hit(list: HWND, x: i32, y: i32) -> Option<(usize, Hit)> {
     if along < 0 || y < 0 || index >= count {
         return None;
     }
-    let remove = px(TRACK + REMOVE_GAP);
-    let hit = if along < px(TRACK) {
-        Hit::Choice((along / px(CHOICE_WIDTH).max(1)).min(APP_MODES.len() as i32 - 1) as usize)
+    let remove = px(SELECT_WIDTH + REMOVE_GAP);
+    let hit = if along < px(SELECT_WIDTH) {
+        Hit::Mode
     } else if (remove..remove + px(REMOVE_SIZE)).contains(&along) {
         Hit::Remove
     } else {
@@ -143,20 +153,48 @@ unsafe fn row_hit(list: HWND, x: i32, y: i32) -> Option<(usize, Hit)> {
     };
     Some((index as usize, hit))
 }
-// The choice of the selected row, moved by `step` from where it stands.
-unsafe fn step_choice(list: HWND, step: usize) {
-    let selected = SendMessageW(list, LB_GETCURSEL, 0, 0);
-    let Some(mode) =
-        PRESETS.with_borrow(|apps| apps.values().nth(selected.max(0) as usize).copied())
-    else {
+// Opens the list of modes under the label of a row and applies the choice.
+unsafe fn choose_mode(list: HWND, index: usize) {
+    let Some(mode) = PRESETS.with_borrow(|apps| apps.values().nth(index).copied()) else {
         return;
     };
-    if selected >= 0 {
-        let at = APP_MODES.iter().position(|c| c.0 == mode).unwrap_or(2);
-        set_preset(
-            selected as usize,
-            APP_MODES[(at + step) % APP_MODES.len()].0,
-        );
+    let (_, _, top) = list_extent(list);
+    let row = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
+    let mut area: RECT = zeroed();
+    GetClientRect(list, &mut area);
+    let mut at: RECT = zeroed();
+    GetWindowRect(list, &mut at);
+    let left = at.left + px(choices_left(area.right));
+    let up = at.top + (index as i32 - top) * row + (row - px(SELECT_HEIGHT)) / 2;
+    let anchor = RECT {
+        left,
+        top: up,
+        right: left + px(SELECT_WIDTH),
+        bottom: up + px(SELECT_HEIGHT),
+    };
+    let mut entries = vec![Entry::Header("NGÔN NGỮ")];
+    for (i, (_, name)) in APP_MODES.iter().enumerate() {
+        if i == 3 {
+            entries.push(Entry::Separator);
+            entries.push(Entry::Header("GAME"));
+        }
+        entries.push(if MODE_NOTES[i].is_empty() {
+            Entry::Item(name.to_string())
+        } else {
+            Entry::Detailed(name.to_string(), MODE_NOTES[i])
+        });
+    }
+    // Entries and modes line up except for the headings and the separator.
+    let place = |i: usize| i + 1 + (i >= 3) as usize * 2;
+    let current = APP_MODES.iter().position(|c| c.0 == mode).unwrap_or(2);
+    SetFocus(list);
+    SendMessageW(list, LB_SETCURSEL, index, 0);
+    InvalidateRect(list, null(), 1);
+    let Some(chosen) = dropdown_at(anchor, &entries, Some(place(current))) else {
+        return;
+    };
+    if let Some(i) = (0..APP_MODES.len()).find(|&i| place(i) == chosen) {
+        set_preset(index, APP_MODES[i].0);
     }
 }
 
@@ -281,12 +319,8 @@ unsafe extern "system" fn list_proc(
             }
             if let Some((index, hit)) = row_hit(hwnd, x, y).filter(|_| id == APP_LIST) {
                 match hit {
-                    Hit::Choice(choice) => {
-                        SetFocus(hwnd);
-                        SendMessageW(hwnd, LB_SETCURSEL, index, 0);
-                        InvalidateRect(hwnd, null(), 1);
-                        set_preset(index, APP_MODES[choice].0);
-                    }
+                    Hit::Mode if message == WM_LBUTTONDOWN => choose_mode(hwnd, index),
+                    Hit::Mode => {}
                     // A double click must not also remove the row that moves up.
                     Hit::Remove if message == WM_LBUTTONDOWN => remove_app(index),
                     Hit::Remove => {}
@@ -310,15 +344,11 @@ unsafe extern "system" fn list_proc(
             }
             return 0;
         }
-        WM_KEYDOWN if id == APP_LIST && matches!(wp as u16, VK_SPACE | VK_RIGHT | VK_LEFT) => {
-            step_choice(
-                hwnd,
-                if wp as u16 == VK_LEFT {
-                    APP_MODES.len() - 1
-                } else {
-                    1
-                },
-            );
+        WM_KEYDOWN if id == APP_LIST && matches!(wp as u16, VK_SPACE | VK_RETURN | VK_RIGHT | VK_LEFT) => {
+            let selected = SendMessageW(hwnd, LB_GETCURSEL, 0, 0);
+            if selected >= 0 {
+                choose_mode(hwnd, selected as usize);
+            }
             return 0;
         }
         WM_KEYDOWN if matches!(id, LIST | RULE_LIST) && wp as u16 == VK_DELETE => {
@@ -477,40 +507,22 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
         let (file, mode) = text.rsplit_once('·').unwrap_or((&text, ""));
         let (file, mode) = (file.trim(), mode.trim());
         let left_edge = choices_left(width);
-        let (track, size) = (TRACK, (px(TRACK), px(30)));
-        let origin = (left + px(left_edge), top + px(11));
-        let mut choices = with_backdrop(|whole| whole.crop(origin.0, origin.1, size.0, size.1));
+        let size = (px(SELECT_WIDTH), px(SELECT_HEIGHT));
+        let origin = (left + px(left_edge), top + (height - size.1) / 2);
+        let mut label_box = with_backdrop(|whole| whole.crop(origin.0, origin.1, size.0, size.1));
         if selected {
-            choices.fill(body, g.soft.0, g.soft.1);
+            label_box.fill(body, g.soft.0, g.soft.1);
         }
-        let pill = part(origin.0, origin.1, px(track), size.1, size.1 / 2);
-        choices.fill(pill, 0xffffff, g.chip);
-        choices.border(pill, px(1) as f32, g.line.0, g.line.1);
-        if let Some(at) = APP_MODES.iter().position(|c| c.1 == mode) {
-            let chosen = part(
-                origin.0 + px(at as i32 * CHOICE_WIDTH + 3),
-                origin.1 + px(3),
-                px(CHOICE_WIDTH - 6),
-                size.1 - px(6),
-                (size.1 - px(6)) / 2,
-            );
-            choices.fill(chosen, g.chosen.0, g.chosen.1);
-        }
-        blit_at(item.hDC, r.left + px(left_edge), r.top + px(11), &choices);
-        for (i, choice) in APP_MODES.iter().enumerate() {
-            let on = choice.1 == mode;
-            write(
-                left_edge + i as i32 * CHOICE_WIDTH,
-                11,
-                CHOICE_WIDTH,
-                30,
-                choice.1,
-                if on { 14 } else { 9 },
-                if on { c.tint } else { c.muted },
-                DT_CENTER,
-            );
-        }
-        let cross = left_edge + TRACK + REMOVE_GAP;
+        let pill = part(origin.0, origin.1, size.0, size.1, size.1 / 2);
+        label_box.fill(pill, 0xffffff, g.chip);
+        label_box.border(pill, px(1) as f32, g.line.0, g.line.1);
+        blit_at(item.hDC, r.left + px(left_edge), r.top + (height - size.1) / 2, &label_box);
+        // Special modes are pink, so the applications that use one stand out.
+        let special = APP_MODES.iter().position(|c| c.1 == mode).is_some_and(|i| i >= 3);
+        let row_top = (height - size.1) / 2 * 96 / px(96).max(1);
+        write(left_edge + 16, row_top, SELECT_WIDTH - 46, SELECT_HEIGHT, mode, if special { 15 } else { 13 }, if special { c.tint } else { c.ink }, DT_LEFT);
+        write(left_edge + SELECT_WIDTH - 30, row_top, 20, SELECT_HEIGHT, "\u{e70d}", 16, c.muted, DT_CENTER);
+        let cross = left_edge + SELECT_WIDTH + REMOVE_GAP;
         write(
             cross,
             11,
