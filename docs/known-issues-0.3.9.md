@@ -1,6 +1,6 @@
 # tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
 
-[Bàn giao R6](e10-r6.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+[Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
 
@@ -37,6 +37,23 @@ Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử b�
 - **Chưa thử** Game Auto và Game T trong game thật. Game Auto chỉ sửa khi tìm thấy ô nhập chữ, không sửa mù.
 - **Chưa thử lại** Game Enter sau các sửa lỗi cuối cùng của 0.3.9.
 
+### 5. Firefox: ô đầu tiên sau khi mở không nhận dấu
+
+- **Hiện tượng.** Trong Firefox 162 mở mới, ô đầu tiên được gõ vào ra chữ thô (`vaxng`, `usser`, `haf nooij`) cả 5 ca đầu rồi các ô sau đạt. Lặp lại với ô đầu là textarea, input và contenteditable đều như vậy.
+- **Bản đã thử.** 7be9965 và 4001ecc, cùng kết quả, nên **không phải hồi quy** của R6. Chrome không bị.
+- **Phạm vi.** Phím giả từ hệ điều hành, hồ sơ Firefox tạm do driver dựng. Chưa thử bằng tay.
+- **Nguyên nhân.** Chưa xác định. Có thể tKey phản ứng chậm lúc tiếp xúc đầu với Firefox, hoặc do hồ sơ tạm.
+
+### 6. Chrome và Firefox: thỉnh thoảng mất dấu ở từ đầu câu
+
+- **Hiện tượng.** Câu dài gõ vào ô trống, từ đầu giữ chữ thô (`cacs`), phần còn lại đúng.
+- **Phạm vi.** Cả hai bản, xuất hiện ngẫu nhiên. Cùng kiểu với ô "Ga đi" ở mục 1. **Nguyên nhân** chưa xác định.
+
+### 7. Gõ cực nhanh (≤ 5 ms giữa hai phím) hỏng ở mọi trình duyệt
+
+- **Hiện tượng.** Khoảng 200 phím mỗi giây trở lên cho `úser`, `ăss`, `dowưwwwww`. Ở 2 ms hỏng ở cả sáu loại ô của `RapidInput`. Ở 12 ms đạt mọi ca.
+- **Phạm vi.** Cả hai bản. Tốc độ này người thật không đạt, chưa rõ giới hạn thật. Xem [kết quả R6 trên macOS](e10-r6-macos-results.md).
+
 ## Không phải lỗi (đã giải thích)
 
 - **`usserr` phụ thuộc tùy chọn.** Với Telex, Unicode, gõ tự do và kiểm tra chính tả bật, `usser` cho `user`, `usserr` cho `userr`. Tắt kiểm tra chính tả, hai kết quả lần lượt là `usẻ` và `user`. Tự khôi phục còn phụ thuộc việc lõi nhận diện từ. Trong mẫu kiểm tra R6, `user` rồi Space vẫn cho `ủe` kèm khoảng trắng khi bật Tự khôi phục.
@@ -57,7 +74,7 @@ Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `Ran
 ## Chưa kiểm tra
 
 - **macOS 26 (Liquid Glass).** Máy thử là 15.7.
-- **Trình duyệt và ô nhập:** Chrome, Firefox, ô mật khẩu.
+- **Trình duyệt và ô nhập:** Chrome và Firefox mới thử bằng phím giả (xem [kết quả R6](e10-r6-macos-results.md)), chưa thử bằng tay. Chưa thử Safari và ô mật khẩu.
 - **Bảng mã và kiểu gõ:** TCVN3, VNI Windows, VIQR khi gõ thật.
 - **Các gói Windows** (x64, x86, arm64) được dựng chéo bằng Zig trên Mac và chưa chạy trên Windows thật trong lần này.
 - **Cơ chế tự nhận ra ứng dụng không nhận ghi Trợ năng** chỉ thử bằng ChatGPT. Kiểu lỗi thứ hai (ghi chữ không đổi) chỉ có kiểm thử cho điều kiện, chưa thử trên ứng dụng thật. Chưa thử Claude, Zalo, Teams hay ứng dụng Electron nào khác.
