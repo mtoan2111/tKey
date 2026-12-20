@@ -75,6 +75,9 @@ thread_local! {
     static HOT:Cell<bool>=const {Cell::new(false)};
     // True only while this hook thread is inside its own SendInput call.
     static SENDING: Cell<bool> = const { Cell::new(false) };
+    // Game events so far, and the executable of the game in front.
+    static GAME_SEQ: Cell<u32> = const { Cell::new(0) };
+    static GAME_EXE: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 // Keep the whole word on one backend. The independent native sources
@@ -183,6 +186,12 @@ unsafe fn classify(hwnd: HWND) {
         if mode != 0 {
             gamelog::start();
             gamelog::note(format!("focus enters {name} mode={mode}"));
+            GAME_EXE.replace(name.clone());
+            if matches!(mode, game::ENTER | game::T) {
+                // The game may have kept its chat open while it was away.
+                request_chat_check(Duration::from_millis(150));
+                request_chat_check(Duration::from_millis(700));
+            }
         }
         activate(name);
         configure_route(PREFS.get());
@@ -1384,7 +1393,46 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
             clear_composition(false);
         }
     }
+    if action != 0 && matches!(mode, game::ENTER | game::T) {
+        GAME_SEQ.set(GAME_SEQ.get().wrapping_add(1));
+        request_chat_check(Duration::from_millis(40));
+    }
     result
+}
+
+/// Compare the game's own chat state with ours shortly from now.
+unsafe fn request_chat_check(after: Duration) {
+    GAME_EXE.with_borrow(|exe| {
+        gamechat::check(
+            GAME_SEQ.get(),
+            GetForegroundWindow(),
+            WINDOW.get(),
+            GAME_CHAT.get(),
+            exe,
+            after,
+        )
+    });
+}
+
+/// The game's chat box disagrees with tKey's belief. Ignored when a newer key
+/// has arrived since the question was asked.
+pub(super) unsafe fn game_sync(seq: u32, open: bool) {
+    if seq != GAME_SEQ.get()
+        || !matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T)
+        || GAME_CHAT.get() == open
+    {
+        return;
+    }
+    gamelog::note(format!("chat state corrected: game says open={open}"));
+    game::tk_game_sync(open);
+    GAME_CHAT.set(open);
+    configure_route(PREFS.get());
+    if open {
+        reset(false);
+        FIRST_FOCUS_KEY.set(true);
+    } else {
+        clear_composition(false);
+    }
 }
 
 pub(super) unsafe fn watchdog() {
