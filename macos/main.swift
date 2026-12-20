@@ -115,6 +115,9 @@ final class Settings: ObservableObject {
   @Published var loginText = "Tự mở tKey khi đăng nhập"
   @Published var searchRequest = 0
   @Published var page = SectionID.home
+  // The tab of the page for typing shortcuts and corrections, and the convert box.
+  @Published var textTab = 0
+  @Published var convertOpen = false
   @Published var theme = 0 {
     didSet {
       prefs.set(theme, forKey: "theme")
@@ -172,7 +175,8 @@ final class Settings: ObservableObject {
       case 0: self.method = (self.method + 1) % (self.keymap.isEmpty ? 5 : 6)
       case 1: self.encoding = (self.encoding + 1) % encodingNames.count
       default:
-        self.page = .encoding
+        self.page = .method
+        self.convertOpen = true
         (NSApp.delegate as? App)?.showPanel()
       }
     }

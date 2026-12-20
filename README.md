@@ -33,7 +33,7 @@ tKey mặc định dùng **Telex** và **Unicode**. Nhấn <kbd>Ctrl</kbd> + <kb
 2. Trong **Gõ thử**, bấm **Xoá** rồi nhập `Tieengs Vieetj` vào ô bên trái. Ô **Kết quả** sẽ hiện **Tiếng Việt**.
 3. Mở TextEdit hoặc Notepad và gõ lại để kiểm tra tKey trong ứng dụng khác.
 
-Để dùng phím số đặt dấu, vào **Kiểu gõ** và chọn **VNI**.
+Để dùng phím số đặt dấu, vào **Cách gõ** và chọn **VNI**.
 
 | Muốn gõ | Telex | VNI |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ Bạn có thể **sửa dấu mà không cần gõ lại cả từ**. Thử gõ 
 
 tKey chỉ kiểm tra ngữ cảnh ngắn sát con trỏ khi cần đặt dấu. Nếu từ không hợp lệ, con trỏ nằm giữa từ, ô không cung cấp vị trí hoặc văn bản đáng tin cậy, phím gốc được giữ nguyên. Tính năng này không áp dụng cho ô mật khẩu hoặc thanh địa chỉ được nhận diện. Trên Windows, ô Edit cũ thiếu TextPattern chỉ hỗ trợ tối đa 14 đơn vị UTF-16 tính từ đầu văn bản hoặc đầu dòng có ngắt dòng thật. Một số từ như `ban` cũng có thể là tiếng Anh. Nếu muốn nối thêm `s` ngay sau khi di chuyển, hãy chuyển sang chế độ tiếng Anh.
 
-Với **Telex**, gõ `w` để được **ư**, `][` để được **ươ**. Gõ `ww`, `[[` hoặc `]]` để lấy lại `w`, `[` hoặc `]`. Nếu thường xuyên dùng các phím này khi viết mã, chọn **Kiểu gõ → Simple Telex**.
+Với **Telex**, gõ `w` để được **ư**, `][` để được **ươ**. Gõ `ww`, `[[` hoặc `]]` để lấy lại `w`, `[` hoặc `]`. Nếu thường xuyên dùng các phím này khi viết mã, chọn **Cách gõ → Simple Telex**.
 
 ## Tuỳ chỉnh theo cách gõ
 
@@ -57,18 +57,18 @@ Trong cửa sổ tKey, nhấn **⌘ F** trên Mac hoặc **Ctrl + F** trên Wind
 | Bạn muốn | Cách làm |
 | --- | --- |
 | Đổi phím chuyển Việt / Anh | Vào **Phím tắt → Chuyển Việt / Anh**. Nếu chọn **Ctrl + Shift**, nhấn rồi thả cả hai phím để chuyển. |
-| Tắt âm báo khi đổi chế độ | Vào **Phím tắt**, tắt **Âm thanh khi chuyển Việt / Anh**. |
-| Gõ **hoà** thay cho **hòa** | Vào **Kiểu gõ**, bật **Đặt dấu kiểu mới**. |
-| Viết hoa đầu câu | Vào **Chính tả**, bật **Viết hoa sau dấu chấm**. Gõ dấu chấm rồi khoảng trắng để viết hoa chữ tiếp theo. |
-| Giữ nguyên phím khi nhập địa chỉ web | Vào **Nâng cao**, tắt **Tiếng Việt trên thanh địa chỉ**. |
-| Đổi giao diện sáng hoặc tối | Vào **Nâng cao → Giao diện** để chọn màu hoặc dùng giao diện hệ thống. |
-| Tự mở tKey khi đăng nhập | Vào **Nâng cao**, bật **Khởi động cùng macOS** hoặc **Khởi động cùng Windows**. |
+| Tắt âm báo khi đổi chế độ | Vào **Chung**, tắt **Âm thanh khi chuyển Việt / Anh**. |
+| Gõ **hoà** thay cho **hòa** | Vào **Cách gõ**, bật **Đặt dấu kiểu mới**. |
+| Viết hoa đầu câu | Vào **Gõ tắt và sửa lỗi → Tự sửa lỗi**, bật **Viết hoa chữ đầu câu**. Gõ dấu chấm rồi khoảng trắng để viết hoa chữ tiếp theo. |
+| Giữ nguyên phím khi nhập địa chỉ web | Vào **Ứng dụng → Tương thích**, tắt **Tiếng Việt trên thanh địa chỉ**. |
+| Đổi giao diện sáng hoặc tối | Vào **Chung → Màu giao diện** để chọn màu hoặc dùng giao diện hệ thống. |
+| Tự mở tKey khi đăng nhập | Vào **Chung**, bật **Khởi động cùng macOS** hoặc **Khởi động cùng Windows**. |
 
 ### Gõ tắt
 
-1. Vào **Kiểu gõ → Danh sách gõ tắt**.
+1. Vào **Gõ tắt và sửa lỗi → Gõ tắt của bạn**.
 2. Nhập `tp` vào ô **Viết tắt** và `Thành phố` vào ô **Nội dung thay thế** rồi bấm **Thêm** hoặc **Lưu**.
-3. Trong **Kiểu gõ → Phím gõ tắt**, chọn một phím rồi thử gõ `tp` trong ứng dụng soạn thảo.
+3. Trong **Gõ tắt và sửa lỗi → Kích hoạt bằng phím**, chọn một phím rồi thử gõ `tp` trong ứng dụng soạn thảo.
 
 | Phím | Khi khớp `tp` |
 | --- | --- |
@@ -80,24 +80,24 @@ Khi không khớp, phím vẫn có tác dụng bình thường. Đặc biệt, *
 
 Nội dung gõ tắt được phép dài tối đa 255 đơn vị UTF-16 sau khi chuyển mã. Nếu đổi bảng mã khiến một mục vượt giới hạn, tKey giữ lại nội dung và đánh dấu **Tạm ngừng**. Đổi lại bảng mã phù hợp hoặc rút ngắn mục để dùng lại.
 
-Gõ tắt mặc định chạy ở cả chế độ V và E khi được bật. Trong **Nâng cao**, bạn có thể tắt gõ tắt ở chế độ Anh, phân biệt chữ hoa và chữ thường hoặc cho phép gõ tắt trước dấu câu.
+Gõ tắt mặc định chạy ở cả chế độ V và E khi được bật. Trong **Gõ tắt và sửa lỗi → Gõ tắt của bạn**, bạn có thể tắt gõ tắt ở chế độ Anh, phân biệt chữ hoa và chữ thường hoặc cho phép gõ tắt trước dấu câu.
 
 **Tự dán vào ô mật khẩu web**
 
-Bật **Nâng cao → Sao chép gõ tắt để tự dán** (mặc định tắt). Mở **Kiểu gõ → Danh sách gõ tắt**. Trên Windows, chọn một dòng rồi bấm **Sao chép**. Trên macOS, bấm **Sao chép** ở dòng cần dùng. Khi thấy **Đã chép**, chuyển về ô web và nhấn **Ctrl+V** hoặc **⌘V** nếu trang cho phép dán.
+Bật **Gõ tắt và sửa lỗi → Sao chép gõ tắt để tự dán** (mặc định tắt). Xem danh sách ở **Gõ tắt của bạn**. Trên Windows, chọn một dòng rồi bấm **Sao chép**. Trên macOS, bấm **Sao chép** ở dòng cần dùng. Khi thấy **Đã chép**, chuyển về ô web và nhấn **Ctrl+V** hoặc **⌘V** nếu trang cho phép dán.
 
 tKey chỉ sao chép nội dung thay thế Unicode, không kèm mã hay dấu cách. Ô mật khẩu vẫn được bảo vệ. **Không lưu mật khẩu thật trong danh sách gõ tắt.** Từ điển lưu ở dạng văn bản thường. Clipboard có thể được lưu lịch sử hoặc đồng bộ giữa các thiết bị. Tắt tuỳ chọn sẽ ẩn nút sao chép, nội dung đã chép vẫn còn trong clipboard.
 
 ### Tự sửa chính tả
 
-Bật **Chính tả → Tự sửa chính tả** để sửa lỗi phổ biến trong cả hai chế độ V và E. Ví dụ, gõ `teh` rồi nhấn Space, tKey sẽ đổi thành **the**. Nhấn **Backspace** ngay sau đó để lấy lại `teh`.
+Bật **Gõ tắt và sửa lỗi → Tự sửa lỗi → Tự sửa lỗi gõ** để sửa lỗi phổ biến trong cả hai chế độ V và E. Ví dụ, gõ `teh` rồi nhấn Space, tKey sẽ đổi thành **the**. Nhấn **Backspace** ngay sau đó để lấy lại `teh`.
 
 - **Thêm quy tắc riêng** bằng cách nhập `ko` vào ô **Khi gõ**, nhấn Tab, nhập `không` rồi nhấn Enter. Con trỏ trở về ô đầu tiên để bạn nhập tiếp. Lưu quy tắc sẽ bật tự sửa.
-- **Sửa từ điển** bằng cách tìm từ gốc hoặc từ thay thế. Bấm **Sửa** trên Mac hoặc chọn dòng tương ứng trên Windows. Bạn có thể lưu nội dung mới, **Tắt** từng mục hoặc **Khôi phục** bản gốc.
+- **Dùng từ điển** bằng cách tìm từ gốc hoặc từ thay thế trong **Từ điển**. Bạn có thể bật hoặc tắt từng mục có sẵn, sửa nội dung thay thế bằng biểu tượng bút chì trên Mac, hoặc bấm **Khôi phục từ điển mặc định** để đưa các mục có sẵn về bản gốc. Quy tắc riêng của bạn được giữ nguyên.
 
 ### Đặt Việt / Anh cho từng ứng dụng
 
-Vào **Theo ứng dụng**, bấm **Thêm ứng dụng** rồi chọn chế độ cho từng ứng dụng.
+Vào **Ứng dụng**, bấm **Thêm ứng dụng**, rồi bấm vào nhãn chế độ của từng ứng dụng để chọn. Menu chia hai nhóm: **Ngôn ngữ** (Tiếng Việt, Tiếng Anh, Theo tKey) và **Game** (Game Auto, Game Enter, Game T).
 
 - **Tiếng Việt** hoặc **Tiếng Anh**: tKey chuyển sang chế độ đó mỗi khi bạn vào ứng dụng. Phím tắt vẫn đổi được, cho đến khi bạn rời ứng dụng.
 - **Theo tKey**: dùng chế độ chung, giống mọi ứng dụng không có trong danh sách.
@@ -110,7 +110,7 @@ Danh sách từ bản trước được chuyển sang tự động: ứng dụng
 
 ### Game Mode • E10 R5
 
-Trong **Theo ứng dụng**, thêm ứng dụng chạy trận đấu. Chọn một trong ba cách sau.
+Trong **Ứng dụng**, thêm ứng dụng chạy trận đấu. Chọn một trong ba cách sau.
 
 - **Game Enter** mở chat bằng Enter hoặc Shift+Enter. Với Liên Minh Huyền Thoại trên Windows, hãy thêm chính `League of Legends.exe` khi đang ở phòng tập. tKey chọn sẵn Game Enter khi bạn thêm mới tệp này. Tránh chọn trình khởi động Riot hay LeagueClient.
 - **Game T** mở chat bằng phím T riêng.
@@ -122,7 +122,7 @@ Game Mode hoạt động qua ứng dụng khay tKey đang chạy. Cửa sổ to�
 
 ### Chuyển văn bản cũ sang Unicode
 
-Trong **Bảng mã → Chuyển mã văn bản**, chọn bảng mã gốc ở **Từ** và **Unicode** ở **Sang**. Chọn **Chuyển tệp…** để lưu thành tệp mới. Nếu bạn chuyển nội dung vừa sao chép, kết quả sẽ thay thế nội dung trong clipboard.
+Trong **Cách gõ → Chuyển mã văn bản…**, chọn bảng mã gốc ở **Từ** và **Unicode** ở **Sang**. Chọn **Chuyển tệp…** để lưu thành tệp mới. Nếu bạn chuyển nội dung vừa sao chép, kết quả sẽ thay thế nội dung trong clipboard.
 
 Khi chuyển sang TCVN3 rồi chuyển ngược về Unicode, một số chữ hoa có dấu có thể trở thành chữ thường do dùng chung mã. Hãy giữ bản Unicode gốc.
 
@@ -130,21 +130,21 @@ Khi chuyển sang TCVN3 rồi chuyển ngược về Unicode, một số chữ h
 
 | Hiện tượng | Cách xử lý |
 | --- | --- |
-| Gõ thử được nhưng ứng dụng khác không nhận dấu | Kiểm tra **V** và chế độ của ứng dụng đó trong **Theo ứng dụng**. Trên Mac, kiểm tra quyền **Trợ năng** cho đúng bản tKey đang chạy rồi thoát và mở lại. |
+| Gõ thử được nhưng ứng dụng khác không nhận dấu | Kiểm tra **V** và chế độ của ứng dụng đó trong **Ứng dụng**. Trên Mac, kiểm tra quyền **Trợ năng** cho đúng bản tKey đang chạy rồi thoát và mở lại. |
 | Chữ bị lặp hoặc dấu nhảy sai | Kiểm tra nguồn nhập và chỉ để một bộ gõ tiếng Việt hoạt động. |
-| Không gõ được trong game trên Windows | Nếu game chạy với quyền quản trị, thử bật **Nâng cao → Chạy với quyền quản trị** và xác nhận khi Windows hỏi. Tắt lại sau khi chơi. Một số game có thể không nhận chữ do bộ gõ gửi. |
+| Không gõ được trong game trên Windows | Nếu game chạy với quyền quản trị, thử bật **Ứng dụng → Tương thích → Chạy với quyền quản trị** và xác nhận khi Windows hỏi. Tắt lại sau khi chơi. Một số game có thể không nhận chữ do bộ gõ gửi. |
 
 ## Cập nhật
 
-Vào **Giới thiệu** để xem phiên bản và kiểm tra cập nhật. Khi thấy **Cài bản mới**, bấm để xác nhận. Trên Windows, hãy tắt quyền quản trị của tKey trước khi cập nhật.
+Vào **Chung** để xem phiên bản và kiểm tra cập nhật. Khi thấy **Cài bản mới**, bấm để xác nhận. Trên Windows, hãy tắt quyền quản trị của tKey trước khi cập nhật.
 
-Nếu không mở được trang **Giới thiệu**, thoát tKey từ thanh menu hoặc khay hệ thống rồi cài lại từ [GitHub Releases](https://github.com/mtoan2111/tKey/releases/latest).
+Nếu không mở được trang **Chung**, thoát tKey từ thanh menu hoặc khay hệ thống rồi cài lại từ [GitHub Releases](https://github.com/mtoan2111/tKey/releases/latest).
 
 ## Privacy policy
 
 tKey xử lý phím trên máy, không lưu lịch sử gõ ra đĩa hay gửi nội dung gõ lên mạng. Cài đặt, từ gõ tắt và quy tắc riêng được lưu trên máy.
 
-Khi kiểm tra và tải bản cập nhật, tKey kết nối đến GitHub. GitHub có thể nhận địa chỉ IP và phiên bản tKey trong yêu cầu. Bạn có thể tắt **Tự kiểm tra mỗi ngày** và **Tải sẵn bản mới** trong **Giới thiệu**. Cả hai tùy chọn mặc định bật. Xem [chính sách quyền riêng tư của GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+Khi kiểm tra và tải bản cập nhật, tKey kết nối đến GitHub. GitHub có thể nhận địa chỉ IP và phiên bản tKey trong yêu cầu. Bạn có thể tắt **Tự kiểm tra mỗi ngày** và **Tải sẵn bản mới** trong **Chung → Cập nhật**. Cả hai tùy chọn mặc định bật. Xem [chính sách quyền riêng tư của GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Code signing policy
 

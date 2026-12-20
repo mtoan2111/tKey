@@ -37,6 +37,25 @@ func preview() {
   precondition(!Input.eraseByCodePoint(inBar: true, target: true))
   precondition(!Input.eraseByCodePoint(inBar: false, target: false))
   precondition(!Input.isElectron(URL(fileURLWithPath: "/System/Applications/TextEdit.app")))
+  // Chromium acknowledges an AXSelectedText write without applying it, so a
+  // browser edit there must keep the event path (regression: "dowwww" gave "doưưư").
+  func rangeEdit(_ id: String, electron: Bool = false) -> Bool {
+    Input.rangeEdit(
+      strict: Input.requiresRangeEdit(id), browser: Input.isBrowser(id),
+      codePointErase: Input.eraseByCodePoint(id, electron: electron))
+  }
+  for id in ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser",
+    "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+    "com.coccoc.Coccoc", "org.chromium.Chromium", "com.google.Chrome.canary"] {
+    precondition(!rangeEdit(id), id)
+  }
+  for id in ["com.apple.Safari", "org.mozilla.firefox", "app.zen-browser.zen"] {
+    precondition(rangeEdit(id), id)
+  }
+  for id in ["com.openai.codex", "com.openai.atlas", "com.openai.chatgpt"] {
+    precondition(rangeEdit(id, electron: true), id)
+  }
+  precondition(!rangeEdit("com.apple.TextEdit"))
   precondition(Input.webFlag("org.example.chat", electron: true) == "AXManualAccessibility")
   let teams = URL(fileURLWithPath: "/Applications/Microsoft Teams.app")
   let view = teams.appendingPathComponent("Contents/Helpers/Microsoft Teams WebView.app")
@@ -144,7 +163,7 @@ func preview() {
   precondition(Settings(prefs: prefs).enabled)
   settings.apps = ["com.apple.TextEdit": AppPreset(name: "TextEdit", vietnamese: false)]
   print("Ctrl + Shift and per-app preset tests passed")
-  precondition(SectionID.method.matches("go tat"))
+  precondition(SectionID.text.matches("go tat"))
   precondition(settings.sound)
   settings.sound = false
   var length = 0
@@ -189,7 +208,7 @@ func preview() {
   settings.rules = ["ko": "không", "chỉnh sữa": "chỉnh sửa"]
   let writing = Settings(prefs: prefs)
   precondition(writing.autocorrect && writing.capitalize && writing.rules == settings.rules)
-  precondition(SectionID.writing.matches("viet hoa"))
+  precondition(SectionID.text.matches("viet hoa"))
   var output = [UInt16](repeating: 0, count: 64)
   let count = tk_preview("ok. ko ", &output, output.count)
   precondition(String(decoding: output.prefix(count), as: UTF16.self) == "ok. Không ")
@@ -206,6 +225,31 @@ func preview() {
   precondition(corrected("teh ") == "test ")
   settings.rules.removeValue(forKey: "teh")
   precondition(corrected("teh ") == "the ")
+  // Erasing while the real Backspace is still held starts with a release of that
+  // key, so the window server does not take the erase for a repeat.
+  do {
+    let physical = CGEvent(keyboardEventSource: nil, virtualKey: 1, keyDown: true)!
+    physical.flags = []
+    let units: [UInt16] = [8, 0x103, 0x73]
+    for held in [false, true] {
+      var events: [CGEvent] = []
+      precondition(
+        Input.replace(
+          physical, units: units[...], count: 2, direct: true, split: false,
+          backspaceHeld: held, post: { events.append($0) }) == false)
+      let keys = events.map { (Int($0.getIntegerValueField(.keyboardEventKeycode)), $0.type) }
+      precondition(keys.allSatisfy { $0.0 == 51 })
+      precondition(keys.count == (held ? 3 : 2))
+      precondition(keys.first?.1 == (held ? .keyUp : .keyDown))
+      precondition(events.dropFirst(held ? 1 : 0).map { $0.type } == [.keyDown, .keyUp])
+    }
+  }
+  precondition(Input.chatWithoutField(gameMode: 2, chatting: true))
+  precondition(Input.chatWithoutField(gameMode: 3, chatting: true))
+  precondition(!Input.chatWithoutField(gameMode: 1, chatting: true))
+  precondition(!Input.chatWithoutField(gameMode: 2, chatting: false))
+  precondition(!Input.chatWithoutField(gameMode: 0, chatting: true))
+  precondition(!Input.chatWithoutField(gameMode: 4, chatting: true))
   settings.status = .ready
   settings.apps = [
     "com.apple.TextEdit": AppPreset(name: "TextEdit", vietnamese: false),
@@ -215,9 +259,12 @@ func preview() {
   let screens = SectionID.allCases.map { ($0, true, "page-\($0.rawValue)", 1) }
   for (page, enabled, file, theme) in screens + [
     (.home, false, "settings-off", 1), (.home, true, "settings", 1), (.home, true, "dark", 2),
-    (.advanced, true, "advanced", 1),
+    (.general, true, "general-dark", 2), (.text, true, "fix", 1), (.method, true, "convert", 1),
+    (.text, true, "fix-dark", 2),
   ] {
     settings.page = page
+    settings.textTab = file.hasPrefix("fix") || file == "page-2" && false ? 1 : 0
+    settings.convertOpen = file == "convert"
     settings.theme = theme
     settings.enabled = enabled
     settings.hot = 0
@@ -230,7 +277,7 @@ func preview() {
     window.contentView = host
     host.frame.size = size
     host.layoutSubtreeIfNeeded()
-    if page == .writing { consecutiveRules(window, settings) }
+    if file == "fix" { consecutiveRules(window, settings) }
     let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
     host.cacheDisplay(in: host.bounds, to: rep)
     try! rep.representation(using: .png, properties: [:])!.write(
