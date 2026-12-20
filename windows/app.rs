@@ -83,6 +83,8 @@ thread_local! {
     // Set while a switch is undone, so it makes no sound.
     static SILENT:Cell<bool>=const{Cell::new(false)};
 }
+#[path = "gamelog.rs"]
+mod gamelog;
 #[path = "input.rs"]
 mod input;
 #[path = "updater.rs"]

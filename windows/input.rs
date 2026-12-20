@@ -158,6 +158,9 @@ unsafe fn taskbar(hwnd: HWND) -> bool {
 }
 
 unsafe fn classify(hwnd: HWND) {
+    if GAME_MODE.load(Acquire) != 0 {
+        gamelog::note(format!("focus leaves the game, chat={}", GAME_CHAT.get()));
+    }
     game::tk_game_reset();
     GAME_CHAT.set(false);
     GAME_MODE.store(0, Release);
@@ -177,6 +180,10 @@ unsafe fn classify(hwnd: HWND) {
             _ => 0,
         });
         GAME_MODE.store(mode as usize, Release);
+        if mode != 0 {
+            gamelog::start();
+            gamelog::note(format!("focus enters {name} mode={mode}"));
+        }
         activate(name);
         configure_route(PREFS.get());
         return;
@@ -1180,8 +1187,19 @@ unsafe extern "system" fn focus(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i3
     reset(same);
     FIRST_FOCUS_KEY.set(true);
 }
+fn key_name(vk: u16) -> &'static str {
+    match vk {
+        VK_RETURN => "Enter",
+        VK_ESCAPE => "Esc",
+        VK_T => "T",
+        _ => "key",
+    }
+}
 unsafe extern "system" fn click(code: i32, msg: usize, data: isize) -> isize {
     if code == 0 && matches!(msg as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+        if GAME_MODE.load(Acquire) != 0 && gamelog::enabled() {
+            gamelog::mouse(msg as u32, GAME_CHAT.get(), GetForegroundWindow());
+        }
         if matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T)
             && !GAME_CHAT.get()
             && PENDING_RANGE
@@ -1333,10 +1351,20 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
         // autorepeat must not look like a fresh Enter that opens chat.
         game::hold(vk as u8);
         clear_composition(false);
+        gamelog::note(format!("{} with a modifier goes to the game", key_name(vk)));
         return 0;
     }
     let edit = mode == game::AUTO && FIELD.load(Acquire) & 7 == CHAT_EDIT;
     let result = game::tk_game_event(mode, vk as u8, action, false, false, edit);
+    if action != 0 && gamelog::enabled() {
+        gamelog::note(format!(
+            "{} action={action} result={result:#x} chat_before={} chat_after={}",
+            key_name(vk),
+            GAME_CHAT.get(),
+            result & game::IN_CHAT != 0
+        ));
+        gamelog::probe(GetForegroundWindow(), key_name(vk));
+    }
     if result & game::CHANGED != 0 {
         let chat = result & game::IN_CHAT != 0;
         let previous = GAME_CHAT.replace(chat);
