@@ -1,6 +1,6 @@
 # tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
 
-[Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+[Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
 
@@ -76,6 +76,6 @@ Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `Ran
 - **macOS 26 (Liquid Glass).** Máy thử là 15.7.
 - **Trình duyệt và ô nhập:** Chrome và Firefox mới thử bằng phím giả (xem [kết quả R6](e10-r6-macos-results.md)), chưa thử bằng tay. Chưa thử Safari và ô mật khẩu.
 - **Bảng mã và kiểu gõ:** TCVN3, VNI Windows, VIQR khi gõ thật.
-- **Các gói Windows** (x64, x86, arm64) được dựng chéo bằng Zig trên Mac và chưa chạy trên Windows thật trong lần này.
+- **Các gói Windows** (x64, x86, arm64) được dựng chéo bằng Zig trên Mac và chưa chạy trên Windows thật trong lần này. Bản dựng bằng MSVC từ `main` đã thử trên Windows 10 thật, xem [kết quả Windows R6](e10-r6-windows-results.md); gói x86 và arm64 vẫn chưa chạy.
 - **Cơ chế tự nhận ra ứng dụng không nhận ghi Trợ năng** chỉ thử bằng ChatGPT. Kiểu lỗi thứ hai (ghi chữ không đổi) chỉ có kiểm thử cho điều kiện, chưa thử trên ứng dụng thật. Chưa thử Claude, Zalo, Teams hay ứng dụng Electron nào khác.
 - **`dowwwwwwww` trong ô tìm kiếm Google của Chromium** trên bản phát hành: chưa có xác nhận bằng tay trong phiên này.
