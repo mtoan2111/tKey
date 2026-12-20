@@ -1,4 +1,4 @@
-# tKey 0.3.8
+# tKey 0.3.9
 
 tKey là bản phái sinh độc lập từ X-UniKey 1.0.4 của Phạm Kim Long và nhóm UniKey.
 Phần mã mới của tKey được phát hành theo GNU GPL phiên bản 2 hoặc mới hơn (LICENSE).
