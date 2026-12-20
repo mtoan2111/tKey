@@ -1,8 +1,12 @@
 # tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
 
-[Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+[Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
+
+## Trạng thái sau R7
+
+[R7](e10-r7.md) đã xử lý các trường hợp mô phỏng về tiêu điểm và vị trí con trỏ chậm, vùng chọn gợi ý tạm thời, phím giữ chồng và mất tín hiệu hook riêng trên Windows. Mục 1, 3, 5, 6 và 7 vẫn cần tái hiện trên thiết bị. Mục 4 còn thiếu phép thử game thật. Mục 2 là quy ước đã xác nhận của lõi. Chưa xác định nguyên nhân mọi ca mất dấu và chưa có kết quả R7 trên hai hệ điều hành.
 
 ## Đối chiếu trên mã nguồn R6
 

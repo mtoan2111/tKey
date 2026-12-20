@@ -9,7 +9,7 @@
 
 tKey mặc định dùng **Telex** và **Unicode**. Nhấn <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> để chuyển giữa **V** (tiếng Việt) và **E** (tiếng Anh).
 
-[Bàn giao kiểm thử E10 R6](docs/e10-r6.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md) · [Lỗi đã biết của 0.3.9](docs/known-issues-0.3.9.md)
+[Bàn giao kiểm thử E10 R7](docs/e10-r7.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md) · [Lỗi đã biết của 0.3.9](docs/known-issues-0.3.9.md)
 
 > **Bản thử E10 dành cho người phát triển** · [Nguồn nhập TSF và InputMethodKit](docs/native-input.md). Khi nguồn E10 phù hợp đã kích hoạt, ứng dụng khay nhường phím cho nguồn này. Chọn **Luôn dùng bộ gõ tương thích** trong menu biểu tượng tKey để quay lại hook. Chỉ ghép các thành phần E10 với nhau. Tính năng chưa nằm trong bản phát hành 0.3.9.
 
