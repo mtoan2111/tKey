@@ -1449,6 +1449,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             COPIED.set(-1);
             InvalidateRect(child(LIST), null(), 0);
         }
+        WM_INPUT => {
+            input::keyboard_activity();
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
         WM_TIMER if wp == input::WATCHDOG => input::watchdog(),
         WM_TIMER if wp == input::RECOVER_EDIT => input::recover_edit(),
         WM_TIMER if wp == MOTION => move_frame(),
@@ -1461,7 +1465,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             return 1;
         }
         TOGGLE => action(MODE),
-        gamechat::SYNC => input::game_sync(wp as u32, lp != 0),
+        gamechat::OPEN | gamechat::CLOSED => input::game_sync(wp as u32, lp as HWND, msg == gamechat::OPEN),
         UPDATE_TRAY => {
             if wp == 1 && PREFS.get().sound {
                 play(PREFS.get().enabled)
@@ -1810,6 +1814,7 @@ pub unsafe extern "system" fn WinMain(
     }
     SetTimer(hwnd, updater::DAILY, 1800000, None);
     // Wakes the loop so a hook flagged as slow is renewed within seconds.
+    input::watch_keyboard(hwnd);
     SetTimer(hwnd, input::WATCHDOG, input::WATCHDOG_MS, None);
     updater::check(false);
     let mut msg: MSG = zeroed();
