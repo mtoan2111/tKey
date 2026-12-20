@@ -439,11 +439,13 @@ unsafe fn draw_row(item: &DRAWITEMSTRUCT) {
         .map_or(text.as_str(), |(line, _)| line);
     let (from, to) = line.split_once('→').unwrap_or((line, ""));
     let off = badge.as_ref().is_some_and(|b| b.2 == "Đã tắt");
-    write(16, 0, 220, 35, from.trim(), 8, c.muted, DT_LEFT);
-    write(244, 0, 24, 35, "→", 9, c.muted, DT_CENTER);
-    let room = badge.as_ref().map_or(end, |b| b.0 - 8) - 280;
+    // The macro list sits beside buttons and is narrower than the dictionary.
+    let (first, middle, last) = if wide < 500 { (14, 118, 146) } else { (16, 244, 280) };
+    write(first, 0, middle - first - 4, 35, from.trim(), 8, c.muted, DT_LEFT);
+    write(middle, 0, 24, 35, "→", 9, c.muted, DT_CENTER);
+    let room = badge.as_ref().map_or(end, |b| b.0 - 8) - last;
     let color = if off { c.muted } else { c.ink };
-    write(280, 0, room, 35, to.trim(), 5, color, DT_LEFT);
+    write(last, 0, room, 35, to.trim(), 5, color, DT_LEFT);
     if let Some((x, pill_width, kind, own)) = badge {
         let color = if own { c.tint } else { c.muted };
         write(x, 7, pill_width, 22, &kind, 14, color, DT_CENTER);

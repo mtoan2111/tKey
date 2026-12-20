@@ -693,9 +693,14 @@ unsafe fn action(id: usize) {
         COMPLETION => p.completion = !p.completion,
         MODERN => p.modern = !p.modern,
         NAV..=LAST_NAV => return go(id - NAV),
-        METHOD_LINK | MACRO_LINK => return go(1),
-        CODE_LINK => return go(2),
-        APPS_LINK => return go(4),
+        METHOD_LINK => return go(1),
+        MACRO_LINK => return go(2),
+        APPS_LINK => return go(3),
+        ALL_KEYS => return go(4),
+        CONVERT_OPEN => return change_view(TAB.get(), true),
+        DIALOG_CLOSE => return change_view(TAB.get(), false),
+        TAB_MACRO => return change_view(0, false),
+        TAB_FIX => return change_view(1, false),
         VI | EN => return select_mode(id == VI),
         TRAY_FILL..=TRAY_EDGE_LAST => {
             // E fill, E outline, V fill, V outline.
@@ -1209,13 +1214,13 @@ unsafe fn sync_rules() {
     }
     ROWS.replace(rows);
     SendMessageW(list, WM_SETREDRAW, 1, 0);
-    if PAGE.get() != 7 {
+    if view() != FIX_VIEW {
         ShowWindow(list, SW_HIDE);
     }
     InvalidateRect(list, null(), 1);
 }
 unsafe fn show_pairs() {
-    let visible = PAGE.get() == 1 && PAIRS.with_borrow(|items| !items.is_empty());
+    let visible = view() == 2 && PAIRS.with_borrow(|items| !items.is_empty());
     ShowWindow(
         child(COPY_PAIR),
         if visible && PREFS.get().macro_copy {
@@ -1467,7 +1472,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
                 0 => p.method = (p.method + 1) % method_count(),
                 1 => p.encoding = (p.encoding + 1) % ENCODINGS.len(),
                 _ => {
-                    go(2);
+                    go(1);
+                    change_view(0, true);
                     show(hwnd);
                     return 0;
                 }
@@ -1791,7 +1797,7 @@ pub unsafe extern "system" fn WinMain(
         return 1;
     };
     if switched && !login {
-        go(5);
+        go(3);
     }
     if !login {
         show(hwnd);
