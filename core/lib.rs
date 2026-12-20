@@ -15,6 +15,9 @@ mod soft;
 #[cfg(any(windows, test))]
 #[path = "../windows/trayicon.rs"]
 mod trayicon;
+#[cfg(any(windows, test))]
+#[path = "../windows/hookwatch.rs"]
+mod hookwatch;
 #[cfg(windows)]
 #[path = "../windows/text.rs"]
 mod dwrite;
