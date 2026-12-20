@@ -148,6 +148,22 @@ struct ShiftGesture {
   }
 }
 
+// Applications whose Accessibility range edit does not work (the setter says
+// "done" but the selection or the text never changes: ChatGPT, Chromium...).
+// Learned while typing, so a new application needs no entry in any list: its
+// edits use the verified key-event path from then on.
+struct RangeTrust {
+  private var distrusted = Set<String>()
+  func trusts(_ key: String) -> Bool { !distrusted.contains(key) }
+  mutating func distrust(_ key: String) { distrusted.insert(key) }
+  // A bundle identifier when there is one; an application without one is
+  // told apart by process so that one such application never taints the rest.
+  static func key(bundle: String?, pid: pid_t) -> String {
+    if let bundle, !bundle.isEmpty { return bundle }
+    return "pid:\(pid)"
+  }
+}
+
 final class Input {
   var hot = 0
   var routeChanged: () -> Void = {}
@@ -253,10 +269,7 @@ final class Input {
   // text read from the application, or carry it across a focus change.
   private var delivered = DeliveredSuffix()
   private var keyGeneration = 0
-  // Applications whose Accessibility range setter says "done" but never moves
-  // the selection (ChatGPT, Chromium...). Learned at run time, so a new app
-  // needs no entry in a list: its edits use the verified key-event path.
-  private var rangeUnreliable = Set<String>()
+  private var rangeTrust = RangeTrust()
   private var appID = ""
   // True between the real Backspace press and its release.
   private var backspaceDown = false
@@ -298,6 +311,20 @@ final class Input {
   // (ChatGPT, Atlas, Codex) are unchanged.
   static func rangeEdit(strict: Bool, browser: Bool, codePointErase: Bool) -> Bool {
     strict || (browser && !codePointErase)
+  }
+
+  // The setter answered "done" but the selection never moved: the application
+  // does not honour range edits.
+  static func rangeSetterIgnored(status: AXError, observed: Bool) -> Bool {
+    status == .success && !observed
+  }
+
+  // The text write answered "done" but the text and the selection are still
+  // the original ones, and stayed so on a second look.
+  static func textWriteIgnored(selectionIntact: Bool, textUnchanged: Bool, laterUnchanged: Bool)
+    -> Bool
+  {
+    selectionIntact && textUnchanged && laterUnchanged
   }
 
   static func isElectron(_ bundle: URL?) -> Bool {
@@ -1019,7 +1046,7 @@ final class Input {
     // The selected source and the committed output need not be the same size.
     let count = replacing ?? text.count
     guard !text.isEmpty, text.count <= 12, (web || (!browser && !codePointErase)), !searchPanel,
-      count > 0, count <= 12, !rangeUnreliable.contains(appID), budget.canWait(0.006),
+      count > 0, count <= 12, rangeTrust.trusts(appID), budget.canWait(0.006),
       let role = budget.attribute(field, "AXRole") as? String,
       role == "AXTextArea" || role == "AXTextField"
     else { return nil }
@@ -1102,12 +1129,12 @@ final class Input {
         if at != pos || size != 0 { break }
       }
     }
-    if !observed && status == .success {
+    if Self.rangeSetterIgnored(status: status, observed: observed) {
       // Acknowledged but the selection never appeared: this application does
       // not honour the setter. Cancel any late selection, remember it, and let
       // the key-event path make this edit instead of dropping the key.
       _ = collapseOurs(mayArriveLate: true)
-      rangeUnreliable.insert(appID)
+      rangeTrust.distrust(appID)
       return nil
     }
     if !observed && status == .cannotComplete {
@@ -1129,8 +1156,19 @@ final class Input {
         else {
           // A provider can report success but leave our old selection
           // intact. Collapse only that exact range before the next key.
-          // Never write text a second time after a successful dispatch.
+          // Never write text a second time after a successful dispatch,
+          // unless a second look still shows the original text: then the
+          // write was ignored and the key-event path makes this edit.
+          let intact = sameEditor() && selectedHere()
+          let unchanged = intact && units(before: pos, count: count, in: field, budget) == original
+          Thread.sleep(forTimeInterval: 0.002)
+          let later = unchanged && sameEditor() && selectedHere()
+            && units(before: pos, count: count, in: field, budget) == original
           _ = collapseOurs()
+          if Self.textWriteIgnored(selectionIntact: intact, textUnchanged: unchanged, laterUnchanged: later) {
+            rangeTrust.distrust(appID)
+            return nil
+          }
           reset()
           return true
         }
@@ -1434,7 +1472,7 @@ final class Input {
     if !sameApp {
       reset()
       pid = app.processIdentifier
-      appID = app.bundleIdentifier ?? ""
+      appID = RangeTrust.key(bundle: app.bundleIdentifier, pid: pid)
       searchPanel = app.bundleIdentifier == "com.apple.Spotlight"
       browser = Self.isBrowser(app.bundleIdentifier ?? "")
       codePointErase = Self.eraseByCodePoint(
@@ -1600,7 +1638,7 @@ final class Input {
     }
     // A shape key (ee, dd, ...) can replace text too. A verified range
     // avoids interpreting a physical key as the new Unicode string.
-    let strict = Self.requiresRangeEdit(app.bundleIdentifier) && !rangeUnreliable.contains(appID)
+    let strict = Self.requiresRangeEdit(app.bundleIdentifier) && rangeTrust.trusts(appID)
     let web = Self.rangeEdit(strict: strict, browser: browser, codePointErase: codePointErase)
     let rewrite = command == nil && !completion && erase > 0 && erase <= 12 && n > 0
       && c != 8 && c != 32 && n <= 12 && modifiers.isEmpty
