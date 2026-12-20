@@ -83,6 +83,8 @@ thread_local! {
     // Set while a switch is undone, so it makes no sound.
     static SILENT:Cell<bool>=const{Cell::new(false)};
 }
+#[path = "gamechat.rs"]
+mod gamechat;
 #[path = "gamelog.rs"]
 mod gamelog;
 #[path = "input.rs"]
@@ -1451,6 +1453,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             return 1;
         }
         TOGGLE => action(MODE),
+        gamechat::SYNC => input::game_sync(wp as u32, lp != 0),
         UPDATE_TRAY => {
             if wp == 1 && PREFS.get().sound {
                 play(PREFS.get().enabled)

@@ -81,6 +81,14 @@ pub(crate) fn reconcile(mut down: impl FnMut(u8) -> bool) {
     });
 }
 
+/// Set the chat state from outside the key stream, for a game whose chat box
+/// can be seen by other means. Held keys are kept: a key held while chat
+/// changes still belongs to whoever received its press.
+#[no_mangle]
+pub extern "C" fn tk_game_sync(chat: bool) {
+    GAME.with_borrow_mut(|g| g.chat = chat);
+}
+
 // Called once for each physical down/up in a configured game. "action" is
 // zero for modified shortcuts except Shift+Enter. Only the first down of a manual delimiter changes chat.
 #[no_mangle]
@@ -137,4 +145,28 @@ pub extern "C" fn tk_game_event(
         }
         result
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_synced_open_chat_is_closed_by_the_next_enter() {
+        tk_game_reset();
+        // The game kept its chat open across an Alt-Tab; tKey started closed.
+        tk_game_sync(true);
+        let result = tk_game_event(ENTER, 0x0d, RETURN_KEY, false, false, false);
+        assert_eq!(result & IN_CHAT, 0, "Enter closes the chat the game had open");
+        assert_ne!(result & CHANGED, 0);
+    }
+
+    #[test]
+    fn a_synced_closed_chat_is_opened_by_the_next_enter() {
+        tk_game_reset();
+        tk_game_event(ENTER, 0x0d, RETURN_KEY, true, false, false);
+        tk_game_sync(false);
+        let result = tk_game_event(ENTER, 0x0d, RETURN_KEY, false, false, false);
+        assert_ne!(result & IN_CHAT, 0);
+    }
 }
