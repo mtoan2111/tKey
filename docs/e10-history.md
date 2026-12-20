@@ -1,6 +1,6 @@
-# tKey · Lịch sử kiểm thử đến E10 R5
+# tKey · Lịch sử kiểm thử đến E10 R6
 
-[Bàn giao R5](e10-r5.md) · [Bàn giao R4](e10-r4.md) · [Hướng dẫn kiểm tra R3](e10-r3.md) · [TSF và InputMethodKit](native-input.md)
+[Bàn giao R6](e10-r6.md) · [Bàn giao R5](e10-r5.md) · [Bàn giao R4](e10-r4.md) · [Hướng dẫn kiểm tra R3](e10-r3.md) · [TSF và InputMethodKit](native-input.md)
 
 Tài liệu này tóm lược kết quả qua các vòng thử để tái kiểm tra trên Windows và macOS. Mỗi kết quả chỉ áp dụng cho bản, cách phát phím và môi trường ghi trong mục đó. R3 dựa trên mốc phát hành 0.3.8 (`c6a77bb`). Các bản thử sau mốc này vẫn có thể hiển thị 0.3.8. Nhận diện bản bằng commit và đường dẫn tiến trình.
 
@@ -47,3 +47,9 @@ Telex đổi `w` thành `ư`. Simple Telex giữ `w` nhưng vẫn đổi `aw`, `
 Mốc đối chứng là R4 tại `0efc087`. Khi mô phỏng Windows báo đã nhả một phím dấu mà hook vừa giữ, cả key và watchdog có thể làm mất trạng thái phím trong chat. Các phép thử chỉ gọi process trước đây không phủ nhánh này. Trên cả hai hệ, phím tiếp theo có thể thay chữ đang được tKey chọn nếu phản hồi tới trễ. Cũng đã mô phỏng được trường hợp AX ghi thành công nhưng báo lỗi và TSF chỉ tạo một phần hồ sơ.
 
 [R5](e10-r5.md) bảo vệ các trường hợp trên, phân biệt phím điều khiển với phím đã bị giữ, thêm xác minh trước khi chuyển tiếp một ký tự chờ và bảo toàn thông tin khôi phục sau lỗi đăng ký. Vẫn phân biệt mất dấu, mất chữ và dư phím. Chưa có số liệu mới trên máy thật.
+
+## E10 R6
+
+Sau R5, PR #27 tăng hàng đợi từ một lên tám ký tự. PR #28 thay đổi cách xử lý phím do công cụ từ xa phát. PR #29–31 bổ sung chẩn đoán game, theo dõi hook và đồng bộ chat. PR #35 cập nhật xử lý AX và liên kết Windows. Xem thêm [hiện tượng trên 0.3.9](known-issues-0.3.9.md).
+
+[R6](e10-r6.md) đối chiếu với 4001ecc. Giữ các ca n đến trước g khi vùng chọn đến trễ, phím thứ chín, mất riêng hook bàn phím khi chuột còn hoạt động, phản hồi chat từ cửa sổ cũ và UIA chậm sau Esc. Số liệu Wine và Swift giả lập trong bàn giao cần đối chứng trên hai máy thật.

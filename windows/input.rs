@@ -78,8 +78,10 @@ thread_local! {
     // Hook callbacks seen so far, and the watchdog's view of them.
     static HOOK_EVENTS: Cell<u32> = const { Cell::new(0) };
     static BEAT: RefCell<crate::hookwatch::Heartbeat> = RefCell::new(crate::hookwatch::Heartbeat::default());
-    // Game events so far, and the executable of the game in front.
-    static GAME_SEQ: Cell<u32> = const { Cell::new(0) };
+    // Only counts. The window never reads the raw keyboard data.
+    static RAW_KEYS: Cell<u32> = const { Cell::new(0) };
+    static KEY_EVENTS: Cell<u32> = const { Cell::new(0) };
+    static KEY_BEAT: RefCell<crate::hookwatch::Heartbeat> = RefCell::new(crate::hookwatch::Heartbeat::default());
     // Letter and digit presses handed to the game untouched while chat was closed.
     static PASSED: Cell<u32> = const { Cell::new(0) };
     static GAME_EXE: RefCell<String> = const { RefCell::new(String::new()) };
@@ -169,6 +171,8 @@ unsafe fn classify(hwnd: HWND) {
     if GAME_MODE.load(Acquire) != 0 {
         gamelog::note(format!("focus leaves the game, chat={}", GAME_CHAT.get()));
     }
+    // Invalidate probes even on a return to the same HWND or a mode change.
+    gamechat::advance();
     game::tk_game_reset();
     GAME_CHAT.set(false);
     GAME_MODE.store(0, Release);
@@ -563,14 +567,13 @@ unsafe fn edited_length(field: HWND, until: Instant) -> Option<usize> {
 
 // Printable keys typed while a delayed selection may still be applied.
 // Kept in order and inserted once as a single edit, never replayed as keys.
-#[derive(Clone, Copy)]
 struct Deferred {
     stamp: usize,
-    units: [u16; DEFERRED_LIMIT],
-    len: usize,
+    // Grows only during this range's bounded lifetime. No allocation on
+    // ordinary keystrokes, and no copying a fixed buffer in the hook.
+    units: Vec<u16>,
     collapsed: bool,
 }
-const DEFERRED_LIMIT: usize = 8;
 // After the 2 s key guard, keep verifying and collapsing our exact range
 // while the editor stays unresponsive. Offsets are never reused after this.
 const PENDING_GRACE: Duration = Duration::from_secs(4);
@@ -648,12 +651,7 @@ impl PendingRange {
 // Never retain a command, replay the tone edit or send input to another field.
 unsafe fn defer_printable(range: PendingRange, event: &KBDLLHOOKSTRUCT) -> bool {
     let stamp = FIELD.load(Acquire);
-    let mut held = match DEFERRED_CHAR.get() {
-        Some(held) if held.stamp == stamp => held,
-        _ => Deferred { stamp, units: [0; DEFERRED_LIMIT], len: 0, collapsed: false },
-    };
-    if held.len >= DEFERRED_LIMIT
-        || stamp & 3 != 0
+    if stamp & 3 != 0
         || WINDOW.get().is_null()
         || !hook_owns(range.field)
         || control_owner(range.field) != range.owner
@@ -677,9 +675,14 @@ unsafe fn defer_printable(range: PendingRange, event: &KBDLLHOOKSTRUCT) -> bool 
     ) == 1
         && (32..=126).contains(&text[0])
         && SetTimer(WINDOW.get(), RECOVER_EDIT, 64, None) != 0
+        && FIELD.load(Acquire) == stamp
+        && Instant::now() < range.expires + PENDING_GRACE
     {
-        held.units[held.len] = text[0];
-        held.len += 1;
+        let mut held = match DEFERRED_CHAR.take() {
+            Some(held) if held.stamp == stamp => held,
+            _ => Deferred { stamp, units: Vec::new(), collapsed: false },
+        };
+        held.units.push(text[0]);
         DEFERRED_CHAR.set(Some(held));
         return true;
     }
@@ -696,10 +699,10 @@ unsafe fn watch_pending() {
 
 // Insert held characters once, only at the collapsed end of our range in the
 // same control, focus generation and owner. Returns whether it was sent.
-unsafe fn insert_deferred(range: PendingRange, held: Deferred, bounds: Option<(usize, usize)>) -> bool {
+unsafe fn insert_deferred(range: PendingRange, mut held: Deferred, bounds: Option<(usize, usize)>) -> bool {
     use windows_sys::Win32::UI::Controls::EM_REPLACESEL;
     let field = range.field;
-    if held.len == 0
+    if held.units.is_empty()
         || bounds != Some((range.end, range.end))
         || Instant::now() >= range.expires + PENDING_GRACE
         || FIELD.load(Acquire) != held.stamp
@@ -712,14 +715,13 @@ unsafe fn insert_deferred(range: PendingRange, held: Deferred, bounds: Option<(u
     {
         return false;
     }
-    let mut text = [0u16; DEFERRED_LIMIT + 1];
-    text[..held.len].copy_from_slice(&held.units[..held.len]);
+    held.units.push(0);
     // One undoable insertion. Never replay even on timeout.
     bounded_message(
         field,
         EM_REPLACESEL,
         1,
-        text.as_ptr() as isize,
+        held.units.as_ptr() as isize,
         SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
         12,
         null_mut(),
@@ -1053,7 +1055,7 @@ fn observe(rx: mpsc::Receiver<()>) {
         {
             let mut retry = FocusRetry::default();
             let mut delay = None;
-            let mut settling: Option<(usize, Instant)> = None;
+            let mut settling: Option<(usize, Instant, usize)> = None;
             loop {
                 match delay.take() {
                     Some(wait) => match rx.recv_timeout(wait) {
@@ -1087,17 +1089,18 @@ fn observe(rx: mpsc::Receiver<()>) {
                 // Only the UIA worker waits. A new generation bypasses the wait.
                 if stamp & 7 == AFTER_ESCAPE {
                     let now = Instant::now();
-                    let end = match settling {
-                        Some((old, end)) if old == stamp => end,
-                        _ => now + Duration::from_millis(24),
+                    let (end, attempt) = match settling {
+                        Some((old, end, attempt)) if old == stamp => (end, attempt),
+                        _ => (now + Duration::from_millis(24), 0),
                     };
-                    settling = Some((stamp, end));
+                    settling = Some((stamp, end, attempt));
                     if end > now {
                         delay = Some(end - now);
                         continue;
                     }
+                } else {
+                    settling = None;
                 }
-                settling = None;
                 let hwnd = GetForegroundWindow();
                 let mut kind = UNKNOWN;
                 let mut chat_edit = false;
@@ -1137,6 +1140,20 @@ fn observe(rx: mpsc::Receiver<()>) {
                         .any(|s| crate::address_label(&s.to_string()))
                     {
                         kind = ADDRESS;
+                    }
+                }
+                // A successful UIA read can still describe the chat Esc just
+                // closed. Do not re-enable composition from that stale field.
+                // A click, Enter or focus change starts a fresh generation.
+                if let Some((_, _, attempt)) = settling {
+                    if chat_edit && FIELD.load(Acquire) == stamp {
+                        if let Some(wait) = [40, 80, 160].get(attempt) {
+                            let wait = Duration::from_millis(*wait);
+                            settling = Some((stamp, Instant::now() + wait, attempt + 1));
+                            delay = Some(wait);
+                            continue;
+                        }
+                        chat_edit = false;
                     }
                 }
                 let state =
@@ -1408,7 +1425,7 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
         }
     }
     if action != 0 && matches!(mode, game::ENTER | game::T) {
-        GAME_SEQ.set(GAME_SEQ.get().wrapping_add(1));
+        gamechat::advance();
         request_chat_check(Duration::from_millis(40));
     }
     result
@@ -1418,8 +1435,8 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
 unsafe fn request_chat_check(after: Duration) {
     GAME_EXE.with_borrow(|exe| {
         gamechat::check(
-            GAME_SEQ.get(),
-            GetForegroundWindow(),
+            gamechat::generation(),
+            PREVIOUS.get(),
             WINDOW.get(),
             GAME_CHAT.get(),
             exe,
@@ -1428,10 +1445,10 @@ unsafe fn request_chat_check(after: Duration) {
     });
 }
 
-/// The game's chat box disagrees with tKey's belief. Ignored when a newer key
-/// has arrived since the question was asked.
-pub(super) unsafe fn game_sync(seq: u32, open: bool) {
-    if seq != GAME_SEQ.get()
+/// Reject results from another foreground session or before a newer delimiter.
+pub(super) unsafe fn game_sync(seq: u32, game_window: HWND, open: bool) {
+    if game_window != PREVIOUS.get()
+        || !gamechat::current(seq, game_window)
         || !matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T)
         || GAME_CHAT.get() == open
     {
@@ -1449,7 +1466,28 @@ pub(super) unsafe fn game_sync(seq: u32, open: bool) {
     }
 }
 
+// Request keyboard activity notifications only. Do not disable legacy input,
+// inspect the packet, or require this optional signal to install the hooks.
+pub(super) unsafe fn watch_keyboard(hwnd: HWND) {
+    use windows_sys::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK};
+    let keyboard = RAWINPUTDEVICE {
+        usUsagePage: 1, // Generic Desktop
+        usUsage: 6,     // Keyboard
+        dwFlags: RIDEV_INPUTSINK,
+        hwndTarget: hwnd,
+    };
+    RegisterRawInputDevices(&keyboard, 1, size_of::<RAWINPUTDEVICE>() as u32);
+}
+
+pub(super) fn keyboard_activity() {
+    RAW_KEYS.set(RAW_KEYS.get().wrapping_add(1));
+}
+
 pub(super) unsafe fn watchdog() {
+    // A surviving mouse hook can hide the loss of the keyboard hook.
+    if KEY_BEAT.with_borrow_mut(|beat| beat.check(RAW_KEYS.get(), KEY_EVENTS.get())) {
+        REHOOK.set(true);
+    }
     // Input that neither hook saw for two intervals means Windows removed them.
     let mut last = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
@@ -1662,9 +1700,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
                         match held {
                             // Backspace removes the last held character
                             // instead of being applied after it.
-                            Some(mut keys) if vk == VK_BACK && keys.len > 0 => {
-                                keys.len -= 1;
-                                DEFERRED_CHAR.set((keys.len > 0).then_some(keys));
+                            Some(mut keys) if vk == VK_BACK && !keys.units.is_empty() => {
+                                keys.units.pop();
+                                DEFERRED_CHAR.set((!keys.units.is_empty()).then_some(keys));
                             }
                             _ => {
                                 DEFERRED_CHAR.set(held);
@@ -1680,18 +1718,21 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
                     // passed now would be applied after our queued selection
                     // and replace the vowel. Hold printable keys only.
                     PENDING_RANGE.set(Some(range));
-                    if let Some(mut keys) = held.filter(|keys| vk == VK_BACK && keys.len > 0) {
-                        keys.len -= 1;
-                        DEFERRED_CHAR.set((keys.len > 0).then_some(keys));
-                        crate::tk_reset();
-                        return true;
+                    if vk == VK_BACK {
+                        if let Some(mut keys) = held {
+                            keys.units.pop();
+                            DEFERRED_CHAR.set((!keys.units.is_empty()).then_some(keys));
+                            crate::tk_reset();
+                            return true;
+                        }
                     }
+                    let waiting = held.is_some();
                     DEFERRED_CHAR.set(held);
                     if !defer && defer_printable(range, event) {
                         crate::tk_reset();
                         return true;
                     }
-                    if held.is_none() {
+                    if !waiting {
                         // Nothing was held: a command keeps its old behaviour.
                         DEFERRED_CHAR.set(None);
                     } else {
@@ -2241,6 +2282,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
 unsafe extern "system" fn key(code: i32, msg: usize, data: isize) -> isize {
     if code == 0 {
         HOOK_EVENTS.set(HOOK_EVENTS.get().wrapping_add(1));
+        KEY_EVENTS.set(KEY_EVENTS.get().wrapping_add(1));
     }
     if code == 0 && data != 0 {
         let start = Instant::now();

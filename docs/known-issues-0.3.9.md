@@ -1,8 +1,14 @@
 # tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
 
-[Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+[Bàn giao R6](e10-r6.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
+
+## Đối chiếu trên mã nguồn R6
+
+- Với Telex, lõi cho `haf noi → hà noi` và `haf nooij → hà nội`. Khi thử ô gợi ý, tách riêng từ đầu tiên.
+- [Lõi](../core/engine.rs) chủ động giữ dấu khi mở lại từ bằng Backspace rồi gõ cùng phím dấu. [Kiểm thử](../tests/typing.rs) đã yêu cầu hành vi này. `baoss` hoặc `baos`, Space, Backspace, `ss` cho `baos`. Thay đổi quy ước này cần cân nhắc riêng.
+- `awsd`, Backspace, `s` cho `ăs`. Bỏ a đầu tiên thì được `ưs`. Chưa xác định nguyên nhân trên thiết bị.
 
 ## Chưa giải quyết
 
@@ -14,11 +20,11 @@ Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử b�
 - **Nguyên nhân.** Chưa xác định. Chưa đối chiếu với cách trang xử lý sự kiện phím và thay đổi giá trị của ô.
 - **Cách tái hiện.** Mở trang, nhấp vào ô, gõ `haf noi` bằng bàn phím vật lý.
 
-### 2. Gõ `baos`, Space, Backspace rồi `s` ra `báo`, không phải `baos`
+### 2. Đã làm rõ ở R6 · Gõ `baos`, Space, Backspace rồi `s` ra `báo`, không phải `baos`
 
 - **Hiện tượng.** Gõ `baos` rồi Space ra `báo `. Nhấn Backspace xoá khoảng trắng rồi gõ `s`: kết quả vẫn là `báo`. Người dùng mong đợi `baos`, tức là phím `s` huỷ dấu sắc của từ vừa mở lại.
 - **Bản đã thử.** 0.3.8, trong ứng dụng ChatGPT. **Chưa thử** trong ứng dụng khác nên chưa biết lỗi riêng của ChatGPT hay chung.
-- **Nguyên nhân.** Chưa xác định.
+- **Nguyên nhân.** Quy ước mở lại từ của lõi, xem phần đối chiếu R6.
 
 ### 3. Kết quả `ưs` trong phép thử Backspace nhanh
 
@@ -33,7 +39,7 @@ Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử b�
 
 ## Không phải lỗi (đã giải thích)
 
-- **`usserr` cho `user`.** Telex huỷ dấu khi gõ hai lần phím dấu (`ss` huỷ dấu sắc, `rr` huỷ dấu hỏi). Gõ `usser` ra `user`. Nút **Tự khôi phục phím gốc** (trang Cách gõ) tắt theo mặc định. Bật nút này thì gõ `user` rồi nhấn Space sẽ trả lại `user`.
+- **`usserr` phụ thuộc tùy chọn.** Với Telex, Unicode, gõ tự do và kiểm tra chính tả bật, `usser` cho `user`, `usserr` cho `userr`. Tắt kiểm tra chính tả, hai kết quả lần lượt là `usẻ` và `user`. Tự khôi phục còn phụ thuộc việc lõi nhận diện từ. Trong mẫu kiểm tra R6, `user` rồi Space vẫn cho `ủe` kèm khoảng trắng khi bật Tự khôi phục.
 - **`d` rồi Space ra `fddffddfsdfdf`.** Đó là quy tắc gõ tắt riêng của người dùng (`d` → `fddffddfsdfdf`) trong danh sách "Gõ tắt của bạn". Xoá quy tắc đó thì hết.
 
 ## Đã sửa trong lần phát hành này

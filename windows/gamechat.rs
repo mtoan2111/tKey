@@ -15,12 +15,31 @@
 //! event it belongs to so that a late answer cannot undo a newer key.
 use super::*;
 use std::{
-    sync::{mpsc, OnceLock},
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc, OnceLock,
+    },
     time::{Duration, Instant},
 };
 use windows_sys::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
 
-pub const SYNC: u32 = WM_APP + 6;
+pub const OPEN: u32 = WM_APP + 6;
+pub const CLOSED: u32 = WM_APP + 7;
+
+static GENERATION: AtomicU32 = AtomicU32::new(0);
+
+pub fn advance() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+}
+
+pub fn generation() -> u32 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+pub unsafe fn current(seq: u32, game: HWND) -> bool {
+    !game.is_null() && GetForegroundWindow() == game && seq == generation()
+}
+
 const IMC_GETCONVERSIONMODE: usize = 1;
 const WM_IME_CONTROL: u32 = 0x283;
 
@@ -119,10 +138,17 @@ fn work(rx: mpsc::Receiver<Request>) {
             continue;
         };
         let request = pending.swap_remove(at);
-        // Older answers than the newest request would be ignored anyway.
-        let Some(on) = (unsafe { mode(request.game as HWND) }).map(|m| m != 0) else {
+        let window = request.game as HWND;
+        if !unsafe { current(request.seq, window) } {
+            continue;
+        }
+        let Some(on) = (unsafe { mode(window) }).map(|m| m != 0) else {
             continue;
         };
+        // The IME call may have waited while focus or chat changed.
+        if !unsafe { current(request.seq, window) } {
+            continue;
+        }
         let index = match seen.iter().position(|(name, _)| *name == request.exe) {
             Some(index) => index,
             None => {
@@ -135,10 +161,19 @@ fn work(rx: mpsc::Receiver<Request>) {
             // A game that is slow to switch would otherwise look like a
             // disagreement. Correct only when a second look says the same.
             std::thread::sleep(Duration::from_millis(60));
-            let again = unsafe { mode(request.game as HWND) }.map(|m| m != 0);
-            if again == Some(on) {
+            if !unsafe { current(request.seq, window) } {
+                continue;
+            }
+            let again = unsafe { mode(window) }.map(|m| m != 0);
+            if again == Some(on) && unsafe { current(request.seq, window) } {
                 unsafe {
-                    PostMessageW(request.panel as HWND, SYNC, request.seq as usize, on as isize);
+                    let message = if on { OPEN } else { CLOSED };
+                    PostMessageW(
+                        request.panel as HWND,
+                        message,
+                        request.seq as usize,
+                        window as isize,
+                    );
                 }
             }
         }

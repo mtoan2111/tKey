@@ -9,7 +9,7 @@
 
 tKey mặc định dùng **Telex** và **Unicode**. Nhấn <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> để chuyển giữa **V** (tiếng Việt) và **E** (tiếng Anh).
 
-[Kiểm thử Game Mode E10 R5](docs/e10-r5.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md) · [Lỗi đã biết của 0.3.9](docs/known-issues-0.3.9.md)
+[Bàn giao kiểm thử E10 R6](docs/e10-r6.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md) · [Lỗi đã biết của 0.3.9](docs/known-issues-0.3.9.md)
 
 > **Bản thử E10 dành cho người phát triển** · [Nguồn nhập TSF và InputMethodKit](docs/native-input.md). Khi nguồn E10 phù hợp đã kích hoạt, ứng dụng khay nhường phím cho nguồn này. Chọn **Luôn dùng bộ gõ tương thích** trong menu biểu tượng tKey để quay lại hook. Chỉ ghép các thành phần E10 với nhau. Tính năng chưa nằm trong bản phát hành 0.3.9.
 
@@ -108,7 +108,7 @@ Nếu muốn tKey nhớ lần chọn **V** hoặc **E** gần nhất ở những
 
 Danh sách từ bản trước được chuyển sang tự động: ứng dụng bị loại trừ thành **Tiếng Anh**; danh sách "chỉ bật" thành **Tiếng Việt**, còn chế độ chung chuyển sang tiếng Anh.
 
-### Game Mode • E10 R5
+### Game Mode • E10 R6
 
 Trong **Ứng dụng**, thêm ứng dụng chạy trận đấu. Chọn một trong ba cách sau.
 
@@ -117,6 +117,8 @@ Trong **Ứng dụng**, thêm ứng dụng chạy trận đấu. Chọn một tr
 - **Game Auto** chỉ gõ khi nhận diện được ô văn bản có thể sửa qua UI Automation hoặc Accessibility. Chế độ này có thể bỏ qua ô chat do game tự vẽ.
 
 Trong Game Enter và Game T, nhấn Enter hoặc Esc để trở về điều khiển. Ở hai chế độ này, tKey chuyển lần nhấn đầu và lần nhả cho game, chặn phím mở hoặc đóng lặp do giữ lâu. Đổi ứng dụng sẽ xóa trạng thái chat. Nếu game từ chối mở chat, tự đóng chat hoặc đóng bằng chuột, hãy nhấn Esc để đồng bộ lại. Khi chơi, tKey bỏ qua gõ dấu và gõ tắt. Khi chat, tKey dùng kiểu gõ đã chọn và ưu tiên nguồn nhập E10 nếu tương thích.
+
+Trên Windows, sau Esc trong Game Auto, tKey chờ ô chat cũ đóng. Nếu game vẫn báo ô cũ có thể sửa, hãy mở lại chat bằng Enter hoặc nhấp vào ô mới để bộ gõ kiểm tra lại.
 
 Game Mode hoạt động qua ứng dụng khay tKey đang chạy. Cửa sổ toàn màn hình không tự kích hoạt Game Mode. Game có thể từ chối văn bản do bộ gõ gửi, hoặc không cung cấp đủ thông tin để tKey sửa chữ an toàn. Thử ở phòng tập trước. Để tắt, chọn lại **Theo tKey**, **Tiếng Việt**, **Tiếng Anh** hoặc gỡ ứng dụng khỏi danh sách.
 
