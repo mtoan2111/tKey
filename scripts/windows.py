@@ -91,7 +91,7 @@ def cross_compile():
         archive=shutil.copyfile(archive,build / 'win-link.a')
         run(zig,'ar','d',archive,*probes)
     run(zig,'cc','-target',zig_target,'-Os',archive,'build/tKey.res',
-        '-Wl,--subsystem,windows','-s','-lwinmm','-luser32','-lshell32','-lgdi32','-lole32','-loleaut32','-lcomdlg32',
+        '-Wl,--subsystem,windows','-s','-lwinmm','-luser32','-limm32','-lshell32','-lgdi32','-lole32','-loleaut32','-lcomdlg32',
         '-lpropsys','-ld2d1','-ldwrite','-lcomctl32','-lapi-ms-win-core-winrt-error-l1-1-0','-lapi-ms-win-core-winrt-l1-1-0','-lapi-ms-win-core-com-l1-1-0','-lunwind','-lapi-ms-win-core-synch-l1-2-0','-ladvapi32','-lws2_32','-luserenv','-lntdll','-lbcrypt','-lkernel32','-o',str(build / 'tKey.exe'))
 
 

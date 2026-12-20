@@ -52,9 +52,35 @@ func preview() {
   for id in ["com.apple.Safari", "org.mozilla.firefox", "app.zen-browser.zen"] {
     precondition(rangeEdit(id), id)
   }
-  for id in ["com.openai.codex", "com.openai.atlas", "com.openai.chatgpt"] {
+  for id in ["com.openai.atlas", "com.openai.chatgpt"] {
     precondition(rangeEdit(id, electron: true), id)
   }
+  // The ChatGPT desktop app ignores an AXSelectedText write (regression: a tone
+  // key was dropped, "chaof" gave "chao"), so it keeps the event path.
+  precondition(!rangeEdit("com.openai.codex", electron: true))
+  // An application that ignores range edits is learned while typing, so no list
+  // entry is needed for the next one.
+  var trust = RangeTrust()
+  precondition(trust.trusts("org.example.new-app"))
+  let key = RangeTrust.key(bundle: "org.example.new-app", pid: 42)
+  trust.distrust(key)
+  precondition(!trust.trusts(key))
+  precondition(trust.trusts("org.example.other-app"))
+  precondition(trust.trusts(RangeTrust.key(bundle: nil, pid: 7)))
+  trust.distrust(RangeTrust.key(bundle: nil, pid: 7))
+  precondition(!trust.trusts(RangeTrust.key(bundle: "", pid: 7)))
+  precondition(trust.trusts(RangeTrust.key(bundle: nil, pid: 8)))
+  precondition(RangeTrust.key(bundle: "a.b", pid: 1) == "a.b")
+  // Setter acknowledged but selection never moved (ChatGPT).
+  precondition(Input.rangeSetterIgnored(status: .success, observed: false))
+  precondition(!Input.rangeSetterIgnored(status: .success, observed: true))
+  precondition(!Input.rangeSetterIgnored(status: .cannotComplete, observed: false))
+  precondition(!Input.rangeSetterIgnored(status: .failure, observed: false))
+  // Text write acknowledged but nothing changed, even on a second look.
+  precondition(Input.textWriteIgnored(selectionIntact: true, textUnchanged: true, laterUnchanged: true))
+  precondition(!Input.textWriteIgnored(selectionIntact: true, textUnchanged: true, laterUnchanged: false))
+  precondition(!Input.textWriteIgnored(selectionIntact: false, textUnchanged: true, laterUnchanged: true))
+  precondition(!Input.textWriteIgnored(selectionIntact: true, textUnchanged: false, laterUnchanged: false))
   precondition(!rangeEdit("com.apple.TextEdit"))
   precondition(Input.webFlag("org.example.chat", electron: true) == "AXManualAccessibility")
   let teams = URL(fileURLWithPath: "/Applications/Microsoft Teams.app")
