@@ -633,11 +633,13 @@ final class Input {
   ]
   private static let typingKeys = editorKeys + ["AXAutocompleteValue", "AXHasPopup"]
 
+  private enum FocusGap { case picker, protectedField }
+
   // Rich editors can focus a transient child. Use its verified editable
   // ancestor for both composition and the final target check.
   private func editor(
     _ field: AXUIElement, _ budget: AXBudget, follow: Bool = true,
-    describe: ((EditorTraits) -> Void)? = nil
+    describe: ((EditorTraits) -> Void)? = nil, gap: ((FocusGap) -> Void)? = nil
   ) -> AXUIElement? {
     let keys = describe == nil ? Self.editorKeys : Self.typingKeys
     var raw: CFArray?
@@ -648,10 +650,18 @@ final class Input {
           AXUIElementCopyMultipleAttributeValues(field, keys as CFArray, [], &raw)
         }), let values = raw as? [Any], values.count == keys.count,
       let role = values[0] as? String,
-      !IsSecureEventInputEnabled(), (values[6] as? Bool) != true
+      !IsSecureEventInputEnabled()
     else { return nil }
     let subrole = values[1] as? String
-    guard subrole != "AXSecureTextField", subrole != "AXPasswordField" else { return nil }
+    if (values[6] as? Bool) == true || subrole == "AXSecureTextField" || subrole == "AXPasswordField" {
+      gap?(.protectedField)
+      return nil
+    }
+    // A popup may receive focus before the editor ever advertises it.
+    if gap != nil, ["AXRow", "AXList", "AXListBox", "AXMenu", "AXMenuItem", "AXOption"]
+      .contains(role) {
+      gap?(.picker)
+    }
     let parent = asElement(values[4]) ?? asElement(values[5])
     let editable =
       (values[2] as? Bool) == true || (values[3] as? Bool) == true
@@ -669,7 +679,7 @@ final class Input {
       return accepted()
     }
     if follow, let parent, !CFEqual(field, parent) {
-      return editor(parent, budget, follow: false, describe: describe)
+      return editor(parent, budget, follow: false, describe: describe, gap: gap)
     }
     // Some native editors have a generic role but publish writable text
     // and selection attributes. Test capabilities without reading any text.
@@ -695,15 +705,17 @@ final class Input {
   private func updateFocus(_ budget: AXBudget) -> Bool {
     let generation = keyGeneration
     var current = EditorTraits()
+    var gap: FocusGap?
     func resolve(_ raw: AXUIElement?) -> AXUIElement? {
       guard let raw else { return nil }
-      return editor(raw, budget, describe: { current = $0 })
+      return editor(raw, budget, describe: { current = $0 }, gap: { gap = $0 })
     }
     let raw = readFocus(budget)
     var resolved = resolve(raw)
     // Any editor can temporarily report no focus while showing suggestions.
     // Never infer the target from the old field or from matching text.
-    if resolved == nil && (raw == nil || focus == nil || traits.suggestions),
+    if resolved == nil, gap != .protectedField,
+      raw == nil || focus == nil || traits.suggestions || gap == .picker,
       !IsSecureEventInputEnabled(), budget.canWait(0.002)
     {
       Thread.sleep(forTimeInterval: 0.002)
@@ -714,6 +726,9 @@ final class Input {
     }
     guard let field = resolved, generation == keyGeneration else { return false }
     if searchPanel && (budget.attribute(field, "AXFocused") as? Bool) != true { return false }
+    // The row can be the only popup hint. Apply it to this event only,
+    // and never transfer its suggestion state to an unrelated editor.
+    if gap == .picker, let focus, CFEqual(field, focus) { current.suggestions = true }
     // A picker can open after the first key with no change of AX identity.
     if current.role != traits.role || current.contentEditable != traits.contentEditable
       || focus == nil
@@ -728,7 +743,7 @@ final class Input {
       locationShortcut = false
     }
     address = false
-    if !locationShortcut && !searchPanel {
+    if !searchPanel {
       let keys = ["AXIdentifier", "AXDescription", "AXPlaceholderValue", "AXTitle"]
       var values: CFArray?
       if budget.query(
@@ -738,11 +753,13 @@ final class Input {
         }), let metadata = values as? [Any], metadata.count == keys.count
       {
         address = metadata.compactMap { $0 as? String }.contains {
-          tk_address_label($0) && (browser || !["url", "address", "địa chỉ"].contains($0.lowercased()))
+          tk_address_label($0)
+            || (locationShortcut && ["url", "address", "địa chỉ"].contains($0.lowercased()))
         }
       }
     }
     guard generation == keyGeneration, !IsSecureEventInputEnabled() else { return false }
+    locationShortcut = false
     focus = field
     return true
   }
@@ -1399,11 +1416,13 @@ final class Input {
     guard sameTarget() else { return false }
     let settling = !inBar
     var selected = false
+    var observed: Caret = .unavailable
     let safe = Self.allowErase(
       Int(erase), inBar: inBar, requireMatch: delivered.uncertain && !inBar,
       settling: settling, read: {
         let range = caret(focus, budget)
-        if case .position(_, let length) = range, length > 0 && !inBar { selected = true }
+        observed = range
+        if case .position(_, let length) = range, length > 0 { selected = true }
         return range
       },
       retry: { attempt in
@@ -1414,13 +1433,20 @@ final class Input {
         return sameTarget(afterWait: true)
       },
       confirm: { start in
-        delivered.matches(erase: Int(erase), full: selected) { count in
+        let match = delivered.matches(erase: Int(erase), full: selected) { count in
           units(before: start, count: count, in: focus, budget)
         }
+        // A selected tail is only a completion if our prefix still matches.
+        return selected && inBar ? match == true : match
       })
-    // For a single event preflight, bracket the range and suffix reads
-    // with identity checks. Two controls can have the exact same text.
-    guard safe, !IsSecureEventInputEnabled(), !verifyEnd || sameTarget() else { return false }
+    guard safe, !IsSecureEventInputEnabled() else { return false }
+    if verifyEnd {
+      // A provider can move the caret or focus during a suffix read.
+      if case .position(let start, let length) = observed {
+        guard case .position(start, length) = caret(focus, budget) else { return false }
+      }
+      guard sameTarget(afterWait: true) else { return false }
+    }
     if searchPanel {
       return (budget.attribute(focus, "AXFocused") as? Bool) == true
     }
@@ -1751,14 +1777,14 @@ final class Input {
         // The range may become readable again on the next key. Keep
         // only an expected suffix for comparison: a mismatch can veto
         // a later erase, never supply a selection or caret position.
-        singleLetter = modifiers.isEmpty && !address && !locationShortcut && !searchPanel
+        singleLetter = modifiers.isEmpty && !address && !searchPanel
       case .position(let start, 0):
         singleLetter = start != NSNotFound && modifiers.isEmpty
-          && !address && !locationShortcut && !searchPanel
+          && !address && !searchPanel
       default: break
       }
     }
-    let inBar = address || locationShortcut
+    let inBar = address
     // The address bar is a native text box, not web content: it removes a
     // whole letter even in a Chromium browser.
     tk_code_point_erase(Self.eraseByCodePoint(inBar: inBar, target: codePointErase))
@@ -1828,11 +1854,11 @@ final class Input {
     let rewrite = command == nil && !completion && erase > 0 && erase <= 12 && n > 0
       && c != 8 && c != 32 && n <= 12 && modifiers.isEmpty
       && out.prefix(Int(n)).allSatisfy { Self.comparable($0) != nil && $0 > 32 }
-    // For an event-only tone check the target immediately before posting.
-    // Avoid repeating the same AX queries before building the batch.
+    // Preflight range setters before they change the selection. Event-only
+    // edits wait until the batch is ready, including shapes and expansions.
     let tryRange = (web ? rewrite : tone) && (web || (!browser && !codePointErase))
       && (strict || !traits.suggestions)
-    let finalCheck = tone && !tryRange && !correction && !blind
+    let finalCheck = erase > 0 && !tryRange && !correction && !blind
     guard total > 0,
       correction || blind || finalCheck || stillFocused(budget, erase: erase, inBar: completion)
     else {
@@ -1849,8 +1875,8 @@ final class Input {
       else { return false }
       if let verify { return verify() }
       guard !correction else { return false }
-      if !tone { return true }
-      return stillFocused(budget, erase: erase, inBar: false, verifyEnd: finalCheck)
+      if erase == 0 { return true }
+      return stillFocused(budget, erase: erase, inBar: completion, verifyEnd: true)
         && generation == keyGeneration && budget.canWait(0)
     }
     if tryRange, let field = fieldAtKey,

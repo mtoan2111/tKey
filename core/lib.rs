@@ -170,31 +170,25 @@ pub unsafe extern "C" fn tk_reaccent(
     edit.count as i32
 }
 
+// Shared by UI Automation and Accessibility. A form's URL, postal address
+// or email prompt alone is not evidence of browser navigation.
 pub fn address_label(name: &str) -> bool {
-    let name = name.to_lowercase();
-    matches!(name.as_str(), "url" | "address" | "địa chỉ")
-        || [
-            "omnibox",
-            "urlbar",
-            "url bar",
-            "address bar",
-            "address and search",
-            "address or search",
-            "location bar",
-            "search or enter website",
-            "search or type url",
-            "or type a url",
-            "or enter address",
-            "smart search field",
-            "addressfield",
-            "thanh địa chỉ",
-            "địa chỉ và tìm",
-            "nhập địa chỉ",
-            "nhập url",
-            "hoặc nhập một url",
-        ]
-        .iter()
-        .any(|part| name.contains(part))
+    let name = name.trim().to_lowercase();
+    let label = name.as_str();
+    matches!(
+        label,
+        "omnibox" | "omniboxviewviews" | "urlbar" | "urlbar-input"
+            | "url bar" | "address bar" | "location bar" | "smart search field"
+            | "thanh địa chỉ"
+    ) || [
+        "address and search", "address or search", "search or enter website",
+        "search or type url", "search or enter address", "thanh địa chỉ và tìm",
+        "địa chỉ và tìm", "nhập địa chỉ hoặc tìm kiếm",
+    ]
+    .iter()
+    .any(|prefix| label.starts_with(prefix))
+        || (label.starts_with("search ") && label.ends_with("or type a url"))
+        || (label.starts_with("tìm kiếm ") && label.ends_with("hoặc nhập một url"))
 }
 /// # Safety
 /// label must be a null-terminated UTF-8 string.

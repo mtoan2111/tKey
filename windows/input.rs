@@ -142,13 +142,6 @@ pub(super) unsafe fn executable(hwnd: HWND) -> Option<String> {
     Some(name)
 }
 
-// Match an address bar by its own accessibility metadata. A generic
-// "Address" or "URL" field in a form is not enough on its own.
-fn location_bar(label: &str) -> bool {
-    crate::address_label(label)
-        && !matches!(label.to_lowercase().as_str(), "address" | "url" | "địa chỉ")
-}
-
 // The taskbar and its overflow flyout, where the tray icon is reached from.
 unsafe fn taskbar(hwnd: HWND) -> bool {
     let mut class = [0; 64];
@@ -266,11 +259,18 @@ struct Context {
     units: [u16; CARET_BUFFER],
     left: usize,
 }
+#[derive(Clone, Copy)]
+enum Anchor {
+    Caret,
+    BeforeCompletion,
+    AfterSelection(usize),
+}
+
 struct Probe {
     stamp: usize,
     hwnd: usize,
     native: bool,
-    selected: usize,
+    anchor: Anchor,
     expires: Instant,
     reply: mpsc::SyncSender<Option<Context>>,
 }
@@ -280,7 +280,7 @@ fn request_context(
     field: HWND,
     stamp: usize,
     native: bool,
-    selected: usize,
+    anchor: Anchor,
     expires: Instant,
 ) -> Option<Context> {
     let tx = NOTIFY.get()?;
@@ -292,7 +292,7 @@ fn request_context(
         stamp,
         hwnd: field as usize,
         native,
-        selected,
+        anchor,
         expires,
         reply,
     });
@@ -351,18 +351,21 @@ unsafe fn uia_context(
             return None;
         }
         let point = ranges.GetElement(0).ok()?;
-        if request.selected == 0 {
-            return (point.CompareEndpoints(Start, &point, End).ok()? == 0).then_some(point);
+        let collapsed = point.CompareEndpoints(Start, &point, End).ok()? == 0;
+        match request.anchor {
+            Anchor::Caret if collapsed => {}
+            // Collapse only the UIA range copy. Never retrieve the suggestion.
+            Anchor::BeforeCompletion if request.native && !collapsed => {
+                point.MoveEndpointByRange(End, &point, Start).ok()?;
+            }
+            Anchor::AfterSelection(n) if request.native && !collapsed => {
+                if n > CARET_BUFFER - 2 || point.GetText((n + 1) as i32).ok()?.len() != n {
+                    return None;
+                }
+                point.MoveEndpointByRange(Start, &point, End).ok()?;
+            }
+            _ => return None,
         }
-        // Only a native edit with EM_GETSEL already checked can enter
-        // here. Read from the original caret at the end of our selection.
-        if !request.native
-            || request.selected > CARET_BUFFER - 2
-            || point.GetText((request.selected + 1) as i32).ok()?.len() != request.selected
-        {
-            return None;
-        }
-        point.MoveEndpointByRange(Start, &point, End).ok()?;
         Some(point)
     };
     let point = caret()?;
@@ -390,6 +393,9 @@ unsafe fn uia_context(
         let n = text.len();
         let mut units = [0; CARET_BUFFER];
         units[..n].copy_from_slice(text.as_wide());
+        if matches!(request.anchor, Anchor::BeforeCompletion) {
+            return Some(Context { units, left: n });
+        }
         let right = point.Clone().ok()?;
         match right.MoveEndpointByUnit(End, Character, 1).ok()? {
             0 if right
@@ -498,7 +504,7 @@ impl NativeRead {
             return None;
         }
         match self {
-            Self::Automation => request_context(field, stamp, true, 0, until),
+            Self::Automation => request_context(field, stamp, true, Anchor::Caret, until),
             Self::Line(pos) => edit_line(field, stamp, pos, until),
             Self::Prefix { left, rich } => {
                 // WM_GETTEXT includes one unit past the caret and the trailing NUL.
@@ -823,7 +829,7 @@ unsafe fn replace_native(
     let live = || Instant::now() < until && same_field();
     let unchanged = |selected: bool| match evidence {
         Evidence::Snapshot(NativeRead::Automation, expected) if selected => {
-            request_context(field, stamp, true, n, until) == Some(expected)
+            request_context(field, stamp, true, Anchor::AfterSelection(n), until) == Some(expected)
         }
         Evidence::Snapshot(source, expected) => source.read(field, stamp, until) == Some(expected),
         Evidence::Typing { length } => edited_length(field, until) == Some(length),
@@ -990,7 +996,7 @@ unsafe fn correction(
             return None;
         }
         let expires = work_until(30);
-        let context = request_context(field, stamp, native, 0, expires)?;
+        let context = request_context(field, stamp, native, Anchor::Caret, expires)?;
         if native {
             confirm = Some((Evidence::Snapshot(NativeRead::Automation, context), expires));
         }
@@ -1123,14 +1129,14 @@ fn observe(rx: mpsc::Receiver<()>) {
                                 .is_ok_and(|v| !v.as_bool());
                     }
                     if kind == 0
-                        && (field.CurrentAutomationId().is_ok_and(|s| location_bar(&s.to_string()))
-                            || field.CurrentClassName().is_ok_and(|s| location_bar(&s.to_string()))
+                        && (field.CurrentAutomationId().is_ok_and(|s| crate::address_label(&s.to_string()))
+                            || field.CurrentClassName().is_ok_and(|s| crate::address_label(&s.to_string()))
                             || (field.CurrentControlType().is_ok_and(|role| {
                                 use windows::Win32::UI::Accessibility::{
                                     UIA_ComboBoxControlTypeId, UIA_EditControlTypeId,
                                 };
                                 role == UIA_EditControlTypeId || role == UIA_ComboBoxControlTypeId
-                            }) && field.CurrentName().is_ok_and(|s| location_bar(&s.to_string()))))
+                            }) && field.CurrentName().is_ok_and(|s| crate::address_label(&s.to_string()))))
                     {
                         kind = ADDRESS;
                     }
@@ -1927,7 +1933,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         // Losing the prediction here made the first stale position of the
         // next word look valid and reset that word on its second letter.
         if let Some((owner, pos)) = expected {
-            if field == Some(owner) && FIELD.load(Acquire) & 3 == 0 {
+            if field == Some(owner) && matches!(FIELD.load(Acquire) & 3, 0 | ADDRESS) {
                 EDIT_CARET.set(pos.checked_add(1).map(|p| (owner, p)));
             }
         }
@@ -1997,6 +2003,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     }
     let native;
     let mut caret = None;
+    let mut native_range = None;
     let mut cleared = selected_all == Some(stamp);
     {
         let mut cls = [0; 64];
@@ -2006,36 +2013,25 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             crate::tk_reset();
             return false;
         }
-        if native && kind == 0 && active != WINDOW.get() && (size != 4 || prefs.completion) {
-            // Track where a fresh word should end even in an editor
-            // with completion enabled. A selection is not a caret.
-            if let Some((start, end)) = typing_selection(active, info.hwndFocus, stamp, expected) {
-                if start == end {
-                    caret = Some(start);
-                    if moved(info.hwndFocus, expected, start, end) {
-                        crate::tk_reset();
-                    }
+        if native {
+            // A bar or completion setting changes how to deliver text, not
+            // whether the control can silently move its insertion point.
+            let field = info.hwndFocus;
+            if let Some((start, end)) = typing_selection(active, field, stamp, expected) {
+                let inline = (kind == ADDRESS || prefs.completion)
+                    && start != end
+                    && expected == Some((field, start));
+                if !inline && moved(field, expected, start, end) {
+                    crate::tk_reset();
                 }
-            } else if expected.is_some() {
+                if size == 4 && !prefs.completion && kind == 0 {
+                    cleared = start == 0 || (start == 1 && end == 1);
+                }
+                caret = Some(start);
+                native_range = Some((start, end));
+            } else if expected.is_some() || size == 4 {
                 crate::tk_reset();
                 return false;
-            }
-        }
-        if native && size == 4 {
-            let field = info.hwndFocus;
-            if !prefs.completion && kind != ADDRESS {
-                if let Some((start, end)) = typing_selection(active, field, stamp, expected) {
-                    // A real selection range is stronger evidence than Ctrl+A.
-                    cleared = start == 0 || (start == 1 && end == 1);
-                    if moved(field, expected, start, end) {
-                        // A selection or programmatic move invalidates the old word.
-                        crate::tk_reset();
-                    }
-                    caret = Some(start);
-                } else {
-                    crate::tk_reset();
-                    return false;
-                }
             }
         }
     }
@@ -2138,10 +2134,8 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         }
     }
     let typed = if !correcting
-        && native
+        && native_range.is_some()
         && prefs.enabled
-        && kind == 0
-        && !address
         && active != WINDOW.get()
         && IsWindowUnicode(info.hwndFocus) != 0
     {
@@ -2206,12 +2200,12 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     // A tone or shape change can race with an application completion.
     // Compare with what we typed, including the unchanged part of the word.
     if let Some((word, len)) =
-        typed.filter(|(_, len)| edit.erase > 0 && edit.erase == edit.count && edit.erase <= *len)
+        typed.filter(|(_, len)| edit.erase > 0 && edit.erase <= *len)
     {
         let field = info.hwndFocus;
         let mut check = || -> Option<()> {
             let (pos, end) = edit_selection(field)?;
-            if pos != end
+            if native_range != Some((pos, end))
                 || pos < len
                 || GetWindowLongW(field, GWL_STYLE) & (ES_READONLY | ES_PASSWORD | ES_NUMBER) != 0
             {
@@ -2223,6 +2217,11 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             let (source, context) = if pos <= CARET_BUFFER - 2 {
                 let source = NativeRead::Prefix { left: pos, rich };
                 (source, source.read(field, stamp, until)?)
+            } else if pos != end {
+                let context = request_context(
+                    field, stamp, true, Anchor::BeforeCompletion, until.min(work_until(5)),
+                )?;
+                (NativeRead::Automation, context)
             } else {
                 let line = NativeRead::Line(pos);
                 let direct = if !rich && GetWindowLongW(field, GWL_STYLE) & ES_MULTILINE != 0 {
@@ -2236,7 +2235,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
                     // No unbounded WM_GETTEXT for a late caret. Keep the
                     // initial probe short on the ordinary typing path.
                     let probe = until.min(Instant::now() + Duration::from_millis(5));
-                    let Some(context) = request_context(field, stamp, true, 0, probe) else {
+                    let Some(context) = request_context(field, stamp, true, Anchor::Caret, probe) else {
                         // Do not send global Backspaces for an unreadable
                         // native field. Only address an uninterrupted word
                         // typed here, with the exact predicted caret and
@@ -2255,7 +2254,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
                             return None;
                         }
                         caret = Some(pos);
-                        confirm = Some((Evidence::Typing { length }, until));
+                        if edit.erase == edit.count {
+                            confirm = Some((Evidence::Typing { length }, until));
+                        }
                         return Some(());
                     };
                     if context.left != CARET_BUFFER - 2 {
@@ -2269,7 +2270,11 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
                 return None;
             }
             caret = Some(pos);
-            confirm = Some((Evidence::Snapshot(source, context), until));
+            // replace_native selects exactly as many units as it writes.
+            // Other edits and inline completions use the checked batch.
+            if pos == end && edit.erase == edit.count {
+                confirm = Some((Evidence::Snapshot(source, context), until));
+            }
             Some(())
         };
         if check().is_none() {
@@ -2317,6 +2322,18 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             }
             key.dwExtraInfo = TAG;
         }
+    }
+    // A completion or programmatic selection may arrive during batch
+    // preparation. Never apply a deletion to a different range.
+    if edit.erase > 0
+        && native
+        && (native_range.is_none()
+            || edit_selection(info.hwndFocus) != native_range
+            || GetWindowLongW(info.hwndFocus, GWL_STYLE) & (ES_PASSWORD | ES_READONLY | ES_NUMBER) != 0)
+    {
+        EDIT_CARET.set(None);
+        crate::tk_reset();
+        return enter;
     }
     let target = info.hwndFocus;
     if active != GetForegroundWindow()
