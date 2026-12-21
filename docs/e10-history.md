@@ -1,6 +1,6 @@
-# tKey · Lịch sử kiểm thử đến E10 R7
+# tKey · Lịch sử kiểm thử đến E10 R8
 
-[Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Bàn giao R5](e10-r5.md) · [Bàn giao R4](e10-r4.md) · [Hướng dẫn kiểm tra R3](e10-r3.md) · [TSF và InputMethodKit](native-input.md)
+[Bàn giao R8](e10-r8.md) · [Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Bàn giao R5](e10-r5.md) · [Bàn giao R4](e10-r4.md) · [Hướng dẫn kiểm tra R3](e10-r3.md) · [TSF và InputMethodKit](native-input.md)
 
 Tài liệu này tóm lược kết quả qua các vòng thử để tái kiểm tra trên Windows và macOS. Mỗi kết quả chỉ áp dụng cho bản, cách phát phím và môi trường ghi trong mục đó. R3 dựa trên mốc phát hành 0.3.8 (`c6a77bb`). Các bản thử sau mốc này vẫn có thể hiển thị 0.3.8. Nhận diện bản bằng commit và đường dẫn tiến trình.
 
@@ -57,3 +57,7 @@ Sau R5, PR #27 tăng hàng đợi từ một lên tám ký tự. PR #28 thay đ�
 ## E10 R7
 
 Sau [báo cáo Windows](e10-r6-windows-results.md) và [báo cáo macOS](e10-r6-macos-results.md), [R7](e10-r7.md) lấy 17c0328 làm đối chứng. Windows thay cửa sổ lấy mẫu cố định bằng theo dõi trong lúc hook im lặng và đọc lại khi con trỏ Edit lệch một đơn vị. macOS chuẩn bị ô trình duyệt, chờ con trỏ cập nhật, tách đường gửi dấu cho ô có gợi ý và tránh phát lại phím đang giữ. Cần đối chiếu ô đầu Firefox, Edge “Ga đi”, gõ chồng, độ trễ cực đại và chi phí xử lý toàn tiến trình trên máy thật.
+
+## E10 R8
+
+[Bàn giao R8](e10-r8.md) sử dụng [Windows R7](e10-r7-windows-results.md) và [macOS R7](e10-r7-macos-results.md) làm đối chứng. Windows nhận diện thanh địa chỉ qua UI Automation, giữ dự đoán con trỏ qua Space và kiểm tra sức khỏe bàn phím mỗi giây. macOS đọc đặc tính ô nhập, thử lại khi nhà cung cấp AX chưa sẵn sàng, không giữ phím của ô mới khi chưa ghi vào ô cũ. Thử danh sách gợi ý và tìm người sau @ trên cả ứng dụng quen thuộc và ứng dụng chưa có tên trong mã. Cần kiểm chứng trực tiếp trên hai máy.
