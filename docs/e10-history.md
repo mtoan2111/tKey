@@ -61,3 +61,7 @@ Sau [báo cáo Windows](e10-r6-windows-results.md) và [báo cáo macOS](e10-r6-
 ## E10 R8
 
 [Bàn giao R8](e10-r8.md) sử dụng [Windows R7](e10-r7-windows-results.md) và [macOS R7](e10-r7-macos-results.md) làm đối chứng. Windows nhận diện thanh địa chỉ qua UI Automation, giữ dự đoán con trỏ qua Space và kiểm tra sức khỏe bàn phím mỗi giây. macOS đọc đặc tính ô nhập, thử lại khi nhà cung cấp AX chưa sẵn sàng, không giữ phím của ô mới khi chưa ghi vào ô cũ. Thử danh sách gợi ý và tìm người sau @ trên cả ứng dụng quen thuộc và ứng dụng chưa có tên trong mã. Cần kiểm chứng trực tiếp trên hai máy.
+
+## E10 R9
+
+[Bàn giao R9](e10-r9.md) bổ sung đối chứng cho ba tình huống bị bỏ sót ở R8, gồm nhận nhầm ô địa chỉ, đổi ô khi biến đổi chữ và gợi ý mở lần đầu. Kiểm tra cả trường hợp chữ đổi nhưng vị trí con trỏ giữ nguyên. Mã đã qua thử trên Cloud. Cần kiểm tra ngắn trên máy gốc trước vòng thử diện rộng.
