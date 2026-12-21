@@ -46,7 +46,9 @@ const RESUME_SUSPEND: usize = 7;
 const RESUME_AUTOMATIC: usize = 18;
 pub(super) const WATCHDOG: usize = 803;
 pub(super) const RECOVER_EDIT: usize = 821;
-pub(super) const WATCHDOG_MS: u32 = 5000;
+// Poll the keyboard independently. Keep the five-second interval for
+// the combined last-input signal and game reconciliation.
+pub(super) const WATCHDOG_MS: u32 = crate::hookwatch::KEYBOARD_MS;
 thread_local! {
     // No text is retained while a field is unclassified. This token
     // permits a single bounded re-read on the very next key.
@@ -59,7 +61,7 @@ thread_local! {
     static REHOOK:Cell<bool>=const {Cell::new(false)};
     static PREVIOUS:Cell<HWND>=const {Cell::new(null_mut())};
     static SHORTCUT:Cell<bool>=const {Cell::new(false)};
-    static BROWSER:Cell<bool>=const {Cell::new(false)};
+    static WATCH_TICK: Cell<u8> = const { Cell::new(0) };
     static EXTRA_KEYS:Cell<u16>=const{Cell::new(0)};
     // Qt and browser editors do not implement EM_GETSEL. Remember only an
     // immediately preceding Ctrl+A in this focus generation, never field text.
@@ -140,19 +142,11 @@ pub(super) unsafe fn executable(hwnd: HWND) -> Option<String> {
     Some(name)
 }
 
-fn browser(name: &str) -> bool {
-    matches!(
-        name,
-        "chrome.exe"
-            | "msedge.exe"
-            | "firefox.exe"
-            | "brave.exe"
-            | "browser.exe"
-            | "opera.exe"
-            | "vivaldi.exe"
-            | "arc.exe"
-            | "zen.exe"
-    )
+// Match an address bar by its own accessibility metadata. A generic
+// "Address" or "URL" field in a form is not enough on its own.
+fn location_bar(label: &str) -> bool {
+    crate::address_label(label)
+        && !matches!(label.to_lowercase().as_str(), "address" | "url" | "địa chỉ")
 }
 
 // The taskbar and its overflow flyout, where the tray icon is reached from.
@@ -186,7 +180,6 @@ unsafe fn classify(hwnd: HWND) {
     }
     IN_PANEL.set(panel);
     let name = executable(hwnd).unwrap_or_default();
-    BROWSER.set(browser(&name));
     if !panel {
         let mode = PRESETS.with_borrow(|apps| match apps.get(&name) {
             Some(AppMode::Game(mode)) => *mode,
@@ -1130,15 +1123,14 @@ fn observe(rx: mpsc::Receiver<()>) {
                                 .is_ok_and(|v| !v.as_bool());
                     }
                     if kind == 0
-                        && executable(hwnd).is_some_and(|name| browser(&name))
-                        && [
-                            field.CurrentAutomationId(),
-                            field.CurrentClassName(),
-                            field.CurrentName(),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .any(|s| crate::address_label(&s.to_string()))
+                        && (field.CurrentAutomationId().is_ok_and(|s| location_bar(&s.to_string()))
+                            || field.CurrentClassName().is_ok_and(|s| location_bar(&s.to_string()))
+                            || (field.CurrentControlType().is_ok_and(|role| {
+                                use windows::Win32::UI::Accessibility::{
+                                    UIA_ComboBoxControlTypeId, UIA_EditControlTypeId,
+                                };
+                                role == UIA_EditControlTypeId || role == UIA_ComboBoxControlTypeId
+                            }) && field.CurrentName().is_ok_and(|s| location_bar(&s.to_string()))))
                     {
                         kind = ADDRESS;
                     }
@@ -1523,7 +1515,7 @@ pub(super) unsafe fn keyboard_activity() {
     }
 }
 
-pub(super) unsafe fn watchdog() {
+unsafe fn check_hooks() {
     // Input that neither hook saw for two intervals means Windows removed them.
     let mut last = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
@@ -1538,6 +1530,14 @@ pub(super) unsafe fn watchdog() {
         game::reconcile(|vk| down(u16::from(vk)));
     }
     configure_route(PREFS.get());
+}
+
+pub(super) unsafe fn watchdog() {
+    let tick = (WATCH_TICK.get() + 1) % crate::hookwatch::SYSTEM_TICKS;
+    WATCH_TICK.set(tick);
+    if tick == 0 {
+        check_hooks();
+    }
     // Mouse activity can keep the combined heartbeat alive indefinitely.
     let seen = KEY_EVENTS.take();
     let raw = RAW_KEYS.take();
@@ -1824,7 +1824,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         if let Some(field) = field.filter(|_| {
             active != WINDOW.get()
                 && stamp & 3 == 0
-                && !BROWSER.get()
+                && !SHORTCUT.get()
                 && matches!(vk, VK_A | VK_E | VK_I | VK_O | VK_U | VK_Y)
                 && !ctrl
                 && !alt
@@ -1889,9 +1889,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             }
         }
         crate::tk_reset();
-        SHORTCUT.set(
-            BROWSER.get() && ((ctrl && matches!(vk, VK_L | VK_T | VK_E)) || (alt && vk == VK_D)),
-        );
+        // A shortcut can invalidate a TSF handoff but never proves that
+        // the next control is a URL bar (Ctrl+L also aligns text).
+        SHORTCUT.set((ctrl && matches!(vk, VK_L | VK_T | VK_E)) || (alt && vk == VK_D));
         return false;
     }
     let enter = vk == VK_RETURN
@@ -1923,6 +1923,14 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         crate::tk_suppress_expansion();
     }
     if vk == VK_SPACE && crate::tk_plain_space() {
+        // Space ends a word, not the sequence of physical caret advances.
+        // Losing the prediction here made the first stale position of the
+        // next word look valid and reset that word on its second letter.
+        if let Some((owner, pos)) = expected {
+            if field == Some(owner) && FIELD.load(Acquire) & 3 == 0 {
+                EDIT_CARET.set(pos.checked_add(1).map(|p| (owner, p)));
+            }
+        }
         return false;
     }
     // A mouse-down can precede the focus change. A new control must never
@@ -2056,7 +2064,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         crate::tk_reset();
         return false;
     }
-    let address = BROWSER.get() && (SHORTCUT.get() || kind == ADDRESS);
+    let address = kind == ADDRESS;
     if special && address {
         crate::tk_reset();
         return false;
