@@ -41,8 +41,11 @@ impl Heartbeat {
 /// Raw keyboard messages in one sample needed before it says anything: a key
 /// press and its release.
 const MIN_RAW: u32 = 2;
-/// Samples with no typing in a row after which an old suspicion is forgotten.
-const QUIET: u8 = 6;
+/// Keep the old 30-second expiry even when checking keyboard health
+/// more often than the combined mouse and keyboard heartbeat.
+pub const KEYBOARD_MS: u32 = 1_000;
+pub const SYSTEM_TICKS: u8 = (5_000 / KEYBOARD_MS) as u8;
+const QUIET: u8 = (30_000 / KEYBOARD_MS) as u8;
 
 /// Notices that the keyboard hook is gone while the mouse hook still works.
 ///

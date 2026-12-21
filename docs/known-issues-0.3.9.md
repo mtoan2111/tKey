@@ -1,12 +1,14 @@
 # tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
 
-[Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả macOS R7](e10-r7-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Kết quả Windows R7](e10-r7-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+[Bàn giao R8](e10-r8.md) · [Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả macOS R7](e10-r7-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Kết quả Windows R7](e10-r7-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
 
-## Trạng thái sau R7
+## Trạng thái sau R8 trên Cloud
 
-[R7](e10-r7.md) đã xử lý các trường hợp mô phỏng về tiêu điểm và vị trí con trỏ chậm, vùng chọn gợi ý tạm thời, phím giữ chồng và mất tín hiệu hook riêng trên Windows. Mục 1, 3, 5, 6 và 7 vẫn cần tái hiện trên thiết bị; R7 trên macOS cải thiện mục 5, chưa đổi mục 1 và 7, và thêm mục 8 đến 10. Mục 4 còn thiếu phép thử game thật. Mục 2 là quy ước đã xác nhận của lõi. Chưa xác định nguyên nhân mọi ca mất dấu và chưa có kết quả R7 trên hai hệ điều hành.
+Đã có báo cáo [Windows R7](e10-r7-windows-results.md) và [macOS R7](e10-r7-macos-results.md). Mã [R8](e10-r8.md) xử lý tiêu điểm, vùng chọn, gợi ý và thời gian chờ theo từng loại ô. Các mục 1, 3–13 cần đối chiếu trên máy thật. Mục 2 là quy ước của lõi. R8 chưa phát hành.
+
+Khi đọc báo cáo Mac, dùng 60/80 mẫu đầu Firefox, đối chiếu lại số 16/20 phiên thành công vì các mẫu và phiên chưa khớp. Giữ ca mất x ở hai ô giống nhau ở trạng thái mở. Tách số lỗi RapidInput theo từng nhịp, kể cả lượt 8/24. Số phiên Chrome lỗi cả ba lần gõ tăng từ 5/20 lên 8/20, chưa đủ dữ liệu kết luận về hồi quy.
 
 ## Đối chiếu trên mã nguồn R6
 
@@ -93,6 +95,12 @@ Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử b�
 
 - **Hiện tượng.** Trong Notepad, `học` ra `hocj` và `Vieetj Nam` ra chữ thô trong phần lớn lượt khi phím cách nhau 0 ms; `dowwwwwwww` ra `dowưwưwưw`. Từ 3 ms trở lên đạt.
 - **Phạm vi.** Cả ba bản, không phải hồi quy. Tốc độ này người thật không đạt.
+
+### 14. Mất dấu khi tìm người sau @ trong ứng dụng Teams trên macOS
+
+- Người dùng gặp lỗi khi đang gõ tên trước khi chọn người. Cùng thao tác trên Zalo vẫn gõ được. Chưa xác định bản tKey đã dùng.
+- Lõi giữ đúng kết quả so với trường hợp không có tiền tố ở 240/240 phép so sánh. Mô hình R8 xử lý được tiêu điểm mất thoáng qua, vùng chọn tự thu và con trỏ chậm. Nếu chỉ thấy dòng gợi ý và không xác nhận được ô soạn, tKey giữ phím gốc.
+- [Kiểm tra trên từng loại ô](e10-r8.md) trước khi kết luận. Phân biệt tên hiển thị trong ô, kết quả lọc và việc ứng dụng tự thay đổi nội dung sau khi nhận phím.
 
 ## Không phải lỗi (đã giải thích)
 
