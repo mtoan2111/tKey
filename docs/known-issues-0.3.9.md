@@ -1,12 +1,12 @@
 # tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
 
-[Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+[Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả macOS R7](e10-r7-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
 
 ## Trạng thái sau R7
 
-[R7](e10-r7.md) đã xử lý các trường hợp mô phỏng về tiêu điểm và vị trí con trỏ chậm, vùng chọn gợi ý tạm thời, phím giữ chồng và mất tín hiệu hook riêng trên Windows. Mục 1, 3, 5, 6 và 7 vẫn cần tái hiện trên thiết bị. Mục 4 còn thiếu phép thử game thật. Mục 2 là quy ước đã xác nhận của lõi. Chưa xác định nguyên nhân mọi ca mất dấu và chưa có kết quả R7 trên hai hệ điều hành.
+[R7](e10-r7.md) đã xử lý các trường hợp mô phỏng về tiêu điểm và vị trí con trỏ chậm, vùng chọn gợi ý tạm thời, phím giữ chồng và mất tín hiệu hook riêng trên Windows. Mục 1, 3, 5, 6 và 7 vẫn cần tái hiện trên thiết bị; R7 trên macOS cải thiện mục 5, chưa đổi mục 1 và 7, và thêm mục 8 đến 10. Mục 4 còn thiếu phép thử game thật. Mục 2 là quy ước đã xác nhận của lõi. Chưa xác định nguyên nhân mọi ca mất dấu và chưa có kết quả R7 trên hai hệ điều hành.
 
 ## Đối chiếu trên mã nguồn R6
 
@@ -23,6 +23,7 @@ Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử b�
 - **Dấu vết đã thu.** Với Edge, đường sửa chữ là gửi phím (không dùng Trợ năng): bộ gõ trả kết quả đúng, `stillFocused` đạt, rồi gửi chuỗi xoá và chèn, nhưng chữ hiện ra vẫn là phím gốc.
 - **Nguyên nhân.** Chưa xác định. Chưa đối chiếu với cách trang xử lý sự kiện phím và thay đổi giá trị của ô.
 - **Cách tái hiện.** Mở trang, nhấp vào ô, gõ `haf noi` bằng bàn phím vật lý.
+- **R7 trên macOS (f44cd6f), chưa fix, chưa kiểm được.** Trang thật chưa có. Với trang cục bộ có ô `AXTextField` và ô `AXComboBox` (`AXAutocompleteValue=list`, `AXHasPopup=1`), `haf`, `haf noi`, `haf nooij` đạt 10/10 ở cả Edge và Chrome, nên mô phỏng không tái hiện được lỗi. Với DevTools mở, phím rơi vào DevTools nên phép thử không đánh giá được. Chưa đo vai trò AX, nhánh xử lý, vùng chọn ở mốc 50/250 ms trên trang thật. Xem [kết quả macOS R7](e10-r7-macos-results.md).
 
 ### 2. Đã làm rõ ở R6 · Gõ `baos`, Space, Backspace rồi `s` ra `báo`, không phải `baos`
 
@@ -47,16 +48,36 @@ Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử b�
 - **Bản đã thử.** 7be9965 và 4001ecc, cùng kết quả, nên **không phải hồi quy** của R6. Chrome không bị.
 - **Phạm vi.** Phím giả từ hệ điều hành, hồ sơ Firefox tạm do driver dựng. Chưa thử bằng tay.
 - **Nguyên nhân.** Chưa xác định. Có thể tKey phản ứng chậm lúc tiếp xúc đầu với Firefox, hoặc do hồ sơ tạm.
+- **R7 trên macOS (f44cd6f), cải thiện nhưng chưa hết.** Ô đầu mở mới từ 0/80 lên 60/80. Trong 20 lần mở, 4 lần vẫn lỗi cả ô đầu lẫn lần lặp lại ô đầu rồi tự hết khi sang ô khác. Cả bốn ca đầu đều 15/20. Kiểu lỗi vẫn là chữ thô, không mất ký tự. Chưa biết vì sao 4 lần đó lỗi.
 
 ### 6. Chrome và Firefox: thỉnh thoảng mất dấu ở từ đầu câu
 
 - **Hiện tượng.** Câu dài gõ vào ô trống, từ đầu giữ chữ thô (`cacs`), phần còn lại đúng.
 - **Phạm vi.** Cả hai bản, xuất hiện ngẫu nhiên. Cùng kiểu với ô "Ga đi" ở mục 1. **Nguyên nhân** chưa xác định.
+- **R7 trên macOS.** Trong phép thử có xoá ô bằng phím, ca này không còn gặp ở Chrome đã chạy sẵn (40/40) và Edge (10/10). Ở bản dựng R6 chưa xoá ô bằng phím, một số lần mất dấu ở từ đầu là do phép thử, nên chưa tách được lỗi thật. Chưa kết luận hết.
 
 ### 7. Gõ cực nhanh (≤ 5 ms giữa hai phím) hỏng ở mọi trình duyệt
 
 - **Hiện tượng.** Khoảng 200 phím mỗi giây trở lên cho `úser`, `ăss`, `dowưwwwww`. Ở 2 ms hỏng ở cả sáu loại ô của `RapidInput`. Ở 12 ms đạt mọi ca.
 - **Phạm vi.** Cả hai bản. Tốc độ này người thật không đạt, chưa rõ giới hạn thật. Xem [kết quả R6 trên macOS](e10-r6-macos-results.md).
+- **R7 trên macOS.** Không đổi. `RapidInput` 4 lượt: 6, 6, 6, 8 ca hỏng trên 24 (R6: 7, 8, 8), đều ở nhịp 2 ms và 0 đến 2 ca ở 5 ms. Phép thử Chrome: `vaxng`, `vax123456789`, `usser` ở 12 ms chỉ đạt 3 đến 5/5, ở 5 ms đạt 0 đến 1/5, ở 2 ms đạt 0/5. Ca ra chữ thô hoặc bị cắt (`va`, `us`, `ú`), không thấy nhân đôi.
+
+### 8. Chrome mở mới: có phiên không bao giờ đổi dấu (phát hiện ở R7)
+
+- **Hiện tượng.** Khoảng một phần ba số phiên Chrome 159 mở mới (hồ sơ tạm) giữ chữ thô ở mọi ô cho đến khi thoát Chrome: `vaxng` vẫn là `vaxng`. Chờ 6 giây, đổi ô, mở tab mới đều không cứu được. CPU của tKey bình thường (0,4%).
+- **Số đo.** 20 phiên mỗi bản, phím giả cách 40 ms. Lỗi cả ba lần gõ (ô đầu, lặp lại, ô thứ hai): R6 5/20, R7 8/20. Lỗi riêng lần đầu rồi tự hết: R6 8/20, R7 1/20. Ô đầu đạt: R6 7/20, R7 11/20. Chrome đã chạy sẵn: 40/40.
+- **Phạm vi.** Có ở **cả R6 và R7**, nên **không phải hồi quy**. Cỡ mẫu nhỏ, chưa phân biệt được R7 tốt hay xấu hơn R6 ở tỉ lệ lỗi cả phiên. Bộ 10 phiên đầu cho số khác (R6 37/40, R7 27/40) và đã loại khỏi kết luận.
+- **Quan sát.** Trong phiên đang lỗi, sau khi một tiến trình khác đọc `AXFocusedUIElement` của Chrome thì lần gõ sau đạt. **Giả thuyết chưa chứng minh:** cây trợ năng của Chrome chưa bật ở lần liên hệ đầu, lần dò ngắn (50 ms) của tKey không đủ để đánh thức nó và phiên giữ nguyên trạng thái đó.
+- **Chưa làm.** Chưa đọc cờ AX của Chrome ngay lúc phiên đang lỗi, chưa thử với hồ sơ thường của người dùng, chưa thử gõ tay. Chưa có bản sửa.
+
+### 9. Hai ô cùng nội dung: ký tự `x` bị mất
+
+- **Hiện tượng.** Ô 1 có `va`, JS đặt tiêu điểm sang ô 2 cũng có sẵn `va`, gõ `x`: ô 2 vẫn `va`, ký tự `x` mất (0/5).
+- **Phạm vi.** Cả R6 và R7, như nhau. Có thể do phép thử (JS đặt giá trị và tiêu điểm nên bộ đệm từ của tKey còn từ cũ). Chưa phân tích, chưa chứng minh là lỗi của người dùng thật.
+
+### 10. RAM của tKey R7 cao hơn R6
+
+- RSS tối đa 65 MB so với 40 MB ở R6 trong cùng phép đo 150 mẫu. Footprint gần bằng nhau (30 MB so với 31 MB). Chưa phân tích nguyên nhân, chưa biết có ảnh hưởng người dùng không.
 
 ## Không phải lỗi (đã giải thích)
 
@@ -82,4 +103,5 @@ Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `Ran
 - **Bảng mã và kiểu gõ:** TCVN3, VNI Windows, VIQR khi gõ thật.
 - **Các gói Windows** (x64, x86, arm64) được dựng chéo bằng Zig trên Mac và chưa chạy trên Windows thật trong lần này. Bản dựng bằng MSVC từ `main` đã thử trên Windows 10 thật, xem [kết quả Windows R6](e10-r6-windows-results.md); gói x86 và arm64 vẫn chưa chạy.
 - **Cơ chế tự nhận ra ứng dụng không nhận ghi Trợ năng** chỉ thử bằng ChatGPT. Kiểu lỗi thứ hai (ghi chữ không đổi) chỉ có kiểm thử cho điều kiện, chưa thử trên ứng dụng thật. Chưa thử Claude, Zalo, Teams hay ứng dụng Electron nào khác.
+- **R7 trên macOS:** Telegram, ChatGPT, Game Enter, Game T, Game Auto; thanh địa chỉ và hồ sơ trình duyệt thường; thời gian callback, thời gian chờ AX và số lần hết hạn trong tKey (bản dựng không xuất số này); `baos`, Space, Backspace, `s` riêng; nhấp chuột dời con trỏ; gõ tay thật. Xem [kết quả macOS R7](e10-r7-macos-results.md).
 - **`dowwwwwwww` trong ô tìm kiếm Google của Chromium** trên bản phát hành: chưa có xác nhận bằng tay trong phiên này.
