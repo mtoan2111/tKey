@@ -1,8 +1,12 @@
 # tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
 
-[Bàn giao R8](e10-r8.md) · [Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả macOS R7](e10-r7-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Kết quả Windows R7](e10-r7-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+[Bàn giao R9](e10-r9.md) · [Bàn giao R8](e10-r8.md) · [Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả macOS R7](e10-r7-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Kết quả Windows R7](e10-r7-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
+
+## Trạng thái sau R9 trên Cloud
+
+Ba ca tái hiện trong [lượt tự rà soát R9](e10-r9.md) đã đạt dưới Wine và mô hình Swift. Chưa xác nhận hết lỗi ở Teams trên macOS. Ứng dụng tự thay chữ trong lệnh ghi AX vẫn có thể cho `viã`. Cần đối chiếu thêm thời gian xử lý trên máy thật khi kiểm tra lại vùng chọn.
 
 ## Trạng thái sau R8 trên Cloud
 
