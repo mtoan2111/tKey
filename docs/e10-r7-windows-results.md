@@ -8,6 +8,26 @@ Kiểm thử `main` [11f8eeb](https://github.com/mtoan2111/tKey/commit/11f8eeb) 
 
 **Cách gửi phím.** `SendInput` với mã phím ảo, đi qua hook như phím thật. Chuỗi Unicode bị tKey bỏ qua nên không dùng. Với Game Mode, phím giả bị bỏ qua theo thiết kế, nên chỉ phím vật lý mới thử được.
 
+## Hiện trạng (tóm tắt)
+
+**Đã xác nhận trên Windows thật:**
+
+- R7 gắn lại hook bàn phím khi hook chuột còn chạy ở 4/4 mốc nhấn, đều sau khoảng 15 giây; bản 7be9965 chỉ 1/4. Không báo nhầm ở ba đối chứng. Hook bị gỡ bằng bản thử riêng, chưa phải Windows tự tháo.
+- Chi phí CPU mỗi phím của R7 ngang 4001ecc; bộ nhớ không tăng khi gõ; kiểm thử tự động, bench và `live_release` đạt.
+- Gõ vào Notepad ở 3, 10 và 40 ms đạt các ca chuẩn (`vaxng`, `vax123456789`, `chào bạn việt`, `đường`...), không hồi quy so với R6 và 4001ecc.
+- Với ô Edit báo con trỏ cũ, R7 sửa được `dduwowngf` và `awsd`, BS, `s` mà R6 và 4001ecc hỏng.
+
+**Còn lỗi hoặc hạn chế (chi tiết ở mục 7, và mục 11 đến 13 của [lỗi đã biết](known-issues-0.3.9.md)):**
+
+- Sau khi mất hook bàn phím, chữ có dấu ra thô tối đa khoảng 15 giây và không được phát lại.
+- Ô Edit chậm từ 50 ms trả chữ thô ở cả ba bản; câu dài khi con trỏ báo cũ mỗi phím vẫn hỏng ở các từ sau.
+- Gõ dồn 0 ms rơi về chữ thô; `dowwwwwwww` ra `dowưwưwưw` ở 0 ms. Có từ trước R6.
+- Độ trễ p50 cao hơn khoảng 0,4 ms trong một lượt đo, chưa lặp lại.
+
+**Chưa kiểm tra, không được tính là đạt (mục 8):** Game Mode với phím vật lý ở R7, Telegram, Chrome, Edge, Firefox, ô địa chỉ và ô "Ga đi" trên Windows, Windows tự tháo hook thật, khóa máy và nghỉ rồi thức dậy, DPI trên 100%, AnyDesk, gói x86 và arm64.
+
+**Kết luận.** Không thấy hồi quy so với R6 và 4001ecc ở các ca đã thử. Chưa đủ cơ sở để nói đã hết lỗi trên Windows: các mục chưa kiểm tra ở trên cần người thử bằng phím vật lý trong game và trình duyệt.
+
 ## 1. Dựng và kiểm thử tự động (đạt)
 
 | Bước | Kết quả |
