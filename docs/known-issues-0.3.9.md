@@ -1,6 +1,6 @@
 # tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
 
-[Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả macOS R7](e10-r7-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
+[Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả macOS R7](e10-r7-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Kết quả Windows R7](e10-r7-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
 
@@ -78,6 +78,21 @@ Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử b�
 ### 10. RAM của tKey R7 cao hơn R6
 
 - RSS tối đa 65 MB so với 40 MB ở R6 trong cùng phép đo 150 mẫu. Footprint gần bằng nhau (30 MB so với 31 MB). Chưa phân tích nguyên nhân, chưa biết có ảnh hưởng người dùng không.
+
+### 11. Windows: mất riêng hook bàn phím chỉ được gắn lại sau khoảng 15 giây (R7)
+
+- **Hiện tượng.** Khi hook bàn phím biến mất mà hook chuột còn chạy, chữ có dấu ra thô cho đến nhịp watchdog thứ ba (khoảng 15 giây); các phím đã lọt không được phát lại.
+- **Bản đã thử.** R7 gắn lại 4/4 mốc nhấn (+100, +470, +1.300, +4.970 ms), còn 7be9965 chỉ gắn lại ở mốc +100. Hook bị gỡ bằng bản thử riêng chứ Windows chưa tự tháo, nên chưa thử trường hợp thật. Xem [kết quả Windows R7](e10-r7-windows-results.md).
+
+### 12. Windows: ô Edit chậm từ 50 ms trả chữ thô; câu dài khi con trỏ báo cũ (R7)
+
+- **Hiện tượng.** Ô `EDIT` thật mà luồng giao diện bị chặn 50, 200 hoặc 2.000 ms mỗi ký tự cho chữ thô ở cả R7, 7be9965 và 4001ecc (đường lùi an toàn, không sửa nhầm). Khi ô báo con trỏ cũ mỗi phím, R7 sửa được `dduwowngf` và `awsd`, BS, `s`, nhưng câu dài vẫn hỏng ở các từ sau (cả ba bản).
+- **Phạm vi.** Ô giả chặn toàn bộ luồng, khác ô chậm thật; hàng đợi phím hoãn của R6 chưa thử trên ô chậm thật.
+
+### 13. Windows: gõ dồn 0 ms rơi về chữ thô (R6, R7, 4001ecc)
+
+- **Hiện tượng.** Trong Notepad, `học` ra `hocj` và `Vieetj Nam` ra chữ thô trong phần lớn lượt khi phím cách nhau 0 ms; `dowwwwwwww` ra `dowưwưwưw`. Từ 3 ms trở lên đạt.
+- **Phạm vi.** Cả ba bản, không phải hồi quy. Tốc độ này người thật không đạt.
 
 ## Không phải lỗi (đã giải thích)
 

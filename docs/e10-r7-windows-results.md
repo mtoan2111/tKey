@@ -72,9 +72,8 @@ Kết luận: với con trỏ cũ, R7 sửa được `dduwowngf` và `awsd`+BS+`
 |---|---|---|---|
 | nghìn chu kỳ CPU mỗi phím (trung vị) | 1372 | 1401 | **1361** |
 | ms CPU mỗi phím (khoảng) | 0,22–0,30 | 0,24–0,40 | 0,19–0,38 |
-| vùng làm việc | 33,7 MB | | |
 
-R7 ngang 4001ecc ở chi phí mỗi phím. Bộ nhớ không tăng khi gõ (33,7 đến 33,8 MB, riêng 13,3 MB, 302 handle không đổi).
+R7 ngang 4001ecc ở chi phí mỗi phím. Vùng làm việc 33,7 MB. Bộ nhớ không tăng khi gõ (33,7 đến 33,8 MB, riêng 13,3 MB, 302 handle không đổi).
 
 CPU khi rảnh (60 giây, tổng chu kỳ tiến trình): 4001ecc 26,6 triệu, 7be9965 7,1 triệu, R7 2,2 triệu, tức dưới 0,015% một nhân ở cả ba. Phần lớn số của 4001ecc có thể đến từ lúc khởi động trong 5 giây đầu, nên chưa kết luận R7 rẻ hơn.
 
