@@ -152,6 +152,9 @@ thread_local! {
     // Listed applications and the mode each was given; None follows tKey.
     static PRESETS:RefCell<BTreeMap<String,AppMode>>=const{RefCell::new(BTreeMap::new())};
     static PRESETS_READ_FAILED:Cell<bool>=const{Cell::new(false)};
+    // Applications without a mode that tKey has seen switch their input
+    // method off and on, as a game does around its chat box.
+    static DETECTED:RefCell<std::collections::BTreeSet<String>>=const{RefCell::new(std::collections::BTreeSet::new())};
     // tKey's own window is in front.
     static IN_PANEL:Cell<bool>=const{Cell::new(false)};
     static WINDOW:Cell<HWND>=const{Cell::new(null_mut())};
@@ -363,6 +366,31 @@ impl AppMode {
             _ => Self::Follow,
         }
     }
+}
+/// Whether tKey has seen this application switch its input method like a game.
+fn detected(name: &str) -> bool {
+    DETECTED.with_borrow(|names| names.contains(name))
+}
+/// Keep the name for later runs. It is not shown in the list of applications:
+/// a mode chosen there for the same name takes its place.
+unsafe fn remember_game(name: &str) {
+    const LIMIT: usize = 128;
+    let added = DETECTED.with_borrow_mut(|names| {
+        names.len() < LIMIT && !name.contains('\n') && names.insert(name.to_owned())
+    });
+    if added {
+        let all = DETECTED.with_borrow(|names| names.iter().cloned().collect::<Vec<_>>().join("\n"));
+        write_string(KEY, w!("DetectedGames"), &all);
+    }
+}
+unsafe fn load_detected() {
+    DETECTED.replace(
+        read_string(KEY, w!("DetectedGames"))
+            .lines()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    );
 }
 fn preset(name: &str) -> Option<bool> {
     PRESETS.with_borrow(|apps| apps.get(name).copied().and_then(AppMode::language))
@@ -1466,6 +1494,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         }
         TOGGLE => action(MODE),
         gamechat::OPEN | gamechat::CLOSED => input::game_sync(wp as u32, lp as HWND, msg == gamechat::OPEN),
+        gamechat::QUIET => input::game_quiet(wp as u32, lp as HWND),
+        gamechat::SWITCHES_ON | gamechat::SWITCHES_OFF => {
+            input::game_learned(wp as u32, lp as HWND, msg == gamechat::SWITCHES_ON)
+        }
         UPDATE_TRAY => {
             if wp == 1 && PREFS.get().sound {
                 play(PREFS.get().enabled)
@@ -1649,6 +1681,7 @@ unsafe fn setup(mut p: Prefs) {
     refresh_pairs();
     let default = DEFAULT_MODE.get();
     load_presets();
+    load_detected();
     if default != DEFAULT_MODE.get() {
         p.enabled = DEFAULT_MODE.get();
     }

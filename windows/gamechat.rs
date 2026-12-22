@@ -10,6 +10,14 @@
 //! tKey has seen this input-method mode agree with its own belief both ways
 //! (nonzero when it believed chat was open, zero when closed) for that game.
 //!
+//! The same read finds games that nobody declared. An ordinary application
+//! keeps its input method on the whole time. An application seen with it off
+//! and later on, in the same focused window, switches it with its text box:
+//! tKey remembers that name and from then on follows what it reports. A window
+//! that only ever reads off, such as a remote-desktop viewer, is never taken
+//! for a game. A few well-known games are listed so that they are right from
+//! their first key, before tKey has seen them switch.
+//!
 //! The read happens on a worker thread and never in the keyboard hook. The
 //! answer comes back as a posted message, which carries the number of the game
 //! event it belongs to so that a late answer cannot undo a newer key.
@@ -25,6 +33,41 @@ use windows_sys::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
 
 pub const OPEN: u32 = WM_APP + 6;
 pub const CLOSED: u32 = WM_APP + 7;
+/// An application without a mode has its input method off: keep watching it.
+pub const QUIET: u32 = WM_APP + 8;
+/// It has now been seen both off and on. The message says which it is now.
+pub const SWITCHES_ON: u32 = WM_APP + 9;
+pub const SWITCHES_OFF: u32 = WM_APP + 10;
+
+/// Games right from their first key. A name tKey could not try in the real
+/// game only follows what that game reports, so a wrong guess about its chat
+/// key can never type into the game.
+const KNOWN: [(&str, u8); 6] = [
+    ("league of legends.exe", crate::game::ENTER),
+    ("cs2.exe", crate::game::FOLLOW),
+    ("csgo.exe", crate::game::FOLLOW),
+    ("dota2.exe", crate::game::FOLLOW),
+    ("tslgame.exe", crate::game::FOLLOW),
+    ("valorant-win64-shipping.exe", crate::game::FOLLOW),
+];
+
+/// The game mode of an executable the user has set no mode for, or zero.
+pub fn known(name: &str) -> u8 {
+    KNOWN
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map_or(0, |&(_, mode)| mode)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Purpose {
+    /// Compare with tKey's belief, and correct it once the game is trusted.
+    Compare,
+    /// The game is known to report its chat: correct the belief at once.
+    Follow,
+    /// An application without a mode: find out whether it switches.
+    Learn,
+}
 
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
@@ -50,12 +93,21 @@ pub struct Request {
     pub believed: bool,
     pub exe: String,
     pub due: Instant,
+    pub purpose: Purpose,
 }
 
 static TX: OnceLock<Option<mpsc::SyncSender<Request>>> = OnceLock::new();
 
 /// Ask for a comparison `after` from now. `believed` is what tKey thinks.
-pub fn check(seq: u32, game: HWND, panel: HWND, believed: bool, exe: &str, after: Duration) {
+pub fn check(
+    seq: u32,
+    game: HWND,
+    panel: HWND,
+    believed: bool,
+    exe: &str,
+    after: Duration,
+    purpose: Purpose,
+) {
     let tx = TX.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel::<Request>(64);
         std::thread::Builder::new()
@@ -72,6 +124,7 @@ pub fn check(seq: u32, game: HWND, panel: HWND, believed: bool, exe: &str, after
             believed,
             exe: exe.to_owned(),
             due: Instant::now() + after,
+            purpose,
         });
     }
 }
@@ -95,6 +148,41 @@ unsafe fn mode(window: HWND) -> Option<usize> {
     (sent != 0).then_some(answer)
 }
 
+/// The window of that thread that has the keyboard focus.
+unsafe fn focus(window: HWND) -> usize {
+    let mut info: GUITHREADINFO = zeroed();
+    info.cbSize = size_of::<GUITHREADINFO>() as u32;
+    let thread = GetWindowThreadProcessId(window, null_mut());
+    if thread == 0 || GetGUIThreadInfo(thread, &mut info) == 0 {
+        return 0;
+    }
+    info.hwndFocus as usize
+}
+
+/// What has been read for one application that has no mode. Both states must
+/// come from the same focused window: a viewer whose own dialogs take text
+/// does not switch the window that shows the other computer. Off must be read
+/// twice: one such read can be a window that is still starting.
+#[derive(Default)]
+pub struct Watch {
+    focus: usize,
+    on: bool,
+    off: u8,
+}
+
+impl Watch {
+    pub fn see(&mut self, focus: usize, on: bool) {
+        if focus != self.focus {
+            *self = Self { focus, on: false, off: 0 };
+        }
+        self.on |= on;
+        self.off = self.off.saturating_add(u8::from(!on));
+    }
+    pub fn switches(&self) -> bool {
+        self.focus != 0 && self.on && self.off >= 2
+    }
+}
+
 /// What has been seen for one game: the mode was nonzero while chat was
 /// believed open, and zero while it was believed closed.
 #[derive(Default)]
@@ -116,6 +204,7 @@ impl Trust {
 fn work(rx: mpsc::Receiver<Request>) {
     let mut pending: Vec<Request> = Vec::new();
     let mut seen: Vec<(String, Trust)> = Vec::new();
+    let mut watched: Vec<(String, Watch)> = Vec::new();
     loop {
         let next = pending.iter().map(|r| r.due).min();
         let got = match next {
@@ -149,6 +238,35 @@ fn work(rx: mpsc::Receiver<Request>) {
         if !unsafe { current(request.seq, window) } {
             continue;
         }
+        if request.purpose == Purpose::Learn {
+            let at = unsafe { focus(window) };
+            if !unsafe { current(request.seq, window) } {
+                continue;
+            }
+            let index = match watched.iter().position(|(name, _)| *name == request.exe) {
+                Some(index) => index,
+                None => {
+                    // Bounded: a name seen long ago is simply learned again.
+                    if watched.len() >= 64 {
+                        watched.remove(0);
+                    }
+                    watched.push((request.exe.clone(), Watch::default()));
+                    watched.len() - 1
+                }
+            };
+            watched[index].1.see(at, on);
+            let message = match (watched[index].1.switches(), on) {
+                (true, true) => SWITCHES_ON,
+                (true, false) => SWITCHES_OFF,
+                (false, false) => QUIET,
+                // On and never off: an ordinary application.
+                (false, true) => continue,
+            };
+            unsafe {
+                PostMessageW(request.panel as HWND, message, request.seq as usize, window as isize);
+            }
+            continue;
+        }
         let index = match seen.iter().position(|(name, _)| *name == request.exe) {
             Some(index) => index,
             None => {
@@ -157,15 +275,22 @@ fn work(rx: mpsc::Receiver<Request>) {
             }
         };
         seen[index].1.learn(request.believed, on);
-        if seen[index].1.trusted() && on != request.believed {
-            // A game that is slow to switch would otherwise look like a
-            // disagreement. Correct only when a second look says the same.
-            std::thread::sleep(Duration::from_millis(60));
-            if !unsafe { current(request.seq, window) } {
-                continue;
+        let trusted = request.purpose == Purpose::Follow || seen[index].1.trusted();
+        if trusted && on != request.believed {
+            if request.purpose == Purpose::Compare {
+                // A game that is slow to switch would otherwise look like a
+                // disagreement with the key just pressed. Correct only when a
+                // second look says the same. A followed game has no key to
+                // disagree with: a late read only leaves the belief as it was.
+                std::thread::sleep(Duration::from_millis(60));
+                if !unsafe { current(request.seq, window) } {
+                    continue;
+                }
+                if unsafe { mode(window) }.map(|m| m != 0) != Some(on) {
+                    continue;
+                }
             }
-            let again = unsafe { mode(window) }.map(|m| m != 0);
-            if again == Some(on) && unsafe { current(request.seq, window) } {
+            if unsafe { current(request.seq, window) } {
                 unsafe {
                     let message = if on { OPEN } else { CLOSED };
                     PostMessageW(
@@ -178,10 +303,8 @@ fn work(rx: mpsc::Receiver<Request>) {
             }
         }
         super::gamelog::note(format!(
-            "ime check seq={} believed={} ime_on={on} trusted={}",
-            request.seq,
-            request.believed,
-            seen[index].1.trusted()
+            "ime check seq={} believed={} ime_on={on} trusted={trusted}",
+            request.seq, request.believed
         ));
     }
 }
@@ -198,6 +321,57 @@ mod tests {
         assert!(!trust.trusted());
         trust.learn(false, false);
         assert!(trust.trusted());
+    }
+
+    #[test]
+    fn an_application_that_switches_its_input_method_is_a_game() {
+        let mut game = Watch::default();
+        game.see(7, false);
+        game.see(7, false);
+        assert!(!game.switches());
+        game.see(7, true);
+        assert!(game.switches());
+    }
+
+    #[test]
+    fn one_off_read_while_a_window_starts_is_not_a_switch() {
+        let mut starting = Watch::default();
+        starting.see(7, false);
+        for _ in 0..4 {
+            starting.see(7, true);
+        }
+        assert!(!starting.switches());
+    }
+
+    #[test]
+    fn a_viewer_that_is_always_off_is_never_a_game() {
+        let mut viewer = Watch::default();
+        for _ in 0..4 {
+            viewer.see(7, false);
+        }
+        assert!(!viewer.switches());
+        // Its own dialog takes text, in another window: still not a switch.
+        viewer.see(9, true);
+        assert!(!viewer.switches());
+        viewer.see(7, false);
+        assert!(!viewer.switches());
+    }
+
+    #[test]
+    fn an_ordinary_application_is_never_a_game() {
+        let mut editor = Watch::default();
+        for _ in 0..4 {
+            editor.see(7, true);
+        }
+        assert!(!editor.switches());
+    }
+
+    #[test]
+    fn known_games_have_a_mode_and_other_names_have_none() {
+        assert_eq!(known("league of legends.exe"), crate::game::ENTER);
+        assert_eq!(known("dota2.exe"), crate::game::FOLLOW);
+        assert_eq!(known("notepad.exe"), 0);
+        assert_eq!(known(""), 0);
     }
 
     #[test]

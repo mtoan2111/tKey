@@ -5,6 +5,8 @@ use std::cell::RefCell;
 pub const AUTO: u8 = 1;
 pub const ENTER: u8 = 2;
 pub const T: u8 = 3;
+/// The game reports by itself when its chat is open. No key is taken as a sign.
+pub const FOLLOW: u8 = 4;
 pub const RETURN_KEY: u8 = 1;
 pub const T_KEY: u8 = 2;
 pub const ESCAPE: u8 = 3;
@@ -120,7 +122,7 @@ pub extern "C" fn tk_game_event(
         let opener = (mode == ENTER && action == RETURN_KEY) || (mode == T && action == T_KEY);
         if mode == AUTO {
             g.chat = editable && action != ESCAPE;
-        } else if !repeat && !was_held && !was_typed {
+        } else if mode != FOLLOW && !repeat && !was_held && !was_typed {
             if delimiter && g.chat {
                 g.chat = false;
             } else if opener {
@@ -131,7 +133,7 @@ pub extern "C" fn tk_game_event(
         if g.chat != prior || (delimiter && !was_held && !repeat) {
             result |= CHANGED;
         }
-        if mode != AUTO && was_held && (delimiter || opener) {
+        if !matches!(mode, AUTO | FOLLOW) && was_held && (delimiter || opener) {
             return result | SUPPRESS_REPEAT;
         }
         if !g.chat && was_typed && !delimiter {
@@ -159,6 +161,28 @@ mod tests {
         let result = tk_game_event(ENTER, 0x0d, RETURN_KEY, false, false, false);
         assert_eq!(result & IN_CHAT, 0, "Enter closes the chat the game had open");
         assert_ne!(result & CHANGED, 0);
+    }
+
+    #[test]
+    fn a_followed_game_changes_chat_only_when_it_says_so() {
+        tk_game_reset();
+        // Closed: Enter, T and letters all go to the game and open nothing.
+        for (key, action) in [(0x0d, RETURN_KEY), (0x54, 0), (0x51, 0)] {
+            let result = tk_game_event(FOLLOW, key, action, false, false, false);
+            assert_eq!(result & (IN_CHAT | COMPOSE), 0);
+            tk_game_event(FOLLOW, key, 0, true, false, false);
+        }
+        // The game reports its chat open: letters are composed.
+        tk_game_sync(true);
+        let result = tk_game_event(FOLLOW, 0x41, 0, false, false, false);
+        assert_eq!(result & (IN_CHAT | COMPOSE), IN_CHAT | COMPOSE);
+        tk_game_event(FOLLOW, 0x41, 0, true, false, false);
+        // Enter ends the word but the chat stays open until the game says so.
+        let result = tk_game_event(FOLLOW, 0x0d, RETURN_KEY, false, false, false);
+        assert_eq!(result & (IN_CHAT | COMPOSE | CHANGED), IN_CHAT | CHANGED);
+        // A held Enter keeps repeating: it may be an ordinary editor.
+        let result = tk_game_event(FOLLOW, 0x0d, RETURN_KEY, false, true, false);
+        assert_eq!(result & SUPPRESS_REPEAT, 0);
     }
 
     #[test]
