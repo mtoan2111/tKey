@@ -103,6 +103,73 @@ impl KeyboardWatch {
     }
 }
 
+/// Notices keys that another program's hook took before ours saw them.
+///
+/// A remote-desktop viewer in full screen installs its own keyboard hook each
+/// time it gets the keyboard. That hook is newer than ours, so Windows calls it
+/// first, and it hands nothing on: the other computer gets the letters as
+/// typed. Last-input time still moves for those keys. One interval is enough
+/// here, because the caller looks again a moment later, after any callback
+/// that was still on its way has run.
+#[derive(Default)]
+pub struct Unseen(Option<(u32, u32, usize)>);
+
+impl Unseen {
+    /// Called on each watchdog tick with last-input time, the hook callbacks
+    /// so far and the window in front. True when there was input in the
+    /// interval, neither hook was called, and that window was in front all
+    /// along: a key taken in one window says nothing about the next one.
+    pub fn check(&mut self, input: u32, events: u32, front: usize) -> bool {
+        let now = (input, events, front);
+        self.0
+            .replace(now)
+            .is_some_and(|before| before.0 != input && before.1 == events && before.2 == front)
+    }
+}
+
+/// Waits, in milliseconds, before the keyboard hook is put in front again
+/// after a program that takes the keyboard gets the focus: one after the
+/// other. More than one, because such a program may install its hook late.
+pub const AHEAD_MS: [u32; 3] = [120, 280, 600];
+const TAKERS: usize = 32;
+
+/// Programs whose own hook was found in front of ours, by executable name,
+/// oldest first. Nobody lists them: tKey learns each one the first time.
+#[derive(Default)]
+pub struct Takers(Vec<String>);
+
+impl Takers {
+    /// One name on each line, as `text` writes them.
+    pub fn read(text: &str) -> Self {
+        let mut takers = Self::default();
+        for name in text.lines().map(str::trim).filter(|name| !name.is_empty()) {
+            takers.learn(name);
+        }
+        takers
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.0.iter().any(|known| known == name)
+    }
+
+    /// False when the name was already known. The oldest name gives way when
+    /// the list is full.
+    pub fn learn(&mut self, name: &str) -> bool {
+        if name.is_empty() || name.contains(['\n', '\r']) || self.contains(name) {
+            return false;
+        }
+        if self.0.len() >= TAKERS {
+            self.0.remove(0);
+        }
+        self.0.push(name.to_owned());
+        true
+    }
+
+    pub fn text(&self) -> String {
+        self.0.join("\n")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +215,50 @@ mod tests {
             assert!(!sample.check(0, 0));
         }
         assert!(!sample.check(8, 0));
+    }
+
+    #[test]
+    fn a_key_nobody_here_saw_is_noticed_in_one_interval() {
+        let mut unseen = Unseen::default();
+        // The first look has nothing to compare with.
+        assert!(!unseen.check(100, 0, 7));
+        // Typing that the hooks saw, then a pause, then typing they did not.
+        assert!(!unseen.check(1100, 14, 7));
+        assert!(!unseen.check(1100, 14, 7));
+        assert!(unseen.check(2100, 14, 7));
+        // Mouse movement in the same interval may be all the input there was.
+        assert!(!unseen.check(3100, 40, 7));
+        assert!(unseen.check(4100, 40, 7));
+    }
+
+    #[test]
+    fn a_key_taken_in_one_window_is_not_held_against_the_next() {
+        let mut unseen = Unseen::default();
+        unseen.check(100, 0, 7);
+        assert!(!unseen.check(1100, 0, 8));
+        assert!(unseen.check(2100, 0, 8));
+    }
+
+    #[test]
+    fn a_program_that_takes_the_keyboard_is_remembered_once() {
+        let mut takers = Takers::default();
+        assert!(takers.learn("mstsc.exe"));
+        assert!(!takers.learn("mstsc.exe"));
+        assert!(!takers.learn(""));
+        assert!(takers.contains("mstsc.exe") && !takers.contains("notepad.exe"));
+        let again = Takers::read(&format!("{}\n\n other.exe \nmstsc.exe", takers.text()));
+        assert_eq!(again.text(), "mstsc.exe\nother.exe");
+    }
+
+    #[test]
+    fn the_oldest_program_gives_way_when_the_list_is_full() {
+        let mut takers = Takers::default();
+        for index in 0..=TAKERS {
+            assert!(takers.learn(&format!("{index}.exe")));
+        }
+        assert!(!takers.contains("0.exe"));
+        assert!(takers.contains("1.exe") && takers.contains(&format!("{TAKERS}.exe")));
+        assert_eq!(takers.text().lines().count(), TAKERS);
     }
 
     #[test]
