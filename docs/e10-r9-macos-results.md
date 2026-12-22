@@ -24,7 +24,7 @@ Hạn chế chung của cách thử: phím tổng hợp đi qua đúng event tap
 |---|---|---|
 | Chrome 159, `input`/`textarea`/`contenteditable`/combobox, trang thử 20 ô | Đã thử, đầy đủ | Mục 3 |
 | Edge 159 | Đã thử, bàn phím thật qua Tab, 7 ca × 10 | 7/7 đạt |
-| Firefox 162 (phiên Selenium sạch) | Đã thử | **R9 lỗi 5/7 ca**, R8 đạt (mục 7, B-02) |
+| Firefox 162 (phiên Selenium sạch) | Đã thử | R9 lỗi 5/7 ca, R8 đạt (B-02). **Cập nhật:** Firefox thường (không tự động hoá), 7 phiên × 7 ca: R9 49/49, R8 49/49 |
 | Safari 26.5 | Đã thử một phần | Đạt, trừ tự viết hoa của Safari và hai lần Tab rơi vào ô mật khẩu |
 | TextEdit, tài liệu mới | Đã thử | 9 ca × 20 lần: 180/180 |
 | Telegram, ô soạn trong *Saved Messages* | Đã thử | 9 ca × 20 lần: 180/180 |
@@ -63,7 +63,7 @@ Số lần là số lượt thử. "Gap" là khoảng cách giữa hai phím.
 | 13 | Teams, ô soạn, không có `@` (`Haf`, `haf nooij`, `vaxng`…) | PASS | 18–20/20, hai lần mất dấu cuối trên 40 từ (B-04) |
 | 14 | Teams, sau `@`, danh sách gợi ý mở | **FAIL** | R9: `@Haf` 0/20, `@Nguyeexn` 1/20. R8: 0/8 (B-01) |
 | 15 | Zalo, từ đầu tiên trong ô tìm kiếm trống | **FAIL** | 0/10 ở gap 40 và 20 ms, 10/10 ở ≥ 70 ms. R8 giống hệt (B-03) |
-| 16 | Firefox phiên mới, ô đầu, gõ bàn phím | **FAIL (nghi thụt lùi)** | R9: 5/7 ca 0/10, hai lần chạy. R8: đạt (B-02) |
+| 16 | Firefox phiên mới, ô đầu, gõ bàn phím | Selenium: **FAIL** (R9). Firefox thường: PASS | Selenium: R9 5/7 ca 0/10, hai lần chạy, R8 đạt. Firefox thường (hồ sơ tạm, không Marionette): R9 49/49, R8 49/49 (B-02) |
 | 17 | Chrome, Edge bàn phím thật | PASS | 7/7 mỗi trình duyệt |
 | 18 | Độ trễ, CPU, RAM | Xem mục 10 | |
 | 19 | Dài hạn 10/30/60 phút R8 vs R9 | Một phần | R9 theo dõi hơn 4 giờ. R8 chỉ 24 phút |
@@ -96,7 +96,7 @@ Chú ý: mình không tái hiện được lỗi `AãC va` của R8 trên trang 
 
 ## 6. Lỗi cũ còn lại
 
-- Firefox phiên mới: ô đầu không đổi dấu (xem B-02. Ở R8 không thấy, R9 thì có).
+- Firefox do Selenium điều khiển: ô đầu không đổi dấu ở R9 (xem B-02). Không tái hiện trên Firefox thường.
 - Gõ ≤ 5 ms: chữ thô hoặc đổi dở. Đây là giới hạn đã biết, không phải thụt lùi.
 - `contenteditable` rất lớn có nhiều emoji: không đổi dấu, giữ chữ thô.
 - Teams sau `@` (B-01). Tài liệu R9 nói "chưa xác nhận chính Teams". Giờ đã xác nhận trên Teams thật: **chưa sửa**.
@@ -117,14 +117,19 @@ Chú ý: mình không tái hiện được lỗi `AãC va` của R8 trên trang 
 - **Rủi ro hồi quy**: dùng nhầm ô cũ khi tiêu điểm thật đã chuyển. Cần kiểm tra danh tính và chữ trước cuối, như R9 làm với `verifyEnd`.
 - **Loại**: lỗi tKey (chưa xử lý trường hợp), không phải giới hạn của hệ điều hành.
 
-### B-02 · P1 (nghi thụt lùi) · Firefox phiên mới: ô đầu không đổi dấu ở R9
+### B-02 · P3 (hạ từ P1, chỉ thấy khi Firefox do Selenium điều khiển) · Firefox phiên mới: ô đầu không đổi dấu ở R9
 
 - **Điều kiện**: Firefox 162.0.1 do Selenium/Marionette khởi chạy, hồ sơ sạch, ô đầu của trang thử, gõ bằng bàn phím.
 - **Thực tế R9**: `haf nooij`, `ABC vax`, `vaxng`, `@Haf`, `dduwowngf` đều 0/10 (chữ thô). Ca có phím mũi tên (`ABxC va`, `ABxva`) 10/10. Lặp lại hai lần trên R9 cho cùng kết quả.
 - **R8**: cùng quy trình: `hà nội` 9/10 (một lần `haf nội`), `ABC vã`, `vãng`, `@Hà`, `đường` đều 10/10.
 - **Bằng chứng AX**: tiêu điểm AX của phiên Firefox này là `AXWebArea` với `loc = -1` (không có vùng chọn), `value` rỗng. Ô nhập thật không được công bố.
 - **Nguyên nhân (giả thuyết, chưa chứng minh)**: R9 mở rộng bước xác minh cuối cho **mọi** sự kiện xoá (`finalCheck = erase > 0`, dòng 1861; `stillFocused(... verifyEnd: true)`, dòng 1878–1879) và `sameTarget(afterWait: true)` (dòng 1408–1415) bỏ lối tắt `CFEqual(focus, raw)`, buộc gọi lại `editor(raw)`. Với tiêu điểm là `AXWebArea` không có vùng chọn, bước này không xác nhận được nên tKey huỷ chuyển đổi. Mình không sửa mã để thử giả thuyết.
-- **Hạn chế**: chỉ thử trong Firefox do Selenium điều khiển, chưa thử Firefox hồ sơ thật của người dùng. Phiên Marionette có thể khác về trợ năng. Cần lặp lại trên Firefox thường trước khi kết luận về mức độ.
+- **Xác nhận trên Firefox thường (cập nhật)**: Firefox 162.0.1 khởi chạy trực tiếp, hồ sơ tạm mới mỗi phiên, không Selenium/Marionette, trang thử `page4.html` (ô đầu có `autofocus`), gõ bằng bàn phím tổng hợp (gap 40 ms), đọc giá trị qua AX. Mỗi phiên gõ trước một từ "warm " (bỏ qua kết quả) vì lần Tab/nhấp đầu rơi vào một nút. Sau đó 7 ca: `vaxng`→`vãng`, `ABC vax`→`ABC vã`, `haf nooij`→`hà nội`, `@Haf`→`@Hà`, `dduwowngf`→`đường`, `vaxng`→`vãng`, `ABC va` + 4 mũi tên trái + `x`→`ABxC va`.
+  - R9 (`82ac991`): 7 phiên × 7 ca = **49/49 đúng**.
+  - R8 (`f49cb09`): 7 phiên × 7 ca = **49/49 đúng**.
+  - Tiêu điểm AX trong các phiên này là `AXTextField` (khác `AXWebArea` của phiên Selenium).
+  - Kết luận: không phải thụt lùi trên Firefox người dùng thường gặp. Giả thuyết về `AXWebArea` phù hợp hơn với nguyên nhân là môi trường tự động hoá.
+- **Hạn chế còn lại**: (1) chỉ 7 phiên mỗi bản, ít hơn yêu cầu 20 phiên, nên không loại trừ lỗi hiếm; (2) hồ sơ tạm, không có tiện ích hay cấu hình của người dùng; (3) trang cục bộ `file://`, chưa thử trang web thật; (4) vẫn chưa giải thích vì sao R8 qua còn R9 hỏng trong phiên Selenium: đó là khác biệt thật giữa hai bản khi tiêu điểm là `AXWebArea`, chỉ là điều kiện ít gặp.
 - **Rủi ro hồi quy nếu sửa**: nới `verifyEnd` có thể cho phép xoá khi tiêu điểm đổi. Nên chỉ nới khi `focus` và `raw` cùng là một phần tử.
 
 ### B-03 · P2 · Zalo (ô tìm kiếm): từ đầu tiên trong ô trống không đổi dấu khi gõ nhanh
@@ -161,7 +166,7 @@ Gõ tắt (cần bật `expand`), Undo/Redo trong văn bản dài bằng tổ h�
 
 ## 8. Thụt lùi của R9
 
-- **B-02 (Firefox)** là ứng viên thụt lùi duy nhất, cần xác nhận trên Firefox thường.
+- **B-02 (Firefox)** từng là ứng viên thụt lùi. Trên Firefox thường R8 và R9 đều 49/49, nên chỉ còn là khác biệt trong phiên Selenium (tiêu điểm `AXWebArea`). Không còn thụt lùi chức năng nào được xác nhận.
 - Độ trễ và CPU tăng nhẹ (mục 10). Không có thụt lùi chức năng nào khác trong các ca đã thử.
 - Ngoài ra không thấy xoá nhầm chữ, không thấy phím tràn sang ô khác, không thấy `viã`.
 
@@ -170,7 +175,7 @@ Gõ tắt (cần bật `expand`), Undo/Redo trong văn bản dài bằng tổ h�
 | ID | Tệp và dòng | Trạng thái |
 |---|---|---|
 | B-01 | `macos/Input.swift:661` (danh sách vai trò picker thiếu `AXStaticText`), `:665–699` (`editor` đi lên cha với `follow: false`), `:717–726` (thử lại 2 ms) | Đã xác nhận bằng chuỗi AX và đọc mã |
-| B-02 | `macos/Input.swift:1408–1415` (`sameTarget(afterWait:)`), `:1442–1449` (`verifyEnd` cho mọi lần xoá), `:1861` (`finalCheck = erase > 0`), `:1878–1879` | **Giả thuyết**, chưa chứng minh |
+| B-02 | `macos/Input.swift:1408–1415` (`sameTarget(afterWait:)`), `:1442–1449` (`verifyEnd` cho mọi lần xoá), `:1861` (`finalCheck = erase > 0`), `:1878–1879` | **Giả thuyết**, chưa chứng minh. Chỉ ảnh hưởng khi tiêu điểm là `AXWebArea` không có vùng chọn |
 | B-03 | Chưa xác định | Giả thuyết: bảng kết quả mở sau phím đầu |
 | B-04, B-05, B-06 | Chưa xác định | Giả thuyết |
 
@@ -223,18 +228,18 @@ Rủi ro: ứng dụng Electron/WebView mới (trình duyệt mới, biến th�
 
 - Phím tổng hợp, không phải phím vật lý. Kết quả gap ≤ 12 ms không nên dùng làm tỷ lệ lỗi thực tế.
 - Số lần lặp: nhãn ô chỉ 3 lần (không đạt yêu cầu ≥ 20). TextEdit, Telegram, Teams 20 lần. Ca chập chờn chưa đạt 100 lần.
-- Mỗi ứng dụng chỉ thử một ô. B-02 chỉ trên Firefox do Selenium điều khiển.
+- Mỗi ứng dụng chỉ thử một ô. B-02 chỉ thấy trên Firefox do Selenium điều khiển. Kiểm tra lại trên Firefox thường chỉ 7 phiên mỗi bản (yêu cầu ≥ 20), hồ sơ tạm, trang `file://`.
 - Lần chạy đầu bộ thử Teams dùng Esc rồi Cmd+A, Backspace để xoá ô soạn. Esc đưa tiêu điểm ra khỏi ô soạn, nên Cmd+A và Backspace có thể đã tác động lên vùng tin nhắn. Kết quả của lần chạy đó bị loại. Bộ thử đã bỏ Esc ở các lần sau. Trong chat có một tin `2026H` lúc 15:46 mà người dùng xác nhận là của họ. Tin báo "This message has been deleted. Undo" ngày 8 tháng 10 chưa được làm rõ là do ai.
 - Nhiễu máy: người dùng dùng máy trong lúc chạy, đôi khi ứng dụng khác lên trên cùng. Bộ thử dừng gõ khi ứng dụng đích không ở trên cùng, nên không phát phím nhầm.
 
 ## 13. Kết luận GO / NO-GO cho 0.3.9
 
-**NO-GO có điều kiện trên bản R9 `82ac991`** cho đến khi làm rõ B-02:
+**GO có điều kiện trên bản R9 `82ac991`** (cập nhật sau khi kiểm tra Firefox thường; trước đó là NO-GO có điều kiện vì B-02). Các điều kiện còn lại: ghi B-01 và B-03 vào known-issues, chạy phần "Chưa phủ" ở mục 7 nếu muốn tuyên bố sẵn sàng đầy đủ:
 
 - Không có bằng chứng về hỏng dữ liệu: không có xoá nhầm, không phím tràn ô, không `viã` trong các ca đã thử.
 - Hai lỗi nặng nhất không do R9 gây ra và đều an toàn (chỉ ra chữ thô): B-01 (Teams `@`) và B-03 (Zalo gõ rất nhanh). Nên ghi vào `known-issues-0.3.9.md`.
-- B-02 có thể là thụt lùi so với R8. Nếu lặp lại được trên Firefox thường thì không nên phát hành R9 làm 0.3.9, hoặc phải sửa trước. Nếu chỉ xảy ra với Firefox do Selenium điều khiển, có thể phát hành và ghi chú.
+- B-02 không tái hiện trên Firefox thường (R8 và R9 đều 49/49 trong 7 phiên), nên không còn chặn phát hành. Vẫn nên ghi chú rằng ở phiên Firefox do tự động hoá điều khiển R9 kém R8.
 - R9 chưa chứng minh được lợi ích thực tế trên macOS: lỗi R8 (`AãC va`) không tái hiện, lỗi Teams chưa được sửa. Chi phí là độ trễ cao hơn một chút và có thể có thụt lùi Firefox.
 - Phần chưa chạy ở mục 7 ("Chưa phủ") phải được chạy trước khi tuyên bố sẵn sàng phát hành.
 
-Khuyến nghị: xác nhận B-02 trên Firefox thường (hai bản R8 và R9, mỗi bản ít nhất 20 phiên mới), sửa B-01 theo đề xuất 1, rồi chạy lại các ca mục 7 "Chưa phủ".
+Khuyến nghị: sửa B-01 theo đề xuất 1, chạy lại các ca mục 7 "Chưa phủ", và nếu cần độ tin cậy cao hơn cho B-02 thì tăng Firefox thường lên ≥ 20 phiên mỗi bản.
