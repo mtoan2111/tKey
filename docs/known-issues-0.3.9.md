@@ -1,10 +1,21 @@
-# tKey 0.3.9 · Lỗi đã biết và việc chưa kiểm tra
+# tKey 0.3.9 và 0.3.10 · Lỗi đã biết và việc chưa kiểm tra
 
 [Bàn giao R9](e10-r9.md) · [Bàn giao R8](e10-r8.md) · [Bàn giao R7](e10-r7.md) · [Bàn giao R6](e10-r6.md) · [Kết quả macOS R6](e10-r6-macos-results.md) · [Kết quả macOS R7](e10-r7-macos-results.md) · [Kết quả Windows R6](e10-r6-windows-results.md) · [Kết quả Windows R7](e10-r7-windows-results.md) · [Lịch sử kiểm thử](e10-history.md) · [Hướng dẫn cho lập trình viên](DEVELOPMENT.md)
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
 
-## Trạng thái khi phát hành
+## Trạng thái ở 0.3.10
+
+Các mục chưa giải quyết của 0.3.9 vẫn còn ở 0.3.10. Mã gõ chữ riêng của macOS không đổi. Bản 0.3.10 thêm:
+
+- **Cả hai hệ điều hành:** kiểm tra cập nhật khi mất mạng không còn bị tính là đã kiểm tra trong ngày. tKey thử lại sau tối đa 30 phút.
+- **Windows:** tự nhận ra game và gõ được qua Remote Desktop toàn màn hình, xem [nhận diện theo khả năng](capability-detection.md).
+
+Đã kiểm trên macOS 15.7.7, Apple M1 Pro, tại `2b0c55e`: test lõi 113/113, test trang web và test giao diện đạt, 9/9 tình huống cập nhật giả lập đạt. Chưa gõ thật lại trong ứng dụng với bản này.
+
+**Chưa kiểm tra ở 0.3.10:** Liên Minh Huyền Thoại thật và năm game đặt sẵn khác trên Windows, Remote Desktop thật sau lần sửa cuối, gói Windows x86 và ARM64 trên máy thật, máy Mac Intel, macOS 26. Khi gặp một chương trình chiếm bàn phím lần đầu, một đến hai giây gõ đầu chưa có dấu.
+
+## Trạng thái khi phát hành 0.3.9
 
 Bản 0.3.9 dựng từ main sau `31fd0c9` (có thêm bản sửa PowerPoint trên macOS), không phải R9 hay bản nháp `4001ecc`. Những mục ghi "đã sửa" bên dưới có trong bản này. Kết quả kiểm thử: [macOS](e10-r9-macos-results.md#14-kiểm-thử-main-31fd0c9-trước-khi-phát-hành-039) và [Windows](capability-detection.md). Các phần theo từng đợt R6 đến R9 được giữ làm lịch sử.
 
