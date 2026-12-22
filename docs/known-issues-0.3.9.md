@@ -4,6 +4,12 @@
 
 Tài liệu này ghi các hiện tượng người dùng đã nêu khi thử bản 0.3.9 trên macOS mà **chưa được giải quyết**, cùng những việc chưa kiểm tra. Môi trường thử: macOS 15.7.7, Apple M1 Pro, bàn phím vật lý, tKey dựng cục bộ (ad-hoc). Mỗi mục ghi rõ bản đã thử. Không suy rộng sang bản, ứng dụng hay môi trường khác.
 
+## Trạng thái khi phát hành
+
+Bản 0.3.9 dựng từ main sau `31fd0c9` (có thêm bản sửa PowerPoint trên macOS), không phải R9 hay bản nháp `4001ecc`. Những mục ghi "đã sửa" bên dưới có trong bản này. Kết quả kiểm thử: [macOS](e10-r9-macos-results.md#14-kiểm-thử-main-31fd0c9-trước-khi-phát-hành-039) và [Windows](capability-detection.md). Các phần theo từng đợt R6 đến R9 được giữ làm lịch sử.
+
+Còn hỏng rõ nhất: hộp chữ vẽ trong Excel trên macOS (mục 15), và ô tự điền sẵn phần gợi ý trên Windows khi tắt tuỳ chọn **Ô tự điền gợi ý**.
+
 ## Trạng thái sau R9 trên Cloud
 
 Ba ca tái hiện trong [lượt tự rà soát R9](e10-r9.md) đã đạt dưới Wine và mô hình Swift. Chưa xác nhận hết lỗi ở Teams trên macOS. Ứng dụng tự thay chữ trong lệnh ghi AX vẫn có thể cho `viã`. Cần đối chiếu thêm thời gian xử lý trên máy thật khi kiểm tra lại vùng chọn.
@@ -56,7 +62,7 @@ Khi đọc báo cáo Mac, dùng 60/80 mẫu đầu Firefox, đối chiếu lại
 - **Phạm vi.** Phím giả từ hệ điều hành, hồ sơ Firefox tạm do driver dựng. Chưa thử bằng tay.
 - **Nguyên nhân.** Chưa xác định. Có thể tKey phản ứng chậm lúc tiếp xúc đầu với Firefox, hoặc do hồ sơ tạm.
 - **R7 trên macOS (f44cd6f), cải thiện nhưng chưa hết.** Ô đầu mở mới từ 0/80 lên 60/80. Trong 20 lần mở, 4 lần vẫn lỗi cả ô đầu lẫn lần lặp lại ô đầu rồi tự hết khi sang ô khác. Cả bốn ca đầu đều 15/20. Kiểu lỗi vẫn là chữ thô, không mất ký tự. Chưa biết vì sao 4 lần đó lỗi.
-- **Firefox 162.0.2 làm lỗi nặng hơn trên bản 0.3.9.** Từ bản này, lệnh ghi `AXSelectedText` chèn chữ mà không thay vùng chọn: `haf` ra `hàa`, các chữ sau lẫn vào nhau ở mọi ô, không chỉ ô đầu. Lặp lại được khi không chạy tKey. Các kết quả đạt trước đó đo trên 162.0.1. **Đã sửa sau 0.3.9** bằng cách gửi phím cho mọi nội dung web, xem [nhận diện theo khả năng](capability-detection.md).
+- **Firefox 162.0.2 làm lỗi nặng hơn trên bản 0.3.9.** Từ bản này, lệnh ghi `AXSelectedText` chèn chữ mà không thay vùng chọn: `haf` ra `hàa`, các chữ sau lẫn vào nhau ở mọi ô, không chỉ ô đầu. Lặp lại được khi không chạy tKey. Các kết quả đạt trước đó đo trên 162.0.1. **Đã sửa trong 0.3.9** bằng cách gửi phím cho mọi nội dung web, xem [nhận diện theo khả năng](capability-detection.md).
 
 ### 6. Chrome và Firefox: thỉnh thoảng mất dấu ở từ đầu câu
 
@@ -106,8 +112,14 @@ Khi đọc báo cáo Mac, dùng 60/80 mẫu đầu Firefox, đối chiếu lại
 
 - Người dùng gặp lỗi khi đang gõ tên trước khi chọn người. Cùng thao tác trên Zalo vẫn gõ được. Chưa xác định bản tKey đã dùng.
 - Lõi giữ đúng kết quả so với trường hợp không có tiền tố ở 240/240 phép so sánh. Mô hình R8 xử lý được tiêu điểm mất thoáng qua, vùng chọn tự thu và con trỏ chậm. Nếu chỉ thấy dòng gợi ý và không xác nhận được ô soạn, tKey giữ phím gốc.
-- **Đã sửa sau 0.3.9.** Trợ năng chỉ vào dòng gợi ý trong khi phím vẫn vào ô soạn. tKey giữ từ và đối chiếu chữ trong ô soạn trước khi xoá. Đã thử trên Teams thật, xem [nhận diện theo khả năng](capability-detection.md).
+- **Đã sửa trong 0.3.9.** Trợ năng chỉ vào dòng gợi ý trong khi phím vẫn vào ô soạn. tKey giữ từ và đối chiếu chữ trong ô soạn trước khi xoá. Đã thử trên Teams thật, xem [nhận diện theo khả năng](capability-detection.md).
 - [Kiểm tra trên từng loại ô](e10-r8.md) trước khi kết luận. Phân biệt tên hiển thị trong ô, kết quả lọc và việc ứng dụng tự thay đổi nội dung sau khi nhận phím.
+
+### 15. Hộp chữ vẽ trong Excel trên macOS không nhận tiếng Việt
+
+- **Hiện tượng.** Trong hộp chữ vẽ trên trang tính, `haf nooij` giữ nguyên phím gốc. Không mất hay thừa chữ. Gõ thẳng vào ô bảng tính vẫn đúng.
+- **Nguyên nhân.** Excel không báo tiêu điểm nào khi con trỏ ở trong hộp chữ, nên tKey không biết phím đi vào chữ hay vào hình đang chọn. Nếu nhầm, phím xoá của tKey có thể xoá mất hình.
+- **Đã thử.** Bản sửa PowerPoint sau `31fd0c9`. Chưa thử hộp chữ trên bản 0.3.8.
 
 ## Không phải lỗi (đã giải thích)
 
@@ -122,9 +134,13 @@ Khi đọc báo cáo Mac, dùng 60/80 mẫu đầu Firefox, đối chiếu lại
 | Gõ tiếng Việt trong khung chat game không ra dấu | Game Enter và Game T sửa chữ không cần ô nhập, dựa vào trạng thái chat từ phím mở khung. |
 | `ắ`, `d`, Backspace nhanh, `s` ra `ắăs` | tKey gửi cú nhả Backspace của chính nó trước khi xoá, vì hệ thống bỏ phím xoá khi phím thật còn đang giữ. |
 | ChatGPT (`com.openai.codex`) mất dấu: `chaof` ra `chao` | ChatGPT báo đã đặt vùng chọn nhưng vùng chọn không đổi. tKey nhận ra điều đó khi chạy, nhớ ứng dụng không nhận ghi Trợ năng và dùng đường gửi phím như 0.3.8. Không cần thêm ứng dụng vào danh sách. |
+| Mất chữ khi gõ chồng phím trên macOS: `haf` ra `h`, `s]ar` ra `sa` | tKey tự ghi nhớ phím đang giữ và không gửi chữ mới trên phím đó. |
+| Mất dấu khi danh sách gợi ý mở: `@tên` trong Teams, ô Ga đi của dsvn.vn | Danh sách gợi ý chiếm tiêu điểm không còn làm mất từ đang gõ, trên cả hai hệ điều hành. |
+| PowerPoint trên macOS không ra dấu (0.3.8 cũng vậy) | tKey nhận ra ô chữ ẩn trên trang chiếu qua nơi nhận tiêu điểm, và không xoá gì khi đang chọn ảnh hay nhiều hình. |
+| Windows: gõ qua AnyDesk ra `chao·ào`, từ đầu trong PowerPoint thừa chữ | Phím xoá mang mã vật lý như phím thật, ký tự tạm là một chữ cái. |
 | Gói Windows không dựng được bằng Zig (`undefined symbol: ImmGetDefaultIMEWnd`) | Thêm `-limm32` vào lệnh liên kết trong `scripts/windows.py`. |
 
-Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `RangeTrust` (`macos/Input.swift`). Nó bắt hai kiểu lỗi: lệnh đặt vùng chọn báo thành công nhưng vùng chọn không đổi, và lệnh ghi chữ báo thành công nhưng chữ không đổi ở lần xem lại thứ hai. Phần đã học chỉ nằm trong bộ nhớ của một lần chạy. Hai danh sách còn lại ở 0.3.9 (mã trình duyệt Chromium và `requiresRangeEdit`) đã được bỏ sau đó, xem [nhận diện theo khả năng](capability-detection.md).
+Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `RangeTrust` (`macos/Input.swift`). Nó bắt hai kiểu lỗi: lệnh đặt vùng chọn báo thành công nhưng vùng chọn không đổi, và lệnh ghi chữ báo thành công nhưng chữ không đổi ở lần xem lại thứ hai. Phần đã học chỉ nằm trong bộ nhớ của một lần chạy. Hai danh sách từng có trong bản nháp (mã trình duyệt Chromium và `requiresRangeEdit`) đã được bỏ, xem [nhận diện theo khả năng](capability-detection.md).
 
 ## Chưa kiểm tra
 
@@ -132,6 +148,6 @@ Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `Ran
 - **Trình duyệt và ô nhập:** Chrome và Firefox mới thử bằng phím giả (xem [kết quả R6](e10-r6-macos-results.md)), chưa thử bằng tay. Chưa thử Safari và ô mật khẩu.
 - **Bảng mã và kiểu gõ:** TCVN3, VNI Windows, VIQR khi gõ thật.
 - **Các gói Windows** (x64, x86, arm64) được dựng chéo bằng Zig trên Mac và chưa chạy trên Windows thật trong lần này. Bản dựng bằng MSVC từ `main` đã thử trên Windows 10 thật, xem [kết quả Windows R6](e10-r6-windows-results.md); gói x86 và arm64 vẫn chưa chạy.
-- **Cơ chế tự nhận ra ứng dụng không nhận ghi Trợ năng** chỉ thử bằng ChatGPT. Kiểu lỗi thứ hai (ghi chữ không đổi) chỉ có kiểm thử cho điều kiện, chưa thử trên ứng dụng thật. Chưa thử Claude, Zalo, Teams hay ứng dụng Electron nào khác.
+- **Cơ chế tự nhận ra ứng dụng không nhận ghi Trợ năng** chỉ thử bằng ChatGPT. Kiểu lỗi thứ hai (ghi chữ không đổi) chỉ có kiểm thử cho điều kiện, chưa thử trên ứng dụng thật. Đã thử thêm Teams và Zalo, xem [nhận diện theo khả năng](capability-detection.md).
 - **R7 trên macOS:** Telegram, ChatGPT, Game Enter, Game T, Game Auto; thanh địa chỉ và hồ sơ trình duyệt thường; thời gian callback, thời gian chờ AX và số lần hết hạn trong tKey (bản dựng không xuất số này); `baos`, Space, Backspace, `s` riêng; nhấp chuột dời con trỏ; gõ tay thật. Xem [kết quả macOS R7](e10-r7-macos-results.md).
 - **`dowwwwwwww` trong ô tìm kiếm Google của Chromium** trên bản phát hành: chưa có xác nhận bằng tay trong phiên này.
