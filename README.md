@@ -134,6 +134,7 @@ Khi chuyển sang TCVN3 rồi chuyển ngược về Unicode, một số chữ h
 | --- | --- |
 | Gõ thử được nhưng ứng dụng khác không nhận dấu | Kiểm tra **V** và chế độ của ứng dụng đó trong **Ứng dụng**. Trên Mac, kiểm tra quyền **Trợ năng** cho đúng bản tKey đang chạy rồi thoát và mở lại. |
 | Chữ bị lặp hoặc dấu nhảy sai | Kiểm tra nguồn nhập và chỉ để một bộ gõ tiếng Việt hoạt động. |
+| Gõ qua Remote Desktop toàn màn hình, máy bên kia không có dấu | Gõ tiếp một đến hai giây. tKey nhận ra chương trình đang chiếm bàn phím, tự đứng lên trước và ghi nhớ cho những lần sau. |
 | Không gõ được trong game trên Windows | Nếu game chạy với quyền quản trị, thử bật **Ứng dụng → Tương thích → Chạy với quyền quản trị** và xác nhận khi Windows hỏi. Tắt lại sau khi chơi. Một số game có thể không nhận chữ do bộ gõ gửi. |
 
 ## Cập nhật

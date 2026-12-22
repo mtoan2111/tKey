@@ -84,10 +84,27 @@ Người dùng đã gõ tay đúng ở ô Ga đi của dsvn.vn và ô địa ch�
 
 Sau thay đổi này, Excel đạt 25/25, Word 5/5, Edge, Chrome, Firefox 19/19 mỗi trình duyệt, Telegram và Zalo 12/12 mỗi ứng dụng. Chưa đo lại Teams.
 
+### Chương trình tự chiếm bàn phím
+
+Remote Desktop ở chế độ toàn màn hình cài hook bàn phím riêng mỗi lần nhận bàn phím. Hook đó mới hơn hook của tKey nên Windows gọi nó trước, và nó không chuyển phím đi tiếp. tKey không thấy phím nào, máy bên kia nhận nguyên chữ đã gõ.
+
+- **Nhận ra bằng dấu hiệu, không bằng tên.** Thời điểm nhập liệu cuối của Windows vẫn đổi khi phím bị lấy mất. Nếu trong một giây có nhập liệu, cửa sổ phía trước không đổi, mà hook bàn phím và hook chuột của tKey đều không được gọi, tKey cài lại hook. Hook cài sau đứng trước.
+- **Nhớ chương trình đó.** Nếu phím đến được tKey ngay sau khi cài lại, tên tệp chạy được ghi vào `KeyboardTakers`. Từ đó, mỗi lần chương trình này nhận bàn phím, tKey đưa hook lên trước sau 120, 400 và 1000 ms, không chờ mất phím. Hook mới được cài trước khi gỡ hook cũ nên không phím nào lọt.
+
+| Nơi gõ `tieengs vieetj` | Trước | Sau |
+|---|---|---|
+| Remote Desktop toàn màn hình tới một máy Windows, Notepad++ | `tieengs vieetj`, 2/2 lần | chưa đo |
+| Cửa sổ thử lấy hết phím bằng hook riêng, lần đầu tKey gặp | sai 6/6 cụm | từ đầu sai, từ thứ hai trở đi đúng |
+| Cùng cửa sổ, các lần chuyển sang sau đó, gõ sau 0,1 đến 1,5 giây | sai 6/6 | đúng 16/16 |
+
+Với bản chẩn đoán cài lại hook mỗi giây, `việt` sang Notepad++ bên kia đúng dấu: Remote Desktop chuyển được phím xoá và ký tự Unicode của tKey.
+
+Giới hạn: lần đầu gặp một chương trình, một đến hai giây gõ đầu chưa có dấu. Dấu hiệu bị che nếu chuột di chuyển trong cùng giây đó. Với cửa sổ vừa mở, từ đầu tiên vẫn chưa có dấu (3/3 lần thử). Phần mềm máy ảo không chuyển được ký tự Unicode sang máy khách thì chưa thử.
+
 **Còn lại trên Windows:**
 
 - **Ô tự chọn sẵn phần gợi ý** (như thanh địa chỉ, nhưng trong trang web) vẫn cần bật tuỳ chọn **Ô tự điền gợi ý**. Khi tắt, `haf` ra `haà`. Edge khi tắt tuỳ chọn: 18/19, chỉ sai ca này.
-- **Chưa thử**: gõ tay với quy tắc 5, nhóm chat có nhiều người, sửa giữa ô Excel có sẵn chữ (F2), Outlook, Remote Desktop, UltraViewer, TeamViewer.
+- **Chưa thử**: gõ tay với quy tắc 5, nhóm chat có nhiều người, sửa giữa ô Excel có sẵn chữ (F2), Outlook, UltraViewer, TeamViewer.
 
 Ứng dụng chạy quyền quản trị không nhận được tiếng Việt khi tKey chạy quyền thường, vì Windows không gọi hook của tiến trình quyền thấp hơn. Hãy bật **Chạy với quyền quản trị** trong mục Nâng cao.
 

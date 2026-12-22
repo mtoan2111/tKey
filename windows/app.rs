@@ -1454,6 +1454,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
         WM_TIMER if wp == input::WATCHDOG => input::watchdog(),
+        WM_TIMER if wp == input::UNSEEN => input::unseen(),
+        WM_TIMER if wp == input::AHEAD => input::step_ahead(),
         WM_TIMER if wp == input::RECOVER_EDIT => input::recover_edit(),
         WM_TIMER if wp == MOTION => move_frame(),
         WM_TIMER if wp == FADE => fade_frame(),
@@ -1823,6 +1825,9 @@ pub unsafe extern "system" fn WinMain(
         if input::take_rehook() && !hooks.renew(instance) {
             // Windows refused one hook. Try again at the next tick.
             input::request_rehook();
+        }
+        if input::take_ahead() {
+            hooks.ahead(instance);
         }
         if msg.message == WM_KEYDOWN
             && GetForegroundWindow() == hwnd

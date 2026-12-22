@@ -54,6 +54,10 @@ pub(super) const RECOVER_EDIT: usize = 821;
 // Poll the keyboard independently. Keep the five-second interval for
 // the combined last-input signal and game reconciliation.
 pub(super) const WATCHDOG_MS: u32 = crate::hookwatch::KEYBOARD_MS;
+pub(super) const UNSEEN: usize = 808;
+pub(super) const AHEAD: usize = 809;
+/// Long enough for a hook callback that was already on its way to run first.
+const UNSEEN_MS: u32 = 30;
 thread_local! {
     // No text is retained while a field is unclassified. This token
     // permits a single bounded re-read on the very next key.
@@ -91,6 +95,18 @@ thread_local! {
     static KEY_EVENTS: Cell<u32> = const { Cell::new(0) };
     static LISTENING: Cell<bool> = const { Cell::new(false) };
     static KEY_BEAT: RefCell<crate::hookwatch::KeyboardWatch> = RefCell::new(crate::hookwatch::KeyboardWatch::default());
+    // Keys that another program's hook took before this one saw them.
+    static UNSEEN_BEAT: RefCell<crate::hookwatch::Unseen> = RefCell::new(crate::hookwatch::Unseen::default());
+    // The window in front when a tick found such input, until it is confirmed.
+    static SUSPECT: Cell<HWND> = const { Cell::new(null_mut()) };
+    // The window the hooks were renewed for, how long ago in ticks, and
+    // whether a key has arrived in it since.
+    static TRIED: Cell<HWND> = const { Cell::new(null_mut()) };
+    static TRIED_TICKS: Cell<u8> = const { Cell::new(0) };
+    static PROVEN: Cell<bool> = const { Cell::new(false) };
+    static TAKERS: RefCell<Option<crate::hookwatch::Takers>> = const { RefCell::new(None) };
+    static AHEAD_NOW: Cell<bool> = const { Cell::new(false) };
+    static AHEAD_STEP: Cell<usize> = const { Cell::new(0) };
     // Letter and digit presses handed to the game untouched while chat was closed.
     static PASSED: Cell<u32> = const { Cell::new(0) };
     static GAME_EXE: RefCell<String> = const { RefCell::new(String::new()) };
@@ -1288,6 +1304,11 @@ unsafe extern "system" fn focus(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i3
         reclassify(UNKNOWN);
     }
     FIRST_FOCUS_KEY.set(true);
+    // A program known to take the keyboard does so as it gets the focus.
+    if taker(active) {
+        AHEAD_STEP.set(0);
+        SetTimer(WINDOW.get(), AHEAD, crate::hookwatch::AHEAD_MS[0], None);
+    }
 }
 fn key_name(vk: u16) -> &'static str {
     match vk {
@@ -1610,6 +1631,105 @@ unsafe fn check_hooks() {
     configure_route(PREFS.get());
 }
 
+unsafe fn taker(window: HWND) -> bool {
+    !window.is_null()
+        && executable(window).is_some_and(|name| {
+            TAKERS.with_borrow_mut(|takers| takers.get_or_insert_with(|| load_takers()).contains(&name))
+        })
+}
+
+unsafe fn load_takers() -> crate::hookwatch::Takers {
+    let text = read_checked(KEY, w!("KeyboardTakers"), 64 * 1024);
+    crate::hookwatch::Takers::read(&text.ok().flatten().unwrap_or_default())
+}
+
+unsafe fn learn_taker(window: HWND) {
+    let Some(name) = executable(window) else {
+        return;
+    };
+    TAKERS.with_borrow_mut(|takers| {
+        let takers = takers.get_or_insert_with(|| load_takers());
+        if takers.learn(&name) {
+            write_string(KEY, w!("KeyboardTakers"), &takers.text());
+        }
+    });
+}
+
+// Input that reached Windows and neither hook: another program's hook is in
+// front of ours, or ours is gone. Either way the hooks are installed again,
+// which also puts them in front. That is done once for a window, so a window
+// whose keys can never be seen (one that runs as administrator) costs one try.
+unsafe fn watch_unseen(hwnd: HWND) {
+    let front = GetForegroundWindow();
+    let tried = TRIED.get();
+    if !tried.is_null() {
+        let ticks = TRIED_TICKS.get().saturating_add(1);
+        TRIED_TICKS.set(ticks);
+        if PROVEN.take() {
+            // Keys came back right after the renewal: this program takes the
+            // keyboard. Later than that proves only that the hook works.
+            if ticks <= crate::hookwatch::PROOF_TICKS {
+                learn_taker(tried);
+            }
+            TRIED.set(null_mut());
+        } else if tried != front {
+            TRIED.set(null_mut());
+        }
+    }
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    if GetLastInputInfo(&mut last) != 0
+        && UNSEEN_BEAT
+            .with_borrow_mut(|beat| beat.check(last.dwTime, HOOK_EVENTS.get(), front as usize))
+        && TRIED.get().is_null()
+        && !front.is_null()
+        && front != hwnd
+        && SetTimer(hwnd, UNSEEN, UNSEEN_MS, None) != 0
+    {
+        SUSPECT.set(front);
+    }
+}
+
+/// The second look at input no hook saw. The tick emptied KEY_EVENTS, so a
+/// count here is a callback that was on its way when the tick looked.
+pub(super) unsafe fn unseen() {
+    let hwnd = WINDOW.get();
+    KillTimer(hwnd, UNSEEN);
+    let front = SUSPECT.replace(null_mut());
+    if front.is_null() || KEY_EVENTS.get() != 0 || GetForegroundWindow() != front {
+        return;
+    }
+    TRIED.set(front);
+    TRIED_TICKS.set(0);
+    PROVEN.set(false);
+    REHOOK.set(true);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+}
+
+/// Put the keyboard hook in front again, a few times after the focus moved
+/// into a program that takes the keyboard.
+pub(super) unsafe fn step_ahead() {
+    let hwnd = WINDOW.get();
+    KillTimer(hwnd, AHEAD);
+    if !taker(GetForegroundWindow()) {
+        return;
+    }
+    AHEAD_NOW.set(true);
+    let step = AHEAD_STEP.get() + 1;
+    AHEAD_STEP.set(step);
+    if let Some(wait) = crate::hookwatch::AHEAD_MS.get(step) {
+        SetTimer(hwnd, AHEAD, *wait, None);
+    }
+    // The hook is replaced before dispatch, like a renewal.
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+}
+
+pub(super) fn take_ahead() -> bool {
+    AHEAD_NOW.replace(false)
+}
+
 pub(super) unsafe fn watchdog() {
     let tick = (WATCH_TICK.get() + 1) % crate::hookwatch::SYSTEM_TICKS;
     WATCH_TICK.set(tick);
@@ -1623,6 +1743,7 @@ pub(super) unsafe fn watchdog() {
         REHOOK.set(true);
     }
     let hwnd = WINDOW.get();
+    watch_unseen(hwnd);
     watch_keyboard(hwnd, seen == 0);
     // Renewal runs before dispatch. Wake the next iteration even if the
     // last input has stopped and there are no other messages pending.
@@ -2458,6 +2579,10 @@ unsafe extern "system" fn key(code: i32, msg: usize, data: isize) -> isize {
     if code == 0 {
         HOOK_EVENTS.set(HOOK_EVENTS.get().wrapping_add(1));
         KEY_EVENTS.set(KEY_EVENTS.get().wrapping_add(1));
+        let tried = TRIED.get();
+        if !tried.is_null() && !PROVEN.get() && GetForegroundWindow() == tried {
+            PROVEN.set(true);
+        }
     }
     if code == 0 && data != 0 {
         let start = Instant::now();
@@ -2539,6 +2664,20 @@ impl Hooks {
         EXPANDED_ENTER.set(false);
         refresh_target();
         !self.0.is_null() && !self.1.is_null()
+    }
+}
+impl Hooks {
+    /// Put the keyboard hook in front of one that another program installed
+    /// after ours. The new hook is there before the old one goes, so no key
+    /// passes unseen. Callbacks only run from the message loop, which this is
+    /// not, so no key is handled twice either. Nothing was missed, and the
+    /// state of the word being typed stays as it is.
+    pub unsafe fn ahead(&mut self, module: HINSTANCE) {
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key), module, 0);
+        if !hook.is_null() {
+            UnhookWindowsHookEx(self.0);
+            self.0 = hook;
+        }
     }
 }
 impl Drop for Hooks {
