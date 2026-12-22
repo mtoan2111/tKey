@@ -505,6 +505,18 @@ final class Input {
       ].contains(role)
   }
 
+  // An application that draws its page on a canvas can place a text editor over
+  // it and publish nothing about that editor. Focus then names the scroll area
+  // around the canvas, which has no use for keys of its own. With a picture or
+  // several objects selected, the same application names the canvas: keys are
+  // commands there, and a Backspace would delete the objects. A button can
+  // float beside the text for a moment, such as the options of an autocorrection.
+  static func hidesEditor(role: String?, focused: Bool, contents: [String?]) -> Bool {
+    role == "AXScrollArea" && focused
+      && contents.filter { !["AXButton", "AXMenuButton", "AXPopUpButton"].contains($0) }
+        == ["AXLayoutArea"]
+  }
+
   // The application whose window holds the keyboard, usually the active one.
   private func target(_ budget: AXBudget) -> NSRunningApplication? {
     guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
@@ -531,6 +543,8 @@ final class Input {
     var chromium = false
     // The control selects the rest of its own guess after the caret.
     var completes = false
+    // The editor publishes neither its text nor its caret.
+    var hidden = false
 
     // Chromium removes one code point per Backspace in a page, so a letter with
     // combining marks takes several. Its own controls, Cocoa, WebKit and Gecko
@@ -541,7 +555,7 @@ final class Input {
     // drawn by another process, which answers before it applies the write:
     // Chromium drops it, and Gecko 162.0.2 inserts the text without replacing
     // the range. Key events work in every engine.
-    var toneRange: Bool { !chromium && !web && !contentEditable }
+    var toneRange: Bool { !chromium && !web && !contentEditable && !hidden }
 
     // Web views can truncate a key that carries more than one unit.
     var split: Bool { web || chromium || contentEditable || suggestions }
@@ -608,7 +622,7 @@ final class Input {
     let editable =
       (values[2] as? Bool) == true || (values[3] as? Bool) == true
       || parent.map({ CFEqual(field, $0) }) == true
-    func accepted() -> AXUIElement {
+    func accepted(hidden: Bool = false) -> AXUIElement {
       if let describe {
         let node = Self.present(values[10])
         let autocomplete = values[7] as? String
@@ -619,7 +633,7 @@ final class Input {
             role: role, autocomplete: autocomplete, popup: (values[8] as? Bool) == true),
           contentEditable: (values[3] as? Bool) == true, search: subrole == "AXSearchField",
           web: web, chromium: node || host.chromium,
-          completes: !web && ["inline", "both"].contains(autocomplete ?? "")))
+          completes: !web && ["inline", "both"].contains(autocomplete ?? ""), hidden: hidden))
       }
       return field
     }
@@ -628,6 +642,15 @@ final class Input {
     }
     if follow, let parent, !CFEqual(field, parent) {
       return editor(parent, budget, follow: false, describe: describe, gap: gap)
+    }
+    if role == "AXScrollArea" {
+      let contents = budget.attribute(field, "AXContents") as? [AXUIElement] ?? []
+      if (1...4).contains(contents.count), Self.hidesEditor(
+        role: role, focused: (budget.attribute(field, "AXFocused") as? Bool) == true,
+        contents: contents.map { budget.attribute($0, "AXRole") as? String })
+      {
+        return accepted(hidden: true)
+      }
     }
     // Some native editors have a generic role but publish writable text
     // and selection attributes. Test capabilities without reading any text.
@@ -1891,7 +1914,8 @@ final class Input {
         forget()
         return false
       case .unavailable:
-        missingRange = true
+        // A hidden editor never has a range. Only the keys can follow its text.
+        missingRange = !traits.hidden
         // The range may become readable again on the next key. Keep
         // only an expected suffix for comparison: a mismatch can veto
         // a later erase, never supply a selection or caret position.

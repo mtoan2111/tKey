@@ -25,6 +25,18 @@ func preview() {
   }
   precondition(
     !Input.canCompose(role: "AXButton", subrole: nil, protectedInput: false, editable: true))
+  // A canvas with an editor over it that nobody describes. With a picture or
+  // several objects selected the canvas itself has the focus: never edit there.
+  precondition(Input.hidesEditor(role: "AXScrollArea", focused: true, contents: ["AXLayoutArea"]))
+  precondition(Input.hidesEditor(
+    role: "AXScrollArea", focused: true, contents: ["AXLayoutArea", "AXMenuButton"]))
+  precondition(!Input.hidesEditor(role: "AXLayoutArea", focused: true, contents: []))
+  precondition(!Input.hidesEditor(role: "AXLayoutArea", focused: true, contents: ["AXLayoutArea"]))
+  precondition(!Input.hidesEditor(role: "AXScrollArea", focused: false, contents: ["AXLayoutArea"]))
+  for contents in [[], [nil], ["AXList"], ["AXOutline"], ["AXWebArea"], ["AXMenuButton"], ["AXLayoutArea", "AXList"],
+    ["AXLayoutArea", nil]] {
+    precondition(!Input.hidesEditor(role: "AXScrollArea", focused: true, contents: contents))
+  }
   traitsTest()
   // An application that ignores range edits is learned while typing, so no list
   // entry is needed for the next one.
@@ -431,6 +443,7 @@ private func traitsTest() {
   let native = field()
   precondition(native.toneRange && !native.split && !native.codePointErase)
   precondition(field(suggestions: true).split)
+  precondition(!Input.EditorTraits(role: "AXScrollArea", hidden: true).toneRange)
   precondition(field("AXTextField").singleLine && field("AXComboBox").singleLine)
   precondition(!field().singleLine)
 

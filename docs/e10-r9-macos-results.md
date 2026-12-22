@@ -241,7 +241,7 @@ Rủi ro: ứng dụng Electron/WebView mới (trình duyệt mới, biến th�
 - **Firefox 162.0.2** chèn chữ mà không thay vùng chọn, nên `haf` ra `hàa` ở mọi ô. Báo cáo này đo trên 162.0.1 nên không thấy. Mã macOS của R9 giống hệt `77f120f`, bản đạt 6/15 ca trên Firefox 162.0.2. Main mới đạt 15/15.
 - **Mất chữ khi gõ tay chồng phím**: `haf` ra `h`, `s]ar` ra `sa`. Người dùng gặp khi gõ thật, đo lại được trên `6eaa24b`. R9 chọn phím mang chữ bằng đúng dòng mã đó, còn `4001ecc` không kiểm tra phím đang giữ và có trường hợp gửi chữ bằng phím A. Đây là suy ra từ mã, chưa đo trực tiếp trên hai bản này. Phím giả `CGEvent` dùng trong báo cáo không làm lộ lỗi.
 
-Cả hai đã sửa trên main, cách sửa và kết quả đo ở [nhận diện theo khả năng](capability-detection.md). Main vẫn cần được kiểm thử như một bản phát hành trước khi thành 0.3.9.
+Cả hai đã sửa trên main, cách sửa và kết quả đo ở [nhận diện theo khả năng](capability-detection.md). Main đã được kiểm thử như một bản phát hành ở [mục 14](#14-kiểm-thử-main-31fd0c9-trước-khi-phát-hành-039).
 
 ### Kết luận trước đó (đã thay thế)
 
@@ -254,3 +254,47 @@ GO có điều kiện trên bản R9 `82ac991` (viết sau khi kiểm tra Firefo
 - Phần chưa chạy ở mục 7 ("Chưa phủ") phải được chạy trước khi tuyên bố sẵn sàng phát hành.
 
 Khuyến nghị: sửa B-01 theo đề xuất 1, chạy lại các ca mục 7 "Chưa phủ", và nếu cần độ tin cậy cao hơn cho B-02 thì tăng Firefox thường lên ≥ 20 phiên mỗi bản.
+
+## 14. Kiểm thử main 31fd0c9 trước khi phát hành 0.3.9
+
+**GO cho macOS**, với các giới hạn ghi ở dưới. Đo ngày 2026-12-22 trên macOS 15.7.7, Apple M1 Pro. Windows có kết luận riêng ở [nhận diện theo khả năng](capability-detection.md).
+
+Kiểm tra tự động trên `31fd0c9`: `cargo test --locked` 108/108, `scripts/test.py`, `scripts/web-test.sh` và `build/preview` đều đạt.
+
+Phần gõ thử dùng mã macOS của `7f7628e`. Từ đó tới `31fd0c9` chỉ có ký tự tạm của Windows thay đổi, mã chạy trên macOS không đổi. Trừ những chỗ ghi "một phần" hoặc "phím giả", phím được gửi ở tầng bàn phím và phím trước nhả sau phím sau, như gõ tay. Các chuỗi thường dùng: `haf nooij`, `s]ar`, `raf`, `dduwowngf`.
+
+| Nơi gõ | Đúng | Ghi chú |
+|---|---:|---|
+| Teams, chat với chính mình, `@`, ô tìm kiếm | 25/25 | 18 ca tầng bàn phím, 7 ca phím giả |
+| Trang dsvn.vn thật trong Edge, ứng dụng đã cài | 8/8 | |
+| ChatGPT | 6/6 | |
+| TextEdit | 4/4 | |
+| Spotlight, ứng dụng đã cài | 8/8 | phím giả |
+| Word, tài liệu trống | 1/1 | câu `haf nooij s]ar` |
+| Excel, gõ thẳng lên ô trống | 1/1 | câu `haf nooij s]ar` |
+| PowerPoint, khung chữ | 0/2 | 0.3.8 cũng vậy. Đã sửa, xem bên dưới |
+
+Chrome, Edge, WebKit và Firefox 162.0.2 đã đo trên cùng mã, xem [nhận diện theo khả năng](capability-detection.md).
+
+### PowerPoint
+
+Ở `31fd0c9`, `haf nooij s]ar` giữ nguyên phím gốc trong khung chữ. Đã sửa ngay sau đó bằng quy tắc 11 ở [nhận diện theo khả năng](capability-detection.md). Đo lại trên bản sửa, phím gửi ở tầng bàn phím:
+
+| Việc đã thử | Kết quả |
+|---|---|
+| 16 câu trong khung chữ, 45 đến 130 ms mỗi phím, có câu sửa bằng phím xoá | 16/16 |
+| Hai ô bảng | 2/2 |
+| Đang gõ dở thì bấm sang ảnh rồi gõ tiếp ngay, 0 đến 300 ms sau cú bấm | 6/6 lượt không có phím xoá nào tới ảnh |
+| Gõ khi chọn tất cả các hình, và khi ở danh sách trang | không hình hay trang nào mất |
+
+Sau khi sửa, đã chạy lại trên cùng bản: `cargo test` 108/108, `scripts/test.py`, `build/web-test`, `build/preview`, Chrome 24/24, Word, ô Excel và TextEdit đều đúng. Quy tắc mới chỉ xét khi tiêu điểm là khung cuộn.
+
+Bản ứng dụng 0.3.9 (28) dựng cục bộ, đã cấp quyền Trợ năng: PowerPoint 5/5 câu và 3/3 lượt bấm sang ảnh, dsvn.vn trong Edge 8/8, ChatGPT 6/6, ô tìm kiếm Teams 4/4, Spotlight 3/3. Khung soạn và `@` trong Teams chưa gõ lại sau bản sửa.
+
+### Giới hạn của kết luận
+
+- Chưa có người gõ tay trên bản này ở những nơi trong bảng.
+- Hộp chữ vẽ trong Excel không nhận tiếng Việt, vì Excel không báo tiêu điểm nào ở đó.
+- Chưa thử Safari thật, Telegram, game, macOS 26 và máy Intel.
+- Zalo chỉ đo trên bản trước các quy tắc 8 đến 10.
+- Gói đã ký và công chứng chưa được dựng khi viết mục này.

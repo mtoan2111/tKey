@@ -27,6 +27,7 @@ Trước đây tKey giữ nhiều danh sách mã ứng dụng: trình duyệt Ch
 8. **Chữ mới không đi trên phím đang giữ.** Khi sửa dấu, tKey gửi chữ mới bằng một phím chữ cái giả. Nếu người dùng chưa nhả đúng phím đó, ứng dụng coi là phím lặp và bỏ chữ: `haf` ra `h`, `s]ar` ra `sa`. Trước đây tKey hỏi hệ thống phím nào đang giữ (`CGEventSource.keyState`). Trong ứng dụng đã cài, hệ thống trả lời là không giữ dù phím đang giữ (chưa rõ vì sao, cùng mã đó chạy từ Terminal thì trả lời đúng). Giờ tKey tự ghi phím nhấn và nhả từ chính các sự kiện nó nhận.
 9. **Phím chỉ thêm chữ cũng dùng được khi danh sách gợi ý đang mở** (`]`, `[`, `w` đầu từ), với cùng điều kiện như mục 2: phải đọc thấy chữ vừa gõ trước con trỏ.
 10. **Phím dấu gõ ngay sau khi đặt con trỏ** (`s`, `f`, `r`, `x`, `j`) được thử cho từ có sẵn trước. Nếu không có từ nào nhận dấu, hoặc con trỏ vừa sang ô khác, nó là chữ đầu của từ mới và được ghi nhớ như mọi chữ khác.
+11. **Ô chữ ẩn trên một vùng vẽ.** PowerPoint không mô tả ô chữ trên trang chiếu, nhưng tiêu điểm vẫn cho biết phím đi đâu. Khi đang gõ chữ, hoặc đang chọn đúng một khung chữ hay bảng, nó báo khung cuộn (`AXScrollArea`) quanh vùng vẽ. Khi chọn ảnh, chọn nhiều hình, không chọn gì, xếp trang hoặc trình chiếu, nó báo vùng vẽ (`AXLayoutArea`) hoặc danh sách trang. Khung cuộn tự nó không dùng phím, nên tKey coi trường hợp đầu là ô chữ và sửa bằng phím. Các trường hợp sau luôn để phím đi thẳng, vì ở đó phím xoá sẽ xoá mất hình. Tiêu điểm được đọc lại ngay trước mỗi lần xoá.
 
 Phần còn theo chữ là nhãn thanh địa chỉ (`address_label` trong `core/lib.rs`). Đó là nhãn giao diện, không phải tên ứng dụng, và dùng chung với Windows. Trên Windows chỉ còn một tên: `League of Legends.exe`, để gợi ý sẵn chế độ game khi người dùng thêm ứng dụng.
 
@@ -72,7 +73,7 @@ Người dùng đã gõ tay đúng ở ô Ga đi của dsvn.vn và ô địa ch�
 ### Phím mà tKey gửi đi
 
 - **Phím xoá có mã vật lý (scan code) như phím thật.** Phần mềm điều khiển từ xa chuyển tiếp mã này. AnyDesk bỏ qua phím xoá không có mã, nên máy bên kia hiện `chao·ào` thay vì `chào`.
-- **Ký tự tạm là một chữ cái (`ŋ`), không phải `·`.** PowerPoint coi `·` là dấu ngắt từ, viết hoa đầu câu, rồi dùng phím xoá kế tiếp để hoàn tác việc đó. Từ đầu câu vì vậy thừa một chữ: `haà`. macOS vẫn dùng `·`, chưa đo PowerPoint ở đó.
+- **Ký tự tạm là một chữ cái (`ŋ`), không phải `·`.** PowerPoint coi `·` là dấu ngắt từ, viết hoa đầu câu, rồi dùng phím xoá kế tiếp để hoàn tác việc đó. Từ đầu câu vì vậy thừa một chữ: `haà`. macOS vẫn dùng `·`, nhưng không dùng ký tự tạm trong PowerPoint.
 
 | Nơi gõ, 45 đến 70 ms mỗi phím | Trước | Sau |
 |---|---:|---:|
@@ -139,6 +140,7 @@ Phím giả gửi bằng `CGEvent` **không** làm lộ lỗi ở mục 8, vì v
 | Firefox 162.0.2, 3 loại ô | `sa` | đúng mọi lượt |
 | Từ đầu tiên sau khi chuyển ô, `s]ar`, `raf` (Chrome, Edge, WebKit, Firefox) | sai trong ô có gợi ý | đúng mọi lượt |
 | Edge, trang dsvn.vn thật, ứng dụng đã cài, 8 ca, 70 đến 110 ms | chưa đo | 8/8 |
+| Teams, chat với chính mình, `@` và ô tìm kiếm (18 ca tầng bàn phím, 7 ca phím giả) | `sa` | 25/25 |
 
 Kiểm thử mới về sửa phím nên gửi phím ở tầng này.
 
@@ -148,4 +150,5 @@ Kiểm thử mới về sửa phím nên gửi phím ở tầng này.
 - **Ô tự điền trong Chrome ở 15 ms mỗi phím**: một lần ra `haf nội`, không lặp lại trong 16 ca sau. Người thật không gõ tới tốc độ này.
 - **Unicode tổ hợp**: lùi con trỏ về từ `vang` rồi gõ `x` ra `vangx`. Bản cũ cũng vậy.
 - **Trình khởi chạy vừa khởi động lần đầu** có thể lỡ một hai phím đầu, vì tKey chưa từng hỏi nó.
-- **Chưa thử**: bản sửa mục 8 đến 10 trong Teams và bằng tay người, Safari thật, Telegram, Raycast và Alfred thật, macOS 26, game, Windows.
+- **Hộp chữ vẽ trong Excel trên macOS** không nhận tiếng Việt. Excel không báo tiêu điểm nào ở đó, nên không phân biệt được chữ với hình. Ô bảng tính vẫn gõ đúng.
+- **Chưa thử**: bản sửa mục 8 đến 10 bằng tay người và trong Zalo, Safari thật, Telegram, Raycast và Alfred thật, macOS 26, game.
