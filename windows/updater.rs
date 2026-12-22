@@ -17,7 +17,9 @@ enum Step {
     Ready(String, Vec<u8>),
     Started,
 }
-type Task = JoinHandle<Result<Step, &'static str>>;
+// What the user is told, and whether trying again soon can help.
+struct Failure(&'static str, bool);
+type Task = JoinHandle<Result<Step, Failure>>;
 thread_local! {
     pub(super) static INSTALLING:Cell<bool>=const{Cell::new(false)};
     static TASK:RefCell<Option<Task>>=const{RefCell::new(None)};
@@ -25,6 +27,8 @@ thread_local! {
     static STATUS:RefCell<String>=RefCell::new("Nguồn cập nhật · GitHub Releases".into());
     static PROMPT:Cell<bool>=const{Cell::new(false)};
     static CONFIRMED:Cell<bool>=const{Cell::new(false)};
+    // When the check now running began, kept until its result is known.
+    static CHECKING:Cell<Option<u64>>=const{Cell::new(None)};
 }
 pub(super) fn status() -> String {
     STATUS.with_borrow(Clone::clone)
@@ -39,16 +43,22 @@ unsafe fn display(s: &str) {
     SetWindowTextW(child(CHECK_UPDATE), text);
     redraw();
 }
-fn explain(e: update::Error) -> &'static str {
-    match e {
+fn explain(e: update::Error) -> Failure {
+    let note = match e {
         update::Error::Empty => "Chưa có bản phát hành trên GitHub.",
         update::Error::Signature => "Chữ ký không hợp lệ. Đã huỷ cập nhật.",
         update::Error::Missing => "Thiếu gói Windows hoặc tệp chữ ký.",
         update::Error::Metadata => "Thông tin bản phát hành không hợp lệ.",
         update::Error::Network => "Không kết nối được GitHub. Hãy thử lại sau.",
-    }
+    };
+    Failure(note, e == update::Error::Network)
 }
-unsafe fn start(note: &str, job: impl FnOnce() -> Result<Step, &'static str> + Send + 'static) {
+// A check that never reached GitHub is not today's check: the next timer tick
+// tries again. Every other result, a refused release too, waits a day.
+fn counts(result: &Result<Step, Failure>) -> bool {
+    !matches!(result, Err(Failure(_, true)))
+}
+unsafe fn start(note: &str, job: impl FnOnce() -> Result<Step, Failure> + Send + 'static) {
     TASK.replace(Some(thread::spawn(job)));
     EnableWindow(child(CHECK_UPDATE), 0);
     SetTimer(WINDOW.get(), POLL, 300, None);
@@ -74,7 +84,7 @@ pub(super) unsafe fn check(manual: bool) {
     if !manual && (!PREFS.get().automatic || (now >= last && now - last < 86400)) {
         return;
     }
-    write_string(KEY, w!("LastUpdateCheck"), &now.to_string());
+    CHECKING.set(Some(now));
     let preload = PREFS.get().preload;
     start("Đang kiểm tra GitHub…", move || {
         let Some(v) = update::check().map_err(explain)? else {
@@ -87,10 +97,10 @@ pub(super) unsafe fn check(manual: bool) {
         }
     });
 }
-fn fetch(v: String) -> Result<Step, &'static str> {
+fn fetch(v: String) -> Result<Step, Failure> {
     let package = update::download(&v).map_err(explain)?;
-    let image =
-        crate::win_package::image(&package).map_err(|_| "Gói cập nhật Windows không hợp lệ.")?;
+    let image = crate::win_package::image(&package)
+        .map_err(|_| Failure("Gói cập nhật Windows không hợp lệ.", false))?;
     Ok(Step::Ready(v, image))
 }
 unsafe fn ask() {
@@ -139,7 +149,10 @@ unsafe fn install() {
     INSTALLING.set(true);
     start("Đang cài bản cập nhật…", move || {
         replace_image(&image).map_err(|_| {
-            "Không thể thay tKey.exe. Hãy kiểm tra quyền ghi hoặc tải gói Windows trên GitHub."
+            Failure(
+                "Không thể thay tKey.exe. Hãy kiểm tra quyền ghi hoặc tải gói Windows trên GitHub.",
+                false,
+            )
         })?;
         Ok(Step::Started)
     })
@@ -153,7 +166,13 @@ pub(super) unsafe fn poll() {
     EnableWindow(child(CHECK_UPDATE), 1);
     INSTALLING.set(false);
     let confirmed = CONFIRMED.replace(false);
-    match job.join().unwrap_or(Err("Không thể kiểm tra cập nhật.")) {
+    let result = job
+        .join()
+        .unwrap_or(Err(Failure("Không thể kiểm tra cập nhật.", false)));
+    if let Some(began) = CHECKING.take().filter(|_| counts(&result)) {
+        write_string(KEY, w!("LastUpdateCheck"), &began.to_string());
+    }
+    match result {
         Ok(Step::Current) => {
             READY.take();
             display("Bạn đang dùng phiên bản mới nhất.");
@@ -173,7 +192,7 @@ pub(super) unsafe fn poll() {
         Ok(Step::Started) => {
             DestroyWindow(WINDOW.get());
         }
-        Err(note) => {
+        Err(Failure(note, _)) => {
             display(note);
             if confirmed {
                 message(note);
@@ -219,4 +238,24 @@ fn replace_image(image: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(staged);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_check_that_reached_github_counts_for_the_day() {
+        assert!(!counts(&Err(explain(update::Error::Network))));
+        for refused in [
+            update::Error::Empty,
+            update::Error::Signature,
+            update::Error::Missing,
+            update::Error::Metadata,
+        ] {
+            assert!(counts(&Err(explain(refused))));
+        }
+        assert!(counts(&Ok(Step::Current)));
+        assert!(counts(&Ok(Step::Available("9.9.9".into()))));
+    }
 }

@@ -1662,6 +1662,15 @@ fn stroke(unit: u16, release: bool) -> KEYBDINPUT {
     }
 }
 
+/// Whether the edit starts with the temporary character that replaces a
+/// selected completion. An address bar always gets it. Elsewhere the option
+/// asks for it, but a native control reports its selection: with nothing
+/// selected there is no completion, and a field that is full refuses the
+/// character, so the Backspace sent for it would remove a letter instead.
+fn temporary(address: bool, completion: bool, selection: Option<(usize, usize)>) -> bool {
+    address || (completion && selection.is_none_or(|(start, end)| start != end))
+}
+
 unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     let vk = event.vkCode as u8;
     let first = !up
@@ -2399,7 +2408,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     }
     let mut units = [0; 2 * crate::CAPACITY + 2];
     let n = crate::sequence(
-        address || (prefs.completion && !correcting),
+        temporary(address, prefs.completion && !correcting, native_range),
         edit.erase,
         &edit.units[..edit.count],
         &mut units,
@@ -2564,6 +2573,17 @@ mod tests {
         assert_eq!(crate::sequence(true, 1, &[0xe0], &mut units), 4);
         assert!(char::from_u32(units[0].into()).is_some_and(char::is_alphabetic));
         assert_eq!(units[1..], [8, 8, 0xe0]);
+    }
+
+    #[test]
+    fn a_native_field_with_nothing_selected_gets_no_temporary_character() {
+        // The selection is unknown outside native controls: keep the option.
+        assert!(temporary(false, true, None));
+        assert!(temporary(false, true, Some((3, 9))));
+        assert!(!temporary(false, true, Some((10, 10))));
+        assert!(!temporary(false, false, None));
+        // An address bar completes after the selection was read.
+        assert!(temporary(true, false, Some((10, 10))));
     }
 
     #[test]

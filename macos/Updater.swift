@@ -44,7 +44,9 @@ final class Updater: ObservableObject {
         return (code, String(cString: buffer))
       }.value
       busy = false
-      prefs.set(now, forKey: "lastUpdateCheck")
+      // A check that never reached GitHub is not today's check: the next
+      // timer tick tries again. Every other result waits a day.
+      if status != -1 { prefs.set(now, forKey: "lastUpdateCheck") }
       if status < 0 {
         message = Self.error(status)
         return
@@ -102,6 +104,8 @@ final class Updater: ObservableObject {
       }.value
       busy = false
       guard code == 0, !data.isEmpty else {
+        // The release is known but was not fetched: look again at the next tick.
+        if code == -1 { prefs.removeObject(forKey: "lastUpdateCheck") }
         message = Self.error(code)
         return
       }
