@@ -179,7 +179,7 @@ pub fn address_label(name: &str) -> bool {
         label,
         "omnibox" | "omniboxviewviews" | "urlbar" | "urlbar-input"
             | "url bar" | "address bar" | "location bar" | "smart search field"
-            | "thanh địa chỉ"
+            | "thanh địa chỉ" | "web_browser_address_and_search_field"
     ) || [
         "address and search", "address or search", "search or enter website",
         "search or type url", "search or enter address", "thanh địa chỉ và tìm",

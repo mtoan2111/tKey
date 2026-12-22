@@ -6,10 +6,19 @@ import Carbon.HIToolbox
 // element while redrawing. Never reuse the previous element on failure.
 struct AXBudget {
   private let end: TimeInterval
+  private let attempts: [TimeInterval]
 
-  init(limit: TimeInterval = 0.045) {
+  init(limit: TimeInterval = 0.045, attempts: [TimeInterval] = [0.015, 0.030]) {
     end = ProcessInfo.processInfo.systemUptime + limit
+    self.attempts = attempts
   }
+
+  // An application answers on the thread that also takes its keys. While it is
+  // busy, for example with its first window or the first results of a search, it
+  // cannot show a letter either, so waiting for it costs nothing.
+  static func patient() -> AXBudget { AXBudget(limit: 0.3, attempts: [0.015, 0.030, 0.25]) }
+
+  var isSpent: Bool { !canWait(0.002) }
 
   func canWait(_ duration: TimeInterval) -> Bool {
     ProcessInfo.processInfo.systemUptime + duration + 0.001 < end
@@ -19,7 +28,7 @@ struct AXBudget {
     _ element: AXUIElement, retryMissingFocus: Bool = false,
     _ read: () -> AXError
   ) -> Bool {
-    for limit in [0.015, 0.030] {
+    for limit in attempts {
       let remaining = end - ProcessInfo.processInfo.systemUptime
       guard remaining > 0.001,
         AXUIElementSetMessagingTimeout(element, Float(min(limit, remaining))) == .success
@@ -48,57 +57,6 @@ private func asElement(_ value: Any?) -> AXUIElement? {
   guard let value = value as CFTypeRef?, CFGetTypeID(value) == AXUIElementGetTypeID()
   else { return nil }
   return (value as! AXUIElement)
-}
-
-// Chromium text boxes remove one code point per Backspace, so a letter with
-// combining marks takes several. Cocoa ones remove the whole letter.
-private let chromiumIDs: Set<String> = [
-  "com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta",
-  "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
-  "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium",
-  "com.coccoc.Coccoc", "com.coccoc.CocCoc", TeamsAccessibility.host,
-]
-
-private let browserIDs: Set<String> = [
-  "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome",
-  "com.google.Chrome.canary", "com.google.Chrome.beta", "org.mozilla.firefox",
-  "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser",
-  "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.chromium.Chromium",
-  "com.coccoc.Coccoc", "com.coccoc.CocCoc", "app.zen-browser.zen",
-]
-
-// New Teams hosts its editor in a separate WebView2 app. The host may
-// have no AXFocusedUIElement until the renderer has accessibility enabled.
-enum TeamsAccessibility {
-  static let host = "com.microsoft.teams2"
-  static let helper = host + ".helper"
-
-  static func isWebView(_ url: URL?, in bundle: URL) -> Bool {
-    let root = bundle.appendingPathComponent("Contents/Helpers/Microsoft Teams WebView.app").path
-    guard let path = url?.standardizedFileURL.path else { return false }
-    return path == root || path.hasPrefix(root + "/Contents/Frameworks/")
-  }
-
-  static func prepare(_ app: NSRunningApplication) {
-    guard app.bundleIdentifier == host, !app.isTerminated, let bundle = app.bundleURL else {
-      return
-    }
-    let children = NSRunningApplication.runningApplications(withBundleIdentifier: helper)
-      .filter { isWebView($0.bundleURL, in: bundle) }
-    for process in [app] + children where !process.isTerminated {
-      let target = AXUIElementCreateApplication(process.processIdentifier)
-      guard AXUIElementSetMessagingTimeout(target, 0.15) == .success else { continue }
-      let key = "AXEnhancedUserInterface" as CFString
-      var value: CFTypeRef?
-      if AXUIElementCopyAttributeValue(target, key, &value) == .success,
-        (value as? Bool) == true
-      {
-        continue
-      }
-      // WebView2 can apply the flag even when the setter reports notImplemented.
-      _ = AXUIElementSetAttributeValue(target, key, kCFBooleanTrue)
-    }
-  }
 }
 
 struct Hotkey {
@@ -149,7 +107,7 @@ struct ShiftGesture {
 }
 
 // Applications whose Accessibility range edit does not work (the setter says
-// "done" but the selection or the text never changes: ChatGPT, Chromium...).
+// "done" but the selection or the text never changes).
 // Learned while typing, so a new application needs no entry in any list: its
 // edits use the verified key-event path from then on.
 struct RangeTrust {
@@ -254,12 +212,31 @@ final class Input {
   private var activationMonitor: NSObjectProtocol?
   private var wakeMonitor: NSObjectProtocol?
   private var prepared: pid_t = -1
-  private var teamsRefresh: TimeInterval = 0
+  private var embedRefresh: TimeInterval = 0
   private var pid: pid_t = -1
-  private var spotlight: NSRunningApplication?
-  private var searchPanel = false
-  private var browser = false
+  private let panel = KeyboardPanel()
+  // The keyboard belongs to a window above the active application.
+  private var overlay = false
+  // No Dock icon: a menu bar application or a system panel.
+  private var agent = false
+  // A search box there completes inline and rewrites its text as results arrive.
+  private var searching = false
+  private var searchWord = SearchWord()
+  private var stalls = 0
+  private var released: TimeInterval = 0
+  // The word as it was before each of the last keys.
+  private var history: [DeliveredSuffix] = []
+  // How many of these keys arrived back to back. The system hands such a group
+  // to the application only after the last of them.
+  private var queued = 0
+  // When a field did not show the word in time. Some never will, for example
+  // one that refuses accents. Do not hold up every word there.
+  private var gaveUp: [TimeInterval] = []
+  private var host = AppTraits()
   private var traits = EditorTraits()
+  // Accessibility points at a suggestion while the keys still go to `focus`.
+  // Counts the keys delivered since then.
+  private var away: Int?
   private var locationShortcut = false
   private var address = false
   private var focus: AXUIElement?
@@ -275,8 +252,6 @@ final class Input {
   private var appID = ""
   // True between the real Backspace press and its release.
   private var backspaceDown = false
-  private var codePointErase = false
-  private var needsVerifiedRange = false
 
   private static let tag: Int64 = 0x744b_6579
   var toggle: () -> Void = {}
@@ -285,35 +260,6 @@ final class Input {
       reset()
       if enabled { prepareFrontApp() }
     }
-  }
-
-  static func eraseByCodePoint(_ id: String, electron: Bool) -> Bool {
-    electron || chromiumIDs.contains(id)
-  }
-
-  static func eraseByCodePoint(inBar: Bool, target: Bool) -> Bool { target && !inBar }
-
-  // The embedded editor can accept Backspace but interpret the rewritten
-  // physical event as its original key. Never start that two-step edit there.
-  // The ChatGPT desktop app is "com.openai.codex": it ignores an AXSelectedText
-  // write, so a tone key would be dropped ("chaof" gave "chao"). It keeps the
-  // split-key event path that worked in 0.3.8.
-  static func requiresRangeEdit(_ identifier: String?) -> Bool {
-    guard let id = identifier?.lowercased() else { return false }
-    return ["com.openai.chat", "com.openai.chatgpt", "com.openai.atlas"]
-      .contains { id == $0 || id.hasPrefix($0 + ".") }
-  }
-
-  static func isBrowser(_ id: String) -> Bool { browserIDs.contains(id) }
-
-  // Replace text through the Accessibility range setter only where it is
-  // known to work. Chromium browsers (Chrome, Edge, ...) acknowledge a write
-  // to AXSelectedText without changing the text, so an edit there would
-  // drop the key and reset the word: "dow" then "w" would give "do" + "ư".
-  // They keep the verified event path. Apps that require a range edit
-  // (ChatGPT, Atlas, Codex) are unchanged.
-  static func rangeEdit(strict: Bool, browser: Bool, codePointErase: Bool) -> Bool {
-    strict || (browser && !codePointErase)
   }
 
   // The setter answered "done" but the selection never moved: the application
@@ -330,27 +276,6 @@ final class Input {
     selectionIntact && textUnchanged && laterUnchanged
   }
 
-  static func isElectron(_ bundle: URL?) -> Bool {
-    bundle.map {
-      FileManager.default.fileExists(
-        atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
-    } ?? false
-  }
-
-  static func webFlag(_ id: String, electron: Bool) -> String? {
-    if id == "com.openai.codex" { return "AXEnhancedUserInterface" }
-    if electron { return "AXManualAccessibility" }
-    if browserIDs.contains(id)
-      && ![
-        "com.apple.Safari", "com.apple.SafariTechnologyPreview",
-        "org.mozilla.firefox", "app.zen-browser.zen",
-      ].contains(id)
-    {
-      return "AXEnhancedUserInterface"
-    }
-    return nil
-  }
-
   // Preparation never holds an editor or its text. A cold provider may
   // appear after activation, or be replaced while the app stays in front.
   private var retryAfter: TimeInterval = 0
@@ -363,52 +288,47 @@ final class Input {
     retryDelay = min(4, retryDelay * 2)
     let owner = pid
     DispatchQueue.main.async { [weak self] in
-      guard let self, self.pid == owner,
-        NSWorkspace.shared.frontmostApplication?.processIdentifier == owner else { return }
-      self.prepareFrontApp(retry: true)
+      guard let self, self.pid == owner else { return }
+      if self.overlay {
+        if let app = NSRunningApplication(processIdentifier: owner) { self.prepare(app, retry: true) }
+      } else if NSWorkspace.shared.frontmostApplication?.processIdentifier == owner {
+        self.prepareFrontApp(retry: true)
+      }
     }
   }
 
   private func prepareFrontApp(retry: Bool = false) {
-    guard tap != nil, enabled, let app = NSWorkspace.shared.frontmostApplication,
-      app.processIdentifier != getpid()
-    else { return }
+    guard let app = NSWorkspace.shared.frontmostApplication else { return }
+    prepare(app, retry: retry)
+  }
+
+  private func prepare(_ app: NSRunningApplication, retry: Bool = false) {
+    guard tap != nil, enabled, app.processIdentifier != getpid() else { return }
     let pid = app.processIdentifier
-    let id = app.bundleIdentifier ?? ""
     let now = ProcessInfo.processInfo.systemUptime
-    // The helper has a different process from the editor's owner.
-    let refreshHelper = id == TeamsAccessibility.host && (prepared != pid || now >= teamsRefresh)
-    guard retry || prepared != pid || refreshHelper else { return }
-    if refreshHelper { teamsRefresh = now + 5 }
+    let traits = AppTraits.of(app)
+    // An embedded web view can restart while its host stays in front.
+    let refresh = traits.embeds && (prepared != pid || now >= embedRefresh)
+    guard retry || prepared != pid || refresh else { return }
+    if refresh { embedRefresh = now + 5 }
     if prepared != pid {
       retryDelay = 0.5
       retryAfter = now + retryDelay
     }
     prepared = pid
-    let bundle = app.bundleURL
+    let above = overlay && pid == self.pid
     DispatchQueue.global(qos: .userInitiated).async {
-      if refreshHelper { TeamsAccessibility.prepare(app) }
       let target = AXUIElementCreateApplication(pid)
       guard AXUIElementSetMessagingTimeout(target, 0.15) == .success else { return }
       var role: CFTypeRef?
       _ = AXUIElementCopyAttributeValue(target, "AXRole" as CFString, &role)
-      if let flag = Self.webFlag(id, electron: Self.isElectron(bundle)) {
-        var enabled: CFTypeRef?
-        if AXUIElementCopyAttributeValue(target, flag as CFString, &enabled) != .success
-          || (enabled as? Bool) != true
-        {
-          let result = AXUIElementSetAttributeValue(target, flag as CFString, kCFBooleanTrue)
-          if flag == "AXManualAccessibility" && result == .attributeUnsupported {
-            _ = AXUIElementSetAttributeValue(
-              target, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-          }
-        }
-      }
+      WebAccessibility.enable(app, traits: traits)
       // Do not use the 15/30 ms per-key timeouts for cold initialization.
       // Prime only focus and role, including providers without a web flag.
       for delay in [0.0, 0.06, 0.18] {
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
-        guard app.isActive, !app.isTerminated, !IsSecureEventInputEnabled() else { return }
+        guard app.isActive || above, !app.isTerminated, !IsSecureEventInputEnabled()
+        else { return }
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(target, "AXFocusedUIElement" as CFString, &raw)
           == .success, let field = asElement(raw) else { continue }
@@ -423,6 +343,8 @@ final class Input {
   private func forget() {
     tk_reset()
     delivered.clear()
+    history.removeAll()
+    queued = 0
   }
 
   private func navigate(_ allowed: Bool) {
@@ -456,6 +378,8 @@ final class Input {
     locationShortcut = false
     address = false
     focus = nil
+    away = nil
+    searchWord.clear()
   }
 
   private func stop() {
@@ -476,26 +400,15 @@ final class Input {
     reset()
   }
 
-  private func preparePanel() {
-    guard spotlight?.isTerminated != false else { return }
-    spotlight = NSRunningApplication.runningApplications(
-      withBundleIdentifier: "com.apple.Spotlight"
-    )
-    .first { $0.bundleURL?.path == "/System/Library/CoreServices/Spotlight.app" }
-  }
-
   func start() -> InputStatus {
     guard AXIsProcessTrusted() else {
       if tap != nil { stop() }
       return .accessibility
     }
-    preparePanel()
     if let tap, CFMachPortIsValid(tap) {
       if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
       if CGEvent.tapIsEnabled(tap: tap) {
-        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == TeamsAccessibility.host {
-          prepareFrontApp()
-        }
+        prepareFrontApp()
         return .ready
       }
     }
@@ -547,7 +460,8 @@ final class Input {
       if active?.processIdentifier != self?.pid { self?.reset() }
       // A previous activation may have ended before the provider was ready.
       self?.prepared = -1
-      self?.teamsRefresh = 0
+      self?.embedRefresh = 0
+      self?.panel.expect()
       self?.prepareFrontApp()
       if self?.gamePID != active?.processIdentifier {
         self?.gamePID = active?.processIdentifier ?? -1
@@ -560,6 +474,7 @@ final class Input {
       .leftMouseDown, .rightMouseDown, .otherMouseDown,
     ]) { [weak self] event in
       guard let self else { return }
+      self.panel.expect()
       if self.gameMode != 0 && !self.chatting && self.pendingRange == nil { return }
       self.navigate(event.type == .leftMouseDown && event.clickCount == 1)
     }
@@ -588,33 +503,48 @@ final class Input {
       ].contains(role)
   }
 
-  // Spotlight is a non-activating panel. The frontmost application
-  // and even the system-wide AX focus can still belong to the window behind it.
+  // The application whose window holds the keyboard, usually the active one.
   private func target(_ budget: AXBudget) -> NSRunningApplication? {
     guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
-    guard let panel = spotlight, front.processIdentifier != panel.processIdentifier
-    else { return front }
-    let app = AXUIElementCreateApplication(panel.processIdentifier)
-    var window: CFTypeRef?
-    var result = AXError.failure
-    let found = budget.query(app) {
-      result = AXUIElementCopyAttributeValue(app, "AXFocusedWindow" as CFString, &window)
-      return result
+    switch panel.current(front: front) {
+    case .none: return front
+    case .app(let owner): return owner
+    case .unknown: return nil
     }
-    if found, asElement(window) != nil { return panel }
-    if result == .noValue || result == .attributeUnsupported { return front }
-    // Do not send deletions to an unconfirmed window behind a panel.
-    return nil
   }
 
   private func readFocus(_ budget: AXBudget) -> AXUIElement? {
     asElement(budget.attribute(AXUIElementCreateApplication(pid), "AXFocusedUIElement"))
   }
 
+  // Everything here is read from the focused element, never from the name of
+  // the application around it.
   struct EditorTraits {
     var role = ""
     var suggestions = false
     var contentEditable = false
+    var search = false
+    // Web content. The address bar of a browser is part of its own window.
+    var web = false
+    var chromium = false
+    // The control selects the rest of its own guess after the caret.
+    var completes = false
+
+    // Chromium removes one code point per Backspace in a page, so a letter with
+    // combining marks takes several. Its own controls, Cocoa, WebKit and Gecko
+    // remove the whole letter.
+    var codePointErase: Bool { chromium && web }
+
+    // Only a native control takes a verified range, for a tone. Web content is
+    // drawn by another process, which answers before it applies the write:
+    // Chromium drops it, and Gecko 162.0.2 inserts the text without replacing
+    // the range. Key events work in every engine.
+    var toneRange: Bool { !chromium && !web && !contentEditable }
+
+    // Web views can truncate a key that carries more than one unit.
+    var split: Bool { web || chromium || contentEditable || suggestions }
+
+    var singleLine: Bool { ["AXTextField", "AXComboBox", "AXSearchField"].contains(role) }
 
     func trustKey(_ provider: String) -> String {
       provider + "/" + role + (contentEditable ? "/rich" : "/plain")
@@ -631,9 +561,22 @@ final class Input {
     "AXRole", "AXSubrole", "AXEditable", "AXContentEditable",
     "AXEditableAncestor", "AXHighestEditableAncestor", "AXProtectedContent",
   ]
-  private static let typingKeys = editorKeys + ["AXAutocompleteValue", "AXHasPopup"]
+  // Text markers exist only in web content, whichever engine draws it.
+  // ChromeAXNodeId exists only in Chromium, in pages and in its own controls.
+  private static let typingKeys =
+    editorKeys + ["AXAutocompleteValue", "AXHasPopup", "AXStartTextMarker", "ChromeAXNodeId"]
 
-  private enum FocusGap { case picker, protectedField }
+  // Why an element did not lead to an editor. `parked` is where focus falls
+  // when a page or window has nothing focused.
+  private enum FocusGap { case passive, parked, protectedField }
+
+  // A missing attribute is returned as an error value inside the array.
+  private static func present(_ value: Any) -> Bool {
+    let value = value as CFTypeRef
+    if CFGetTypeID(value) == CFNullGetTypeID() { return false }
+    guard CFGetTypeID(value) == AXValueGetTypeID() else { return true }
+    return AXValueGetType(value as! AXValue) != .axError
+  }
 
   // Rich editors can focus a transient child. Use its verified editable
   // ancestor for both composition and the final target check.
@@ -657,21 +600,24 @@ final class Input {
       gap?(.protectedField)
       return nil
     }
-    // A popup may receive focus before the editor ever advertises it.
-    if gap != nil, ["AXRow", "AXList", "AXListBox", "AXMenu", "AXMenuItem", "AXOption"]
-      .contains(role) {
-      gap?(.picker)
-    }
+    gap?(["AXApplication", "AXWindow", "AXSheet", "AXWebArea", "AXScrollArea"].contains(role)
+      ? .parked : .passive)
     let parent = asElement(values[4]) ?? asElement(values[5])
     let editable =
       (values[2] as? Bool) == true || (values[3] as? Bool) == true
       || parent.map({ CFEqual(field, $0) }) == true
     func accepted() -> AXUIElement {
       if let describe {
+        let node = Self.present(values[10])
+        let autocomplete = values[7] as? String
+        // Older Chromium hosts publish neither attribute on their page.
+        let web = Self.present(values[9]) || (host.chromium && !node)
         describe(EditorTraits(
           role: role, suggestions: Self.hasSuggestions(
-            role: role, autocomplete: values[7] as? String, popup: (values[8] as? Bool) == true),
-          contentEditable: (values[3] as? Bool) == true))
+            role: role, autocomplete: autocomplete, popup: (values[8] as? Bool) == true),
+          contentEditable: (values[3] as? Bool) == true, search: subrole == "AXSearchField",
+          web: web, chromium: node || host.chromium,
+          completes: !web && ["inline", "both"].contains(autocomplete ?? "")))
       }
       return field
     }
@@ -712,11 +658,17 @@ final class Input {
     }
     let raw = readFocus(budget)
     var resolved = resolve(raw)
+    // A list of names, emoji or commands can take the accessibility focus while
+    // the editor keeps the keyboard. Keep the word. Nothing is erased until
+    // stillFocused has found the keys typed since then in that editor.
+    if resolved == nil, gap == .passive, focus != nil, !delivered.isEmpty {
+      if away == nil { away = 0 }
+      traits.suggestions = true
+      return generation == keyGeneration && !IsSecureEventInputEnabled()
+    }
     // Any editor can temporarily report no focus while showing suggestions.
     // Never infer the target from the old field or from matching text.
-    if resolved == nil, gap != .protectedField,
-      raw == nil || focus == nil || traits.suggestions || gap == .picker,
-      !IsSecureEventInputEnabled(), budget.canWait(0.002)
+    if resolved == nil, gap != .protectedField, !IsSecureEventInputEnabled(), budget.canWait(0.002)
     {
       Thread.sleep(forTimeInterval: 0.002)
       guard generation == keyGeneration, target(budget)?.processIdentifier == pid,
@@ -724,11 +676,17 @@ final class Input {
       else { return false }
       resolved = resolve(readFocus(budget))
     }
+    // No answer is not another field. Let a plain letter pass and keep the word.
+    // A deletion still needs an answer, in stillFocused.
+    if resolved == nil, gap == nil, raw == nil, focus != nil, budget.isSpent, stalls < 2 {
+      return generation == keyGeneration && !IsSecureEventInputEnabled()
+    }
     guard let field = resolved, generation == keyGeneration else { return false }
-    if searchPanel && (budget.attribute(field, "AXFocused") as? Bool) != true { return false }
+    if overlay && (budget.attribute(field, "AXFocused") as? Bool) != true { return false }
     // The row can be the only popup hint. Apply it to this event only,
     // and never transfer its suggestion state to an unrelated editor.
-    if gap == .picker, let focus, CFEqual(field, focus) { current.suggestions = true }
+    if away != nil, let focus, CFEqual(field, focus) { current.suggestions = true }
+    away = nil
     // A picker can open after the first key with no change of AX identity.
     if current.role != traits.role || current.contentEditable != traits.contentEditable
       || focus == nil
@@ -736,6 +694,7 @@ final class Input {
       appID = current.trustKey(providerID)
     }
     traits = current
+    searching = overlay ? current.singleLine : current.search && agent
     if let focus, CFEqual(field, focus) { return true }
     if focus != nil {
       pendingRange = nil
@@ -743,8 +702,10 @@ final class Input {
       locationShortcut = false
     }
     address = false
-    if !searchPanel {
-      let keys = ["AXIdentifier", "AXDescription", "AXPlaceholderValue", "AXTitle"]
+    if !overlay {
+      // The identifiers do not depend on the language of the browser.
+      let keys = ["AXIdentifier", "AXDOMIdentifier", "AXDOMClassList", "AXDescription",
+        "AXPlaceholderValue", "AXTitle"]
       var values: CFArray?
       if budget.query(
         field,
@@ -752,7 +713,7 @@ final class Input {
           AXUIElementCopyMultipleAttributeValues(field, keys as CFArray, [], &values)
         }), let metadata = values as? [Any], metadata.count == keys.count
       {
-        address = metadata.compactMap { $0 as? String }.contains {
+        address = metadata.flatMap { $0 as? [String] ?? [$0 as? String].compactMap { $0 } }.contains {
           tk_address_label($0)
             || (locationShortcut && ["url", "address", "địa chỉ"].contains($0.lowercased()))
         }
@@ -787,14 +748,17 @@ final class Input {
   // retried like a short caret, because a slow provider may lag behind.
   static func allowErase(
     _ erase: Int, inBar: Bool, requireMatch: Bool = false,
-    settling: Bool = false, read: () -> Caret, retry: (Int) -> Bool,
+    settling: Bool = false, lagging: () -> Bool = { false },
+    read: () -> Caret, retry: (Int) -> Bool,
     confirm: (Int) -> Bool? = { _ in nil }
   ) -> Bool {
     guard erase > 0 else { return true }
     var mismatched = false
     let retries = settling ? 5 : 3
     var selectionStart: Int?
-    for attempt in 0...retries {
+    // A field that still shows the word as it was a moment ago is only late, for
+    // example while the first letter opens a list. `retry` ends that wait.
+    for attempt in 0...64 {
       switch read() {
       case .unavailable:
         // Some editors never expose a range. A missing retry must not
@@ -819,7 +783,7 @@ final class Input {
             return true
           }
         }
-        guard attempt < retries, retry(attempt) else { return false }
+        guard attempt < (settling && lagging() ? 64 : retries), retry(attempt) else { return false }
       }
     }
     return false
@@ -873,6 +837,9 @@ final class Input {
     // permission for a later destructive edit in an unreadable control.
     private(set) var uncertain = false
 
+    var isEmpty: Bool { plain.isEmpty }
+    var count: Int { plain.count }
+
     mutating func clear() {
       uncertain = false
       plain.removeAll(keepingCapacity: true)
@@ -908,7 +875,8 @@ final class Input {
       if full && plain.count < erase { return nil }
       let expected = plain.suffix(erase)
       guard !expected.isEmpty, let actual = read(expected.count) else { return nil }
-      return expected.elementsEqual(actual)
+      // A rich editor stores some spaces as no-break spaces.
+      return expected.elementsEqual(actual) { $0 == $1 || ($0 == 0x20 && $1 == 0xa0) }
     }
   }
 
@@ -1215,14 +1183,10 @@ final class Input {
   // the read-only AX queries above it must never be retried.
   private func replaceRange(
     in field: AXUIElement, budget: AXBudget, text: ArraySlice<UInt16>,
-    replacing: Int? = nil, web: Bool = false, requireSuffix: Bool = false,
     verify: () -> Bool
   ) -> Bool? {
-    // A repeated Telex shape key can restore multiple plain letters.
-    // The selected source and the committed output need not be the same size.
-    let count = replacing ?? text.count
-    guard !text.isEmpty, text.count <= 12, (web || (!browser && !codePointErase)), !searchPanel,
-      count > 0, count <= 12, rangeTrust.trusts(appID), budget.canWait(0.006),
+    let count = text.count
+    guard count > 0, count <= 12, traits.toneRange, !searching, rangeTrust.trusts(appID), budget.canWait(0.006),
       let role = budget.attribute(field, "AXRole") as? String,
       role == "AXTextArea" || role == "AXTextField"
     else { return nil }
@@ -1250,8 +1214,7 @@ final class Input {
     // selection was made yet, so the verified event path remains available.
     guard let original = units(before: pos, count: count, in: field, budget)
     else { return nil }
-    let matches = delivered.matches(erase: count, full: requireSuffix, read: { Array(original.suffix($0)) })
-    if matches == false || (requireSuffix && matches != true) {
+    if delivered.matches(erase: count, read: { Array(original.suffix($0)) }) == false {
       return false
     }
     let start = pos - count
@@ -1285,7 +1248,7 @@ final class Input {
           }
         }
         range.lateUntil = ProcessInfo.processInfo.systemUptime + 0.15
-        if unsent, count == text.count,
+        if unsent,
           delivered.matches(erase: count, full: true, read: { Array(original.suffix($0)) }) == true {
           range.unsent = Array(text)
           range.editUntil = range.lateUntil
@@ -1401,25 +1364,56 @@ final class Input {
     return false
   }
 
+  // Accessibility names a suggestion, a message or another passive element, but
+  // the keys may still go to the editor. Typing alone moved the focus, or the
+  // word would have been dropped. Accept the editor when the element belongs to
+  // a list, or when a key pressed since then is waiting to be found in it.
+  private func remains(_ field: AXUIElement, behind raw: AXUIElement, _ budget: AXBudget) -> Bool {
+    guard editor(field, budget).map({ CFEqual(field, $0) }) == true else { return false }
+    if let away, away > 0 { return true }
+    var element = raw
+    for _ in 0..<5 {
+      var result: CFArray?
+      guard
+        budget.query(element, {
+          AXUIElementCopyMultipleAttributeValues(
+            element, ["AXRole", "AXParent"] as CFArray, [], &result)
+        }), let values = result as? [Any], values.count == 2, let role = values[0] as? String
+      else { return false }
+      if ["AXList", "AXMenu", "AXTable", "AXOutline", "AXGrid"].contains(role) { return true }
+      guard let parent = asElement(values[1]) else { return false }
+      element = parent
+    }
+    return false
+  }
+
   private func stillFocused(
     _ budget: AXBudget, erase: Int32, inBar: Bool, verifyEnd: Bool = false
   ) -> Bool {
     guard let focus else { return false }
+    // The text of the editor is then the only evidence that it has the keyboard.
+    var aside = false
     func sameTarget(afterWait: Bool = false) -> Bool {
       guard !IsSecureEventInputEnabled(),
         target(budget)?.processIdentifier == pid,
         let raw = readFocus(budget)
       else { return false }
       if !afterWait && CFEqual(focus, raw) { return true }
-      return editor(raw, budget).map { CFEqual(focus, $0) } == true
+      var gap: FocusGap?
+      if let owner = editor(raw, budget, gap: { gap = $0 }) { return CFEqual(focus, owner) }
+      guard erase > 0, gap == .passive, remains(focus, behind: raw, budget) else { return false }
+      aside = true
+      return true
     }
     guard sameTarget() else { return false }
     let settling = !inBar
     var selected = false
+    var matched = false
+    var late = false
     var observed: Caret = .unavailable
     let safe = Self.allowErase(
-      Int(erase), inBar: inBar, requireMatch: delivered.uncertain && !inBar,
-      settling: settling, read: {
+      Int(erase), inBar: inBar, requireMatch: aside || (delivered.uncertain && !inBar),
+      settling: settling, lagging: { late }, read: {
         let range = caret(focus, budget)
         observed = range
         if case .position(_, let length) = range, length > 0 { selected = true }
@@ -1428,14 +1422,36 @@ final class Input {
       retry: { attempt in
         // Share the original key deadline, including the final preflight.
         let delay = Self.settleDelay(attempt)
-        guard budget.canWait(delay) else { return false }
+        // Leave time for the last check of a field that was late.
+        guard budget.canWait(attempt < 5 ? delay : delay + 0.02) else {
+          if late { gaveUp.append(ProcessInfo.processInfo.systemUptime) }
+          return false
+        }
         Thread.sleep(forTimeInterval: delay)
         return sameTarget(afterWait: true)
       },
       confirm: { start in
-        let match = delivered.matches(erase: Int(erase), full: selected) { count in
+        // One letter can match by chance. Compare more of the text.
+        let length = aside ? max(Int(erase), min(delivered.count, 8)) : Int(erase)
+        var match = delivered.matches(erase: length, full: selected) { count in
           units(before: start, count: count, in: focus, budget)
         }
+        late = false
+        if match == false, !selected {
+          func shows(_ word: DeliveredSuffix) -> Bool {
+            word.matches(erase: min(word.count, 8)) {
+              units(before: start, count: $0, in: focus, budget)
+            } == true
+          }
+          let earlier = history.dropLast()
+          // The missing letters are behind this key. Waiting cannot bring them.
+          if queued > 1, earlier.suffix(queued - 1).contains(where: shows) {
+            if !aside { match = true }
+          } else if gaveUp.count < 2 {
+            late = earlier.suffix(3).contains(where: shows)
+          }
+        }
+        matched = match == true
         // A selected tail is only a completion if our prefix still matches.
         return selected && inBar ? match == true : match
       })
@@ -1447,32 +1463,92 @@ final class Input {
       }
       guard sameTarget(afterWait: true) else { return false }
     }
-    if searchPanel {
+    if aside && !matched { return false }
+    if overlay {
       return (budget.attribute(focus, "AXFocused") as? Bool) == true
     }
     return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
   }
 
+  // Any field can complete the text without announcing it: the rest of the
+  // word is then selected up to the end. A selection made by the user has
+  // already ended the word, so it can never match the delivered text.
+  private func completed(_ budget: AXBudget) -> Bool {
+    guard traits.singleLine, !delivered.isEmpty, let field = focus,
+      case .position(let start, let length) = caret(field, budget), length > 0,
+      (budget.attribute(field, "AXNumberOfCharacters") as? NSNumber)?.intValue == start + length
+    else { return false }
+    return delivered.matches(erase: min(delivered.count, 8)) {
+      units(before: start, count: $0, in: field, budget)
+    } == true
+  }
+
   // A search panel can rewrite its field after our events were posted, for
   // example when results for the previous letters arrive late and select a
-  // completion. The Backspaces are then lost and the old letter stays. Given
-  // the field before the edit and what it holds afterwards, return the text
-  // the edit should have produced when the field shows an under-erased copy.
-  static func panelRepair(
-    actual: [UInt16], before: [UInt16], start: Int, length: Int, erase: Int, text: [UInt16]
-  ) -> [UInt16]? {
-    func combining(_ units: ArraySlice<UInt16>) -> Bool {
-      units.contains { (0x300...0x36f).contains($0) }
+  // completion. The Backspaces are then lost and the old letter stays. Such a
+  // panel is too busy at that moment to be read before the edit. Compare the
+  // field afterwards with the word that was typed and with the copies of it
+  // that lost Backspaces would leave.
+  struct SearchWord {
+    enum Finding: Equatable {
+      case right
+      case wrong(text: [UInt16], caret: Int)
+      case unknown
     }
-    guard erase > 0, start >= erase, length >= 0, start + length <= before.count,
-      !combining(before[(start - erase)..<start]), !combining(text[...])
-    else { return nil }
-    let tail = Array(before[(start + length)...])
-    for kept in 0..<erase
-    where actual == Array(before[..<(start - kept)]) + text + tail {
-      return Array(before[..<(start - erase)]) + text + tail
+    private var start: Int?
+    private var typed: [UInt16] = []
+    private var damaged: [[UInt16]] = []
+
+    var suspect: Bool { !damaged.isEmpty }
+
+    mutating func clear() {
+      start = nil
+      typed.removeAll(keepingCapacity: true)
+      damaged.removeAll(keepingCapacity: true)
     }
-    return nil
+
+    mutating func begin(at location: Int?) {
+      clear()
+      start = location
+    }
+
+    mutating func record(_ unit: UInt16) {
+      guard start != nil else { return }
+      typed.append(unit)
+      for i in damaged.indices { damaged[i].append(unit) }
+    }
+
+    mutating func replace(erase: Int, with text: ArraySlice<UInt16>) {
+      // Combining marks can be erased with their letter: the result is unknown.
+      func combining(_ units: ArraySlice<UInt16>) -> Bool {
+        units.contains { (0x300...0x36f).contains($0) }
+      }
+      guard start != nil, erase >= 0, erase <= typed.count, !combining(typed.suffix(erase)),
+        !combining(text)
+      else { clear(); return }
+      func edited(_ word: [UInt16], _ count: Int) -> [UInt16] {
+        Array(word.dropLast(count)) + Array(text)
+      }
+      damaged = damaged.filter { $0.count >= erase }.map { edited($0, erase) }
+      for erased in 0..<erase { damaged.append(edited(typed, erased)) }
+      damaged.removeFirst(max(0, damaged.count - 24))
+      typed = edited(typed, erase)
+    }
+
+    // The edit has taken effect.
+    mutating func settle() { damaged.removeAll(keepingCapacity: true) }
+
+    func check(_ value: [UInt16], caret: Int, selected: Int) -> Finding {
+      // A selection up to the end is a completion that nobody has accepted.
+      guard let start, start <= caret, caret <= value.count,
+        selected == 0 || caret + selected == value.count
+      else { return .unknown }
+      let word = value[start..<caret]
+      if word.elementsEqual(typed) { return .right }
+      guard damaged.contains(where: { word.elementsEqual($0) }) else { return .unknown }
+      let text = Array(value[..<start]) + typed + Array(value[(caret + selected)...])
+      return .wrong(text: text, caret: start + typed.count)
+    }
   }
 
   // Deliver the last text through the original physical key. This keeps
@@ -1575,6 +1651,9 @@ final class Input {
       return false
     }
     if type == .keyUp && expandedEnter == nil && gameMode == 0 { return false }
+    // A launcher opens with a shortcut, sometimes with one modifier alone.
+    if !event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskSecondaryFn])
+      .isEmpty { panel.expect() }
     let shortcut = hotkeys[hot]
     if type == .flagsChanged && shortcut.code != nil && macroKey != 2 { return false }
     if event.getIntegerValueField(.eventSourceUserData) == Self.tag { return false }
@@ -1680,36 +1759,47 @@ final class Input {
     // A plain space must also terminate the word when an AX provider is slow.
     // Our local editor handles Space itself on this same thread.
     if code == kVK_Space && pid != getpid() && modifiers.subtracting(.maskShift).isEmpty
-      && tk_plain_space()
+      && !searching && tk_plain_space()
     {
       delivered.record(32)
       return false
     }
     // Do not disturb the local test editor, which shares the thread-local
-    // engine. Check Spotlight first because it may be above tKey itself.
-    let budget = AXBudget()
+    // engine. Look for a panel first because it may be above tKey itself.
+    // One that stays silent must not hold up every key, nor may a game.
+    let budget = stalls < 2 && gameMode == 0 ? AXBudget.patient() : AXBudget()
+    gaveUp.removeAll { ProcessInfo.processInfo.systemUptime - $0 > 10 }
+    // Keys that waited behind a slow one arrive back to back.
+    if ProcessInfo.processInfo.systemUptime - released > 0.004 { queued = 0 }
+    if !delivered.isEmpty {
+      history.append(delivered)
+      queued += 1
+      if history.count > 16 { history.removeFirst() }
+    }
+    defer {
+      stalls = budget.isSpent ? stalls + 1 : 0
+      released = ProcessInfo.processInfo.systemUptime
+    }
     guard let app = target(budget) else {
       reset()
       return false
     }
+    overlay = app.processIdentifier != NSWorkspace.shared.frontmostApplication?.processIdentifier
     let sameApp = pid == app.processIdentifier
     if !sameApp {
       reset()
       pid = app.processIdentifier
       providerID = RangeTrust.key(bundle: app.bundleIdentifier, pid: pid)
-      searchPanel = app.bundleIdentifier == "com.apple.Spotlight"
-      // Legacy host hints cover behavior that AX metadata cannot describe,
-      // such as how a combining mark is removed. Field traits are read live.
-      browser = Self.isBrowser(app.bundleIdentifier ?? "")
-      needsVerifiedRange = Self.requiresRangeEdit(app.bundleIdentifier)
-      codePointErase = Self.eraseByCodePoint(
-        app.bundleIdentifier ?? "", electron: Self.isElectron(app.bundleURL))
+      agent = app.activationPolicy != .regular
+      searching = false
+      host = AppTraits.of(app)
+      if overlay { prepare(app) }
     }
     if pid == getpid() { return false }
     if !modifiers.subtracting(.maskShift).isEmpty {
       reset()
       locationShortcut =
-        browser && modifiers == .maskCommand && [kVK_ANSI_L, kVK_ANSI_T].contains(code)
+        host.browser && modifiers == .maskCommand && [kVK_ANSI_L, kVK_ANSI_T].contains(code)
       return false
     }
     var c: UniChar = 0
@@ -1733,9 +1823,12 @@ final class Input {
         return false
       }
     }
+    if sameApp { settleSearch(budget) }
     // Finish the word before the next key, without blocking on the target
     // app. A matching expansion still goes through all focus checks below.
-    if c == 32 && searchPanel {
+    if c == 32 && searching {
+      searchWord.record(32)
+      verifySearch()
       forget()
       return false
     }
@@ -1751,7 +1844,7 @@ final class Input {
     var blind = false
     if !updateFocus(budget) {
       guard Self.chatWithoutField(gameMode: gameMode, chatting: chatting) else {
-        if gameMode == 0 && !searchPanel { recoverProvider() }
+        if gameMode == 0 { recoverProvider() }
         reset()
         return false
       }
@@ -1777,26 +1870,24 @@ final class Input {
         // The range may become readable again on the next key. Keep
         // only an expected suffix for comparison: a mismatch can veto
         // a later erase, never supply a selection or caret position.
-        singleLetter = modifiers.isEmpty && !address && !searchPanel
+        singleLetter = modifiers.isEmpty && !address && !searching
       case .position(let start, 0):
         singleLetter = start != NSNotFound && modifiers.isEmpty
-          && !address && !searchPanel
+          && !address && !searching
       default: break
       }
     }
     let inBar = address
-    // The address bar is a native text box, not web content: it removes a
-    // whole letter even in a Chromium browser.
-    tk_code_point_erase(Self.eraseByCodePoint(inBar: inBar, target: codePointErase))
+    tk_code_point_erase(traits.codePointErase && !inBar)
     var out = [UInt16](repeating: 0, count: Int(TK_CAPACITY))
     var erase: Int32 = 0
-    if special != nil && (inBar || searchPanel) {
+    if special != nil && (inBar || searching) {
       reset()
       return false
     }
-    if searchPanel { tk_suppress_expansion() }
+    if searching { tk_suppress_expansion() }
     let result: Int32
-    let correction = moved && !blind && sameApp && vietnamese && !inBar && !searchPanel
+    let correction = moved && !blind && sameApp && vietnamese && !inBar && !searching
       && command == nil && modifiers.isEmpty && tk_caret_tone(UInt32(c))
     var verify: (() -> Bool)?
     if correction {
@@ -1825,39 +1916,35 @@ final class Input {
     guard n > 0 || result == TK_DELETE else {
       if c == 8 {
         delivered.backspace(singleLetter: singleLetter, missingRange: missingRange)
+        // It may have removed only a completion.
+        searchWord.clear()
       } else {
+        if searching {
+          if delivered.isEmpty, let field = focus, case .position(let start, _) = caret(field, budget) {
+            searchWord.begin(at: start)
+          }
+          searchWord.record(c)
+          verifySearch()
+        }
         delivered.record(c)
       }
+      // A deletion leaves only text that was there before.
+      if let count = away { away = c == 8 ? 0 : count + 1 }
       return false
     }
     var seq = [UInt16](repeating: 0, count: 2 * Int(TK_CAPACITY) + 2)
     // A selected completion absorbs the first Backspace. Use the same
     // protection as an address bar, without changing browser preferences.
-    let completion = inBar || searchPanel
+    let completion = inBar || searching || traits.completes
+      || (erase > 0 && command == nil && !blind && !correction && completed(budget))
     let total = tk_sequence(completion, erase, out, n, &seq)
-    var repair: ([UInt16], Int, Int)?
-    if searchPanel, erase > 0, let field = focus,
-      let value = budget.attribute(field, "AXValue") as? String,
-      case .position(let start, let length) = caret(field, budget)
-    {
-      repair = (Array(value.utf16), start, length)
-    }
     let generation = keyGeneration
     let fieldAtKey = focus
     let tone = command == nil && !completion && erase > 0 && n == erase
       && modifiers.isEmpty && tk_caret_tone(UInt32(c))
-    // A shape key (ee, dd, ...) can replace text too. A verified range
-    // avoids interpreting a physical key as the new Unicode string.
-    let strict = needsVerifiedRange && rangeTrust.trusts(appID)
-    let web = Self.rangeEdit(
-      strict: strict, browser: browser || traits.contentEditable, codePointErase: codePointErase)
-    let rewrite = command == nil && !completion && erase > 0 && erase <= 12 && n > 0
-      && c != 8 && c != 32 && n <= 12 && modifiers.isEmpty
-      && out.prefix(Int(n)).allSatisfy { Self.comparable($0) != nil && $0 > 32 }
     // Preflight range setters before they change the selection. Event-only
     // edits wait until the batch is ready, including shapes and expansions.
-    let tryRange = (web ? rewrite : tone) && (web || (!browser && !codePointErase))
-      && (strict || !traits.suggestions)
+    let tryRange = tone && traits.toneRange && !traits.suggestions
     let finalCheck = erase > 0 && !tryRange && !correction && !blind
     guard total > 0,
       correction || blind || finalCheck || stillFocused(budget, erase: erase, inBar: completion)
@@ -1881,8 +1968,7 @@ final class Input {
     }
     if tryRange, let field = fieldAtKey,
       let applied = replaceRange(
-        in: field, budget: budget, text: out.prefix(Int(n)), replacing: Int(erase), web: web,
-        requireSuffix: web && !correction, verify: current)
+        in: field, budget: budget, text: out.prefix(Int(n)), verify: current)
     {
       if applied && generation == keyGeneration {
         delivered.replace(erase: Int(erase), with: out.prefix(Int(n)))
@@ -1891,79 +1977,65 @@ final class Input {
       }
       return applied
     }
-    if strict && command == nil && !completion && erase > 0 && c != 8 && c != 32 {
-      // AX cannot perform the edit. Keep existing text and pass through
-      // the physical key. Do not retain the engine's speculative result.
-      reset()
-      return false
-    }
     // Some web suggestions interpret the physical tone key even when its
     // Unicode payload has changed. Use a single tagged batch for these edits.
     let batchTone = traits.batchTone(tone, correction: correction)
-    let split = browser || codePointErase || traits.contentEditable || traits.suggestions
     guard
       let consumed = Self.replace(
         event, units: seq.prefix(Int(total)), count: Int(n),
         direct: !batchTone && command == nil && c != 8 && c != 32 && !inBar && n <= 12
           && !out.prefix(Int(n)).contains(where: { (0xd800...0xdfff).contains($0) })
-          && !event.flags.contains(.maskShift), split: split,
+          && !event.flags.contains(.maskShift), split: traits.split,
         backspaceHeld: backspaceDown, verify: current, post: { $0.tapPostEvent(proxy) })
     else {
       reset()
       return enter
     }
     delivered.replace(erase: Int(erase), with: out.prefix(Int(n)))
-    if let field = focus, let (before, start, length) = repair {
-      verifyPanel(
-        field, generation: keyGeneration, before: before, start: start, length: length,
-        erase: Int(erase), text: Array(out.prefix(Int(n))))
+    if let count = away { away = count + 1 }
+    if searching {
+      searchWord.replace(erase: Int(erase), with: out.prefix(Int(n)))
+      verifySearch()
     }
     return consumed && !tapped
   }
 
-  // An under-erased edit leaves the same tail to the right of the caret.
-  // Skip delayed repairs if the user has since moved or selected text.
-  static func repairCaret(
-    _ caret: Caret, actualCount: Int, fixedCount: Int, tail: Int
-  ) -> Int? {
-    guard case .position(let start, 0) = caret, tail >= 0, tail <= fixedCount,
-      start == actualCount - tail
-    else { return nil }
-    return fixedCount - tail
-  }
-
   // Check shortly after the events were delivered, and again later, that the
-  // panel did not undo the erase. Give up as soon as another key arrives.
-  private func verifyPanel(
-    _ field: AXUIElement, generation: Int, before: [UInt16], start: Int, length: Int,
-    erase: Int, text: [UInt16]
-  ) {
-    for milliseconds in [40, 110] {
+  // panel did not undo the erase. The next key checks it at once instead.
+  private func verifySearch() {
+    guard searchWord.suspect else { return }
+    let generation = keyGeneration
+    for milliseconds in [40, 110, 220] {
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds)) {
         [weak self] in
-        guard let self, self.keyGeneration == generation, self.focus.map({ CFEqual($0, field) }) == true
-        else { return }
+        guard let self, self.keyGeneration == generation, self.searchWord.suspect else { return }
         let budget = AXBudget()
-        guard !IsSecureEventInputEnabled(), self.searchPanel,
-          self.target(budget)?.processIdentifier == self.pid,
-          (budget.attribute(field, "AXFocused") as? Bool) == true,
-          let value = budget.attribute(field, "AXValue") as? String,
-          let fixed = Self.panelRepair(
-            actual: Array(value.utf16), before: before, start: start, length: length,
-            erase: erase, text: text),
-          let location = Self.repairCaret(
-            self.caret(field, budget), actualCount: value.utf16.count,
-            fixedCount: fixed.count, tail: before.count - start - length)
-        else { return }
-        var range = CFRange(location: location, length: 0)
-        guard
-          AXUIElementSetAttributeValue(
-            field, "AXValue" as CFString, String(decoding: fixed, as: UTF16.self) as CFString)
-            == .success
-        else { return }
-        if let position = AXValueCreate(.cfRange, &range) {
-          _ = AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, position)
-        }
+        guard self.target(budget)?.processIdentifier == self.pid else { return }
+        self.settleSearch(budget, early: milliseconds < 110)
+      }
+    }
+  }
+
+  // The caller has confirmed the application that has the keyboard.
+  private func settleSearch(_ budget: AXBudget, early: Bool = false) {
+    guard searching, searchWord.suspect, let field = focus, !IsSecureEventInputEnabled(),
+      (budget.attribute(field, "AXFocused") as? Bool) == true,
+      let value = budget.attribute(field, "AXValue") as? String,
+      case .position(let start, let length) = caret(field, budget)
+    else { return }
+    switch searchWord.check(Array(value.utf16), caret: start, selected: length) {
+    case .unknown: return
+    case .right: if !early { searchWord.settle() }
+    case .wrong(let text, let caret):
+      guard
+        AXUIElementSetAttributeValue(
+          field, "AXValue" as CFString, String(decoding: text, as: UTF16.self) as CFString)
+          == .success
+      else { return }
+      searchWord.settle()
+      var range = CFRange(location: caret, length: 0)
+      if let position = AXValueCreate(.cfRange, &range) {
+        _ = AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, position)
       }
     }
   }

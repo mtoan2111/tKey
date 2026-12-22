@@ -90,6 +90,7 @@ int main() {
     assert(edit(u"To6i ye6u tie6ng1 Vie6t5") == u"Tôi yêu tiếng Việt");
     assert(tk_address_label("Address and search bar"));
     assert(tk_address_label("Thanh địa chỉ"));
+    assert(tk_address_label("WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD"));
     assert(tk_address_label("Search Google or type a URL"));
     assert(tk_address_label("Tìm kiếm trên Google hoặc nhập một URL"));
     assert(!tk_address_label("Search messages"));

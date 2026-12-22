@@ -55,6 +55,7 @@ Khi đọc báo cáo Mac, dùng 60/80 mẫu đầu Firefox, đối chiếu lại
 - **Phạm vi.** Phím giả từ hệ điều hành, hồ sơ Firefox tạm do driver dựng. Chưa thử bằng tay.
 - **Nguyên nhân.** Chưa xác định. Có thể tKey phản ứng chậm lúc tiếp xúc đầu với Firefox, hoặc do hồ sơ tạm.
 - **R7 trên macOS (f44cd6f), cải thiện nhưng chưa hết.** Ô đầu mở mới từ 0/80 lên 60/80. Trong 20 lần mở, 4 lần vẫn lỗi cả ô đầu lẫn lần lặp lại ô đầu rồi tự hết khi sang ô khác. Cả bốn ca đầu đều 15/20. Kiểu lỗi vẫn là chữ thô, không mất ký tự. Chưa biết vì sao 4 lần đó lỗi.
+- **Firefox 162.0.2 làm lỗi nặng hơn trên bản 0.3.9.** Từ bản này, lệnh ghi `AXSelectedText` chèn chữ mà không thay vùng chọn: `haf` ra `hàa`, các chữ sau lẫn vào nhau ở mọi ô, không chỉ ô đầu. Lặp lại được khi không chạy tKey. Các kết quả đạt trước đó đo trên 162.0.1. **Đã sửa sau 0.3.9** bằng cách gửi phím cho mọi nội dung web, xem [nhận diện theo khả năng](capability-detection.md).
 
 ### 6. Chrome và Firefox: thỉnh thoảng mất dấu ở từ đầu câu
 
@@ -104,6 +105,7 @@ Khi đọc báo cáo Mac, dùng 60/80 mẫu đầu Firefox, đối chiếu lại
 
 - Người dùng gặp lỗi khi đang gõ tên trước khi chọn người. Cùng thao tác trên Zalo vẫn gõ được. Chưa xác định bản tKey đã dùng.
 - Lõi giữ đúng kết quả so với trường hợp không có tiền tố ở 240/240 phép so sánh. Mô hình R8 xử lý được tiêu điểm mất thoáng qua, vùng chọn tự thu và con trỏ chậm. Nếu chỉ thấy dòng gợi ý và không xác nhận được ô soạn, tKey giữ phím gốc.
+- **Đã sửa sau 0.3.9.** Trợ năng chỉ vào dòng gợi ý trong khi phím vẫn vào ô soạn. tKey giữ từ và đối chiếu chữ trong ô soạn trước khi xoá. Đã thử trên Teams thật, xem [nhận diện theo khả năng](capability-detection.md).
 - [Kiểm tra trên từng loại ô](e10-r8.md) trước khi kết luận. Phân biệt tên hiển thị trong ô, kết quả lọc và việc ứng dụng tự thay đổi nội dung sau khi nhận phím.
 
 ## Không phải lỗi (đã giải thích)
@@ -121,7 +123,7 @@ Khi đọc báo cáo Mac, dùng 60/80 mẫu đầu Firefox, đối chiếu lại
 | ChatGPT (`com.openai.codex`) mất dấu: `chaof` ra `chao` | ChatGPT báo đã đặt vùng chọn nhưng vùng chọn không đổi. tKey nhận ra điều đó khi chạy, nhớ ứng dụng không nhận ghi Trợ năng và dùng đường gửi phím như 0.3.8. Không cần thêm ứng dụng vào danh sách. |
 | Gói Windows không dựng được bằng Zig (`undefined symbol: ImmGetDefaultIMEWnd`) | Thêm `-limm32` vào lệnh liên kết trong `scripts/windows.py`. |
 
-Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `RangeTrust` (`macos/Input.swift`). Nó bắt hai kiểu lỗi: lệnh đặt vùng chọn báo thành công nhưng vùng chọn không đổi, và lệnh ghi chữ báo thành công nhưng chữ không đổi ở lần xem lại thứ hai. Phần đã học chỉ nằm trong bộ nhớ của một lần chạy. Hai danh sách còn lại là danh sách mã trình duyệt Chromium và `requiresRangeEdit` (Atlas và các mã ChatGPT khác).
+Cách tự nhận ra ứng dụng không nhận ghi Trợ năng nằm trong `RangeTrust` (`macos/Input.swift`). Nó bắt hai kiểu lỗi: lệnh đặt vùng chọn báo thành công nhưng vùng chọn không đổi, và lệnh ghi chữ báo thành công nhưng chữ không đổi ở lần xem lại thứ hai. Phần đã học chỉ nằm trong bộ nhớ của một lần chạy. Hai danh sách còn lại ở 0.3.9 (mã trình duyệt Chromium và `requiresRangeEdit`) đã được bỏ sau đó, xem [nhận diện theo khả năng](capability-detection.md).
 
 ## Chưa kiểm tra
 
