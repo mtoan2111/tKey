@@ -65,10 +65,14 @@ impl<E> Editors<E> {
                 // Keep the protection of a password field or address bar.
                 return (self.id, if now.kind == 0 { known.kind } else { now.kind });
             }
-            // A page that has just opened answers for its field until its
-            // accessibility tree is ready. Suggestions that nobody clicked
-            // need an editor, and this is the first one to show up.
-            if now.role == Role::Editor && std::mem::take(&mut known.unseen) {
+            // The editor behind the first letters was not known yet:
+            // - A page that has just opened answers for its field until its
+            //   accessibility tree is ready. Suggestions that nobody clicked
+            //   need an editor, and this is the first one to show up.
+            // - Typing on a spreadsheet cell or another item opens an editor
+            //   that already holds those letters, whatever its type is.
+            let item = known.role == Role::Suggestion;
+            if (item || now.role == Role::Editor) && std::mem::take(&mut known.unseen) {
                 known.element = now.element;
                 known.role = now.role;
                 known.kind = now.kind;
@@ -164,6 +168,21 @@ mod tests {
         let mut e = Editors::default();
         let first = see(&mut e, 20, 0, true);
         assert_eq!(see(&mut e, 1, ADDRESS, false), (first.0, ADDRESS));
+    }
+
+    #[test]
+    fn an_editor_opened_by_typing_on_an_item_continues_the_word() {
+        // A spreadsheet cell, clicked, and the pane it opens for the text.
+        let mut e = Editors::default();
+        let cell = see(&mut e, 20, 0, true);
+        assert_eq!(page(&mut e, 100), cell);
+        assert_eq!(page(&mut e, 100), cell);
+        // The next element is another place.
+        assert_ne!(page(&mut e, 101).0, cell.0);
+        // So is one reached by a click or Tab.
+        let mut e = Editors::default();
+        let cell = at(&mut e, 20, 0, true, 7, 0);
+        assert_ne!(at(&mut e, 1, 0, false, 7, 1).0, cell.0);
     }
 
     #[test]
