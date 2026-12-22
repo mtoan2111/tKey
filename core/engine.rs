@@ -576,6 +576,11 @@ impl Engine {
         self.one_word = false;
         self.capitalized = false;
     }
+    /// A word is open, so what comes next may still change it.
+    #[cfg(windows)]
+    pub(crate) fn composing(&self) -> bool {
+        self.typed != 0 || self.visible != 0
+    }
     pub fn options(&mut self, free: bool, expand: bool) {
         self.reset();
         self.strict = !free;

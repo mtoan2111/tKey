@@ -18,6 +18,9 @@ mod trayicon;
 #[cfg(any(windows, test))]
 #[path = "../windows/hookwatch.rs"]
 mod hookwatch;
+#[cfg(any(windows, test))]
+#[path = "../windows/editor.rs"]
+mod editor;
 #[cfg(windows)]
 #[path = "../windows/text.rs"]
 mod dwrite;
