@@ -89,15 +89,17 @@ Sau thay đổi này, Excel đạt 25/25, Word 5/5, Edge, Chrome, Firefox 19/19 
 Remote Desktop ở chế độ toàn màn hình cài hook bàn phím riêng mỗi lần nhận bàn phím. Hook đó mới hơn hook của tKey nên Windows gọi nó trước, và nó không chuyển phím đi tiếp. tKey không thấy phím nào, máy bên kia nhận nguyên chữ đã gõ.
 
 - **Nhận ra bằng dấu hiệu, không bằng tên.** Thời điểm nhập liệu cuối của Windows vẫn đổi khi phím bị lấy mất. Nếu trong một giây có nhập liệu, cửa sổ phía trước không đổi, mà hook bàn phím và hook chuột của tKey đều không được gọi, tKey cài lại hook. Hook cài sau đứng trước.
-- **Nhớ chương trình đó.** Nếu phím đến được tKey ngay sau khi cài lại, tên tệp chạy được ghi vào `KeyboardTakers`. Từ đó, mỗi lần chương trình này nhận bàn phím, tKey đưa hook lên trước sau 120, 400 và 1000 ms, không chờ mất phím. Hook mới được cài trước khi gỡ hook cũ nên không phím nào lọt.
+- **Nhớ chương trình đó.** Nếu sau khi cài lại, phím đến được tKey khi cửa sổ đó vẫn ở phía trước, tên tệp chạy được ghi vào `KeyboardTakers`. Từ đó, mỗi lần chương trình này nhận bàn phím, tKey đưa hook lên trước sau 120, 400 và 1000 ms, không chờ mất phím. Hook mới được cài trước khi gỡ hook cũ nên không phím nào lọt.
 
 | Nơi gõ `tieengs vieetj` | Trước | Sau |
 |---|---|---|
-| Remote Desktop toàn màn hình tới một máy Windows, Notepad++ | `tieengs vieetj`, 2/2 lần | chưa đo |
+| Remote Desktop tới một máy Windows | `tieengs vieetj`, 2/2 lần (toàn màn hình, Notepad++) | người dùng gõ tay: có dấu |
 | Cửa sổ thử lấy hết phím bằng hook riêng, lần đầu tKey gặp | sai 6/6 cụm | từ đầu sai, từ thứ hai trở đi đúng |
 | Cùng cửa sổ, các lần chuyển sang sau đó, gõ sau 0,1 đến 1,5 giây | sai 6/6 | đúng 16/16 |
 
 Với bản chẩn đoán cài lại hook mỗi giây, `việt` sang Notepad++ bên kia đúng dấu: Remote Desktop chuyển được phím xoá và ký tự Unicode của tKey.
+
+Trong lượt gõ tay đó tKey chưa ghi tên Remote Desktop vào `KeyboardTakers`. Bản khi ấy chỉ ghi nếu phím tới trong hai giây sau khi cài lại hook; giới hạn này đã bỏ, và lần cài lại do bộ theo dõi Raw Input cũng được tính. Chưa đo lại trên Remote Desktop sau thay đổi này.
 
 Giới hạn: lần đầu gặp một chương trình, một đến hai giây gõ đầu chưa có dấu. Dấu hiệu bị che nếu chuột di chuyển trong cùng giây đó. Với cửa sổ vừa mở, từ đầu tiên vẫn chưa có dấu (3/3 lần thử). Phần mềm máy ảo không chuyển được ký tự Unicode sang máy khách thì chưa thử.
 

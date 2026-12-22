@@ -99,11 +99,11 @@ thread_local! {
     static UNSEEN_BEAT: RefCell<crate::hookwatch::Unseen> = RefCell::new(crate::hookwatch::Unseen::default());
     // The window in front when a tick found such input, until it is confirmed.
     static SUSPECT: Cell<HWND> = const { Cell::new(null_mut()) };
-    // The window the hooks were renewed for, how long ago in ticks, and
-    // whether a key has arrived in it since.
+    // The window the hooks were renewed for, and whether a key has arrived
+    // in it since.
     static TRIED: Cell<HWND> = const { Cell::new(null_mut()) };
-    static TRIED_TICKS: Cell<u8> = const { Cell::new(0) };
     static PROVEN: Cell<bool> = const { Cell::new(false) };
+    static LAST_FRONT: Cell<HWND> = const { Cell::new(null_mut()) };
     static TAKERS: RefCell<Option<crate::hookwatch::Takers>> = const { RefCell::new(None) };
     static AHEAD_NOW: Cell<bool> = const { Cell::new(false) };
     static AHEAD_STEP: Cell<usize> = const { Cell::new(0) };
@@ -1659,18 +1659,14 @@ unsafe fn learn_taker(window: HWND) {
 // front of ours, or ours is gone. Either way the hooks are installed again,
 // which also puts them in front. That is done once for a window, so a window
 // whose keys can never be seen (one that runs as administrator) costs one try.
-unsafe fn watch_unseen(hwnd: HWND) {
-    let front = GetForegroundWindow();
+unsafe fn watch_unseen(hwnd: HWND, front: HWND) {
     let tried = TRIED.get();
     if !tried.is_null() {
-        let ticks = TRIED_TICKS.get().saturating_add(1);
-        TRIED_TICKS.set(ticks);
         if PROVEN.take() {
-            // Keys came back right after the renewal: this program takes the
-            // keyboard. Later than that proves only that the hook works.
-            if ticks <= crate::hookwatch::PROOF_TICKS {
-                learn_taker(tried);
-            }
+            // Keys came back in that window after the renewal, however long
+            // the user waited before typing again: its program takes the
+            // keyboard. A wrong guess only moves the hook to the front there.
+            learn_taker(tried);
             TRIED.set(null_mut());
         } else if tried != front {
             TRIED.set(null_mut());
@@ -1702,7 +1698,6 @@ pub(super) unsafe fn unseen() {
         return;
     }
     TRIED.set(front);
-    TRIED_TICKS.set(0);
     PROVEN.set(false);
     REHOOK.set(true);
     PostMessageW(hwnd, WM_NULL, 0, 0);
@@ -1739,11 +1734,18 @@ pub(super) unsafe fn watchdog() {
     // Mouse activity can keep the combined heartbeat alive indefinitely.
     let seen = KEY_EVENTS.take();
     let raw = RAW_KEYS.take();
+    let hwnd = WINDOW.get();
+    let front = GetForegroundWindow();
+    let stayed = LAST_FRONT.replace(front) == front;
     if KEY_BEAT.with_borrow_mut(|beat| beat.check(raw, seen)) {
         REHOOK.set(true);
+        // The slower keyboard watch found the same thing. Learn from it too.
+        if stayed && !front.is_null() && front != hwnd {
+            TRIED.set(front);
+            PROVEN.set(false);
+        }
     }
-    let hwnd = WINDOW.get();
-    watch_unseen(hwnd);
+    watch_unseen(hwnd, front);
     watch_keyboard(hwnd, seen == 0);
     // Renewal runs before dispatch. Wake the next iteration even if the
     // last input has stopped and there are no other messages pending.

@@ -127,9 +127,6 @@ impl Unseen {
     }
 }
 
-/// Ticks after the hooks were renewed in which a key that arrives shows the
-/// renewal is what brought the keys back.
-pub const PROOF_TICKS: u8 = 2;
 /// Waits, in milliseconds, before the keyboard hook is put in front again
 /// after a program that takes the keyboard gets the focus: one after the
 /// other. More than one, because such a program may install its hook late.
