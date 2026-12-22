@@ -25,39 +25,7 @@ func preview() {
   }
   precondition(
     !Input.canCompose(role: "AXButton", subrole: nil, protectedInput: false, editable: true))
-  precondition(Input.webFlag("com.openai.codex", electron: false) == "AXEnhancedUserInterface")
-  precondition(Input.webFlag("com.microsoft.edgemac", electron: false) == "AXEnhancedUserInterface")
-  precondition(Input.webFlag("com.apple.Safari", electron: false) == nil)
-  precondition(Input.eraseByCodePoint("com.google.Chrome", electron: false))
-  precondition(Input.eraseByCodePoint("com.anthropic.claudefordesktop", electron: true))
-  precondition(Input.eraseByCodePoint("com.microsoft.teams2", electron: false))
-  precondition(!Input.eraseByCodePoint("com.apple.TextEdit", electron: false))
-  precondition(!Input.eraseByCodePoint("com.apple.Safari", electron: false))
-  precondition(Input.eraseByCodePoint(inBar: false, target: true))
-  precondition(!Input.eraseByCodePoint(inBar: true, target: true))
-  precondition(!Input.eraseByCodePoint(inBar: false, target: false))
-  precondition(!Input.isElectron(URL(fileURLWithPath: "/System/Applications/TextEdit.app")))
-  // Chromium acknowledges an AXSelectedText write without applying it, so a
-  // browser edit there must keep the event path (regression: "dowwww" gave "doưưư").
-  func rangeEdit(_ id: String, electron: Bool = false) -> Bool {
-    Input.rangeEdit(
-      strict: Input.requiresRangeEdit(id), browser: Input.isBrowser(id),
-      codePointErase: Input.eraseByCodePoint(id, electron: electron))
-  }
-  for id in ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser",
-    "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
-    "com.coccoc.Coccoc", "org.chromium.Chromium", "com.google.Chrome.canary"] {
-    precondition(!rangeEdit(id), id)
-  }
-  for id in ["com.apple.Safari", "org.mozilla.firefox", "app.zen-browser.zen"] {
-    precondition(rangeEdit(id), id)
-  }
-  for id in ["com.openai.atlas", "com.openai.chatgpt"] {
-    precondition(rangeEdit(id, electron: true), id)
-  }
-  // The ChatGPT desktop app ignores an AXSelectedText write (regression: a tone
-  // key was dropped, "chaof" gave "chao"), so it keeps the event path.
-  precondition(!rangeEdit("com.openai.codex", electron: true))
+  traitsTest()
   // An application that ignores range edits is learned while typing, so no list
   // entry is needed for the next one.
   var trust = RangeTrust()
@@ -71,7 +39,7 @@ func preview() {
   precondition(!trust.trusts(RangeTrust.key(bundle: "", pid: 7)))
   precondition(trust.trusts(RangeTrust.key(bundle: nil, pid: 8)))
   precondition(RangeTrust.key(bundle: "a.b", pid: 1) == "a.b")
-  // Setter acknowledged but selection never moved (ChatGPT).
+  // Setter acknowledged but selection never moved.
   precondition(Input.rangeSetterIgnored(status: .success, observed: false))
   precondition(!Input.rangeSetterIgnored(status: .success, observed: true))
   precondition(!Input.rangeSetterIgnored(status: .cannotComplete, observed: false))
@@ -81,21 +49,6 @@ func preview() {
   precondition(!Input.textWriteIgnored(selectionIntact: true, textUnchanged: true, laterUnchanged: false))
   precondition(!Input.textWriteIgnored(selectionIntact: false, textUnchanged: true, laterUnchanged: true))
   precondition(!Input.textWriteIgnored(selectionIntact: true, textUnchanged: false, laterUnchanged: false))
-  precondition(!rangeEdit("com.apple.TextEdit"))
-  precondition(Input.webFlag("org.example.chat", electron: true) == "AXManualAccessibility")
-  let teams = URL(fileURLWithPath: "/Applications/Microsoft Teams.app")
-  let view = teams.appendingPathComponent("Contents/Helpers/Microsoft Teams WebView.app")
-  precondition(TeamsAccessibility.isWebView(view, in: teams))
-  precondition(
-    TeamsAccessibility.isWebView(
-      view.appendingPathComponent(
-        "Contents/Frameworks/Edge.framework/Helpers/Helper.app"), in: teams))
-  precondition(!TeamsAccessibility.isWebView(teams, in: teams))
-  precondition(!TeamsAccessibility.isWebView(URL(fileURLWithPath: view.path + ".other"), in: teams))
-  precondition(
-    !TeamsAccessibility.isWebView(
-      view.appendingPathComponent(
-        "../Unrelated.app"), in: teams))
   precondition(Input.canCompose(role: "AXTextArea", subrole: nil, protectedInput: false))
   let element = AXUIElementCreateApplication(getpid())
   var attempts = 0
@@ -134,7 +87,7 @@ func preview() {
     })
   precondition(attempts == 1)
   caretTest()
-  print("Field protection, caret, WebView2 and AX retry checks passed")
+  print("Field protection, caret and AX retry checks passed")
   let suite = "vn.tkey.preview." + UUID().uuidString
   let prefs = UserDefaults(suiteName: suite)!
   defer { prefs.removePersistentDomain(forName: suite) }
@@ -259,16 +212,56 @@ func preview() {
     let units: [UInt16] = [8, 0x103, 0x73]
     for held in [false, true] {
       var events: [CGEvent] = []
+      var keys = Input.HeldKeys()
+      if held { keys.note(51, down: true) }
       precondition(
         Input.replace(
           physical, units: units[...], count: 2, direct: true, split: false,
-          backspaceHeld: held, post: { events.append($0) }) == false)
-      let keys = events.map { (Int($0.getIntegerValueField(.keyboardEventKeycode)), $0.type) }
-      precondition(keys.allSatisfy { $0.0 == 51 })
-      precondition(keys.count == (held ? 3 : 2))
-      precondition(keys.first?.1 == (held ? .keyUp : .keyDown))
+          held: keys, post: { events.append($0) }) == false)
+      let sent = events.map { (Int($0.getIntegerValueField(.keyboardEventKeycode)), $0.type) }
+      precondition(sent.allSatisfy { $0.0 == 51 })
+      precondition(sent.count == (held ? 3 : 2))
+      precondition(sent.first?.1 == (held ? .keyUp : .keyDown))
       precondition(events.dropFirst(held ? 1 : 0).map { $0.type } == [.keyDown, .keyUp])
     }
+  }
+  // New text never travels on a letter that is still down, such as the "a" of
+  // "haf" when the tone key arrives before that letter is released.
+  do {
+    let letters = [0, 1, 2, 3, 38, 40]
+    for current in letters + [15, 33] {
+      for mask in 0..<(1 << letters.count) {
+        var keys = Input.HeldKeys()
+        for (i, code) in letters.enumerated() where mask & (1 << i) != 0 {
+          keys.note(code, down: true)
+        }
+        let free = letters.filter { $0 != current && !keys.contains($0) }
+        precondition(keys.carrier(besides: current) == free.first)
+        let physical = CGEvent(
+          keyboardEventSource: nil, virtualKey: CGKeyCode(current), keyDown: true)!
+        physical.flags = []
+        let units: [UInt16] = [8, 0xe0]
+        var events: [CGEvent] = []
+        let result = Input.replace(
+          physical, units: units[...], count: 1, direct: false, split: true, held: keys,
+          post: { events.append($0) })
+        precondition(result == (free.isEmpty ? nil : true))
+        precondition(events.count == (free.isEmpty ? 0 : 4))
+        precondition(
+          events.dropFirst(2).allSatisfy {
+            Int($0.getIntegerValueField(.keyboardEventKeycode)) == free[0]
+          })
+      }
+    }
+    var keys = Input.HeldKeys()
+    for code in [0, 63, 64, 127] {
+      keys.note(code, down: true)
+      precondition(keys.contains(code))
+      keys.note(code, down: false)
+      precondition(!keys.contains(code))
+    }
+    keys.note(128, down: true)
+    precondition(!keys.contains(128) && !keys.contains(-1))
   }
   precondition(Input.chatWithoutField(gameMode: 2, chatting: true))
   precondition(Input.chatWithoutField(gameMode: 3, chatting: true))
@@ -416,6 +409,114 @@ private func replacementTest(split: Bool) {
 
 // Deterministic tests for a slow accessibility provider. A later read must
 // positively confirm the caret and the original target before any deletion.
+// Decisions follow what the application and the field publish. No names.
+private func traitsTest() {
+  func field(_ role: String = "AXTextArea", web: Bool = false, chromium: Bool = false,
+    rich: Bool = false, suggestions: Bool = false) -> Input.EditorTraits {
+    Input.EditorTraits(
+      role: role, suggestions: suggestions, contentEditable: rich, web: web, chromium: chromium)
+  }
+  // Every engine takes key events. Chromium acknowledges an AXSelectedText write
+  // without applying it ("dowwww" gave "doưưư"), and Gecko 162.0.2 inserts the
+  // text without replacing the range ("haf" gave "hàa").
+  for chromium in [true, false] {
+    for rich in [true, false] {
+      let page = field(web: true, chromium: chromium, rich: rich)
+      precondition(!page.toneRange && page.split && page.codePointErase == chromium)
+    }
+  }
+  // Its own controls, the address bar among them, remove a whole letter.
+  let bar = field("AXTextField", chromium: true)
+  precondition(!bar.codePointErase && !bar.toneRange && bar.split)
+  let native = field()
+  precondition(native.toneRange && !native.split && !native.codePointErase)
+  precondition(field(suggestions: true).split)
+  precondition(field("AXTextField").singleLine && field("AXComboBox").singleLine)
+  precondition(!field().singleLine)
+
+  let disk = FileManager.default
+  let root = disk.temporaryDirectory.appendingPathComponent("tkey-" + UUID().uuidString)
+  defer { try? disk.removeItem(at: root) }
+  func bundle(_ name: String, _ files: [String] = [], schemes: [String] = []) -> URL {
+    let app = root.appendingPathComponent(name)
+    for file in files + ["Contents/PkgInfo"] {
+      let url = app.appendingPathComponent(file)
+      try! disk.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      precondition(disk.createFile(atPath: url.path, contents: Data()))
+    }
+    let info: [String: Any] = [
+      "CFBundleIdentifier": "org.example." + name, "CFBundlePackageType": "APPL",
+      "CFBundleURLTypes": [["CFBundleURLSchemes": schemes]],
+    ]
+    try! PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+      .write(to: app.appendingPathComponent("Contents/Info.plist"))
+    return app
+  }
+  let engine = "Contents/Frameworks/Renamed Engine.framework/Resources/icudtl.dat"
+  precondition(AppTraits(bundle: bundle("Shell.app", [engine])) == AppTraits(chromium: true))
+  precondition(
+    AppTraits(bundle: bundle("New Browser.app", [engine], schemes: ["HTTP", "https"]))
+      == AppTraits(chromium: true, browser: true))
+  precondition(
+    AppTraits(bundle: bundle("Reader.app", schemes: ["http", "https"])) == AppTraits(browser: true))
+  precondition(AppTraits(bundle: bundle("Mail.app", schemes: ["mailto", "https"])) == AppTraits())
+  let hosted = bundle("Chat.app", ["Contents/Helpers/View.app/" + engine])
+  precondition(AppTraits(bundle: hosted) == AppTraits(embeds: true))
+  precondition(
+    AppTraits(bundle: bundle("Plain.app", ["Contents/Helpers/Agent.app/Contents/PkgInfo"]))
+      == AppTraits())
+  precondition(AppTraits(bundle: nil) == AppTraits())
+  precondition(
+    AppTraits(bundle: URL(fileURLWithPath: "/System/Applications/TextEdit.app")) == AppTraits())
+  precondition(AppTraits.contains(hosted, hosted.appendingPathComponent("Contents/Helpers/View.app")))
+  precondition(!AppTraits.contains(hosted, hosted))
+  precondition(!AppTraits.contains(hosted, URL(fileURLWithPath: hosted.path + ".other/Contents/A")))
+  precondition(
+    !AppTraits.contains(hosted, hosted.appendingPathComponent("Contents/../../Other.app")))
+  precondition(!AppTraits.contains(hosted, nil))
+
+  func next(_ chromium: Bool, _ manual: Bool?, failed: Bool = false, shared: Bool = false) -> String? {
+    WebAccessibility.next(chromium: chromium, manual: manual, manualFailed: failed, shared: shared)
+  }
+  // Electron says it has a switch, whatever framework name it ships with.
+  precondition(next(false, false) == WebAccessibility.manual)
+  precondition(next(true, true) == nil)
+  // An old Electron accepts the switch without publishing it.
+  precondition(next(true, nil) == WebAccessibility.manual)
+  precondition(next(true, nil, failed: true) == WebAccessibility.shared)
+  precondition(next(true, nil, failed: true, shared: true) == nil)
+  precondition(next(true, false, failed: true) == WebAccessibility.shared)
+  // Never disturb an application that has no Chromium in it.
+  precondition(next(false, nil) == nil)
+  precondition(next(false, false, failed: true) == nil)
+
+  typealias Window = KeyboardPanel.Window
+  func above(_ windows: [Window]) -> [pid_t] { KeyboardPanel.candidates(windows, front: 1, own: 9) }
+  precondition(above([Window(pid: 1, layer: 0, height: 700), Window(pid: 2, layer: 0, height: 700)]).isEmpty)
+  precondition(above([
+    Window(pid: 3, layer: 25, height: 24), Window(pid: 9, layer: 3, height: 90),
+    Window(pid: 1, layer: 3, height: 90), Window(pid: 2, layer: 23, height: 60),
+    Window(pid: 2, layer: 23, height: 60), Window(pid: 4, layer: 0, height: 60),
+    Window(pid: 1, layer: 0, height: 700), Window(pid: 5, layer: 0, height: 700),
+  ]) == [2, 4])
+  precondition(above((10..<30).map { Window(pid: $0, layer: 8, height: 60) }).count == 8)
+  func look(_ now: Double, watch: Double = 0, asked: Double = 0) -> Bool {
+    KeyboardPanel.shouldSearch(now: now, watchUntil: watch, asked: asked)
+  }
+  precondition(look(10) && look(10, watch: 11, asked: 9.9) && !look(10, asked: 9.9))
+  // Notification Center claims the keyboard and has no element to receive it.
+  let field = AXUIElementCreateSystemWide()
+  var missing = AXError.noValue
+  let none = AXValueCreate(.axError, &missing)!
+  precondition(KeyboardPanel.answer(.success, [true, field]) == .yes)
+  precondition(KeyboardPanel.answer(.success, [true, none]) == .unfocused)
+  precondition(KeyboardPanel.answer(.success, [false, field]) == .no)
+  precondition(KeyboardPanel.answer(.success, []) == .no)
+  precondition(KeyboardPanel.answer(.apiDisabled, []) == .no)
+  precondition(KeyboardPanel.answer(.cannotComplete, []) == .silent)
+  print("Application and field trait tests passed")
+}
+
 private func caretTest() {
   func permits(_ samples: [Input.Caret], same: Bool = true, bar: Bool = false) -> Bool {
     var index = 0
@@ -452,6 +553,26 @@ private func caretTest() {
   precondition(!confirmed([false]))
   precondition(confirmed([false, true]))
   precondition(!confirmed([false, false, false, false]))
+  // A field that still shows an earlier state of the word is given more time.
+  // One that shows another text is refused as soon as before.
+  func arrives(after misses: Int, late: Bool, settling: Bool = true) -> (Bool, Int) {
+    var reads = 0
+    let safe = Input.allowErase(
+      1, inBar: false, settling: settling, lagging: { late },
+      read: { reads += 1; return .position(5, 0) }, retry: { _ in true },
+      confirm: { _ in reads > misses })
+    return (safe, reads)
+  }
+  precondition(arrives(after: 5, late: false) == (true, 6))
+  precondition(arrives(after: 12, late: false) == (false, 6))
+  precondition(arrives(after: 40, late: true) == (true, 41))
+  precondition(arrives(after: 99, late: true) == (false, 65))
+  precondition(arrives(after: 12, late: true, settling: false) == (false, 4))
+  var typed = Input.DeliveredSuffix()
+  for unit in Array("a h".utf16) { typed.record(unit) }
+  // A rich editor stores a space as a no-break space. No other text matches.
+  precondition(typed.matches(erase: 3) { _ in Array("a\u{a0}h".utf16) } == true)
+  precondition(typed.matches(erase: 3) { _ in Array("a\u{2009}h".utf16) } == false)
   precondition(Input.comparable(0x61) == 0x61)
   precondition(Input.comparable(0x301) == nil)
   precondition(Input.comparable(0xd83d) == nil)
@@ -463,38 +584,59 @@ private func caretTest() {
 // under-erased copy of the intended result.
 private func panelTest() {
   func units(_ text: String) -> [UInt16] { Array(text.utf16) }
-  func repair(_ actual: String, _ before: String, _ erase: Int, _ text: String) -> String? {
-    let old = units(before)
-    return Input.panelRepair(
-      actual: units(actual), before: old, start: old.count, length: 0, erase: erase,
-      text: units(text)
-    ).map { String(decoding: $0, as: UTF16.self) }
+  // Each step is a plain letter, or a number of letters replaced by a text.
+  func word(_ steps: [(Int, String)], from start: Int = 0) -> Input.SearchWord {
+    var word = Input.SearchWord()
+    word.begin(at: start)
+    for (erase, text) in steps {
+      if erase == 0 { units(text).forEach { word.record($0) } }
+      else { word.replace(erase: erase, with: units(text)[...]) }
+    }
+    return word
+  }
+  func fixed(_ word: Input.SearchWord, _ field: String, selected: Int = 0, after: Int = 0) -> String? {
+    let value = units(field)
+    let caret = value.count - selected - after
+    guard case .wrong(let text, let position) = word.check(value, caret: caret, selected: selected)
+    else { return nil }
+    precondition(position == text.count - after)
+    return String(decoding: text, as: UTF16.self)
   }
   // "vie" + e: the old e stayed.
-  precondition(repair("vieê", "vie", 1, "ê") == "viê")
-  precondition(repair("viê", "vie", 1, "ê") == nil)
-  precondition(repair("vieêt", "viêt", 2, "êt") == nil)
-  // One of two Backspaces was lost.
-  precondition(repair("viêêt", "viet", 2, "êt") == nil)
-  precondition(repair("vieêt", "vieet", 2, "êt") == nil)
-  precondition(repair("vieêt", "viet", 2, "êt") == "viêt")
-  precondition(repair("caác", "cac", 2, "ác") == "các")
-  precondition(repair("cacác", "cac", 2, "ác") == "các")
-  precondition(repair("các", "cac", 2, "ác") == nil)
-  // Text typed after the edit, or a different result, is left alone.
-  precondition(repair("viêt", "vie", 1, "ê") == nil)
-  precondition(repair("tê suggestion", "te", 1, "ê") == nil)
-  // Selection (inline completion) after the caret is dropped by the edit.
-  let before = units("vie suggestion")
-  precondition(
-    Input.panelRepair(
-      actual: units("vieê"), before: before, start: 3, length: 11, erase: 1, text: units("ê"))
-      .map { String(decoding: $0, as: UTF16.self) } == "viê")
+  let vie = word([(0, "vie"), (1, "ê")])
+  precondition(vie.suspect && fixed(vie, "vieê") == "viê")
+  precondition(vie.check(units("viê"), caret: 3, selected: 0) == .right)
+  // One or both of two Backspaces were lost.
+  let cac = word([(0, "cac"), (2, "ác")])
+  precondition(fixed(cac, "caác") == "các" && fixed(cac, "cacác") == "các")
+  precondition(cac.check(units("các"), caret: 3, selected: 0) == .right)
+  // The panel answers only after the next letters. The damage is still there.
+  let late = word([(0, "d"), (1, "đ"), (0, "u"), (1, "ư"), (0, "o")])
+  precondition(fixed(late, "dđưo") == "đưo" && fixed(late, "đuưo") == "đưo")
+  precondition(late.check(units("đưo"), caret: 3, selected: 0) == .right)
+  // Keys that the panel has not handled yet, or another text.
+  for field in ["", "d", "đ", "dđ", "đu", "đuư", "safari"] {
+    precondition(late.check(units(field), caret: units(field).count, selected: 0) == .unknown)
+  }
+  // Only the typed word is changed. A completion is not part of the text.
+  let second = word([(0, "ha"), (1, "à")], from: 4)
+  precondition(fixed(second, "xin haà") == "xin hà")
+  precondition(fixed(second, "xin haà!", after: 1) == "xin hà!")
+  precondition(fixed(second, "xin haà noi", selected: 4) == "xin hà")
+  precondition(second.check(units("xin haà noi"), caret: 7, selected: 2) == .unknown)
+  precondition(second.check(units("à"), caret: 1, selected: 0) == .unknown)
   // Combining marks can be erased by grapheme, so they are never repaired.
-  precondition(
-    Input.panelRepair(
-      actual: units("e\u{302}\u{323}e\u{302}"), before: units("e\u{302}\u{323}"), start: 3,
-      length: 0, erase: 1, text: units("e\u{302}")) == nil)
+  precondition(!word([(0, "e"), (1, "e\u{302}")]).suspect)
+  precondition(!word([(0, "e\u{302}"), (1, "e")]).suspect)
+  // An edit of older text, or a word whose start could not be read.
+  precondition(!word([(0, "a"), (2, "á")]).suspect)
+  var unread = Input.SearchWord()
+  unread.record(100)
+  unread.replace(erase: 1, with: units("đ")[...])
+  precondition(!unread.suspect && unread.check(units("dđ"), caret: 2, selected: 0) == .unknown)
+  var done = vie
+  done.settle()
+  precondition(!done.suspect && done.check(units("vieê"), caret: 4, selected: 0) == .unknown)
   for (prefix, erase, insert, expected) in [
     ("te", 1, "ê", "tê"), ("tê", 1, "ễ", "tễ"), ("cac", 2, "ác", "các"),
   ] {

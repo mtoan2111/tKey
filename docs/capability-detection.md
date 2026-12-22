@@ -1,0 +1,89 @@
+# Nhận diện theo khả năng, không theo tên ứng dụng (macOS)
+
+Trước đây tKey giữ nhiều danh sách mã ứng dụng: trình duyệt Chromium, trình duyệt nói chung, Teams, ChatGPT, Atlas, Spotlight. Mỗi ứng dụng mới gặp lỗi lại cần thêm một dòng. Mã trong `macos/` giờ không còn điều kiện nào theo tên. Khi gặp lỗi mới, hãy tìm **đặc điểm** mà ứng dụng công bố rồi sửa ở đó.
+
+## Dấu hiệu đang dùng
+
+| Câu hỏi | Dấu hiệu | Nơi đọc |
+|---|---|---|
+| Có chạy Chromium không (Chrome, Electron, CEF) | Có `Contents/Frameworks/*.framework/Resources/icudtl.dat`, tên framework là gì cũng được | `AppTraits` |
+| Ô soạn thảo có nằm ở tiến trình con không (WebView2) | Có ứng dụng Chromium trong `Contents/Helpers` | `AppTraits` |
+| Có phải trình duyệt không | `Info.plist` khai báo mở `http` và `https` | `AppTraits` |
+| Bật cây trợ năng web bằng cách nào | Ưu tiên `AXManualAccessibility`. Chỉ dùng `AXEnhancedUserInterface` khi chắc chắn là Chromium và không có công tắc riêng | `WebAccessibility` |
+| Ô này có phải nội dung web không | Có `AXStartTextMarker` (cả ba engine) | `EditorTraits` |
+| Ô này do Chromium vẽ không | Có `ChromeAXNodeId` | `EditorTraits` |
+| Bảng nổi nào đang giữ bàn phím (Spotlight, trình khởi chạy) | Cửa sổ nằm trên ứng dụng phía trước, `AXFrontmost` của ứng dụng đó là đúng, **và** nó chỉ ra được ô đang nhận phím (`AXFocusedUIElement`) | `KeyboardPanel` |
+| Ô có tự điền phần còn lại không | Có vùng chọn kéo tới cuối ô, đứng ngay sau chữ tKey vừa gõ | `completed` |
+
+## Quy tắc sửa chữ
+
+1. **Gửi phím là mặc định** cho mọi nội dung web. Chỉ ô gốc của macOS dùng ghi Trợ năng, và chỉ cho phím dấu. Chromium nhận lệnh ghi rồi bỏ qua. Firefox 162.0.2 chèn chữ mà không thay vùng chọn (`haf` ra `hàa`), lặp lại được cả khi không chạy tKey.
+2. **Danh sách gợi ý chiếm tiêu điểm không làm mất từ.** Khi gõ `@tên`, Trợ năng chỉ vào dòng gợi ý trong khi phím vẫn vào ô soạn. tKey giữ từ và chỉ xoá khi đọc thấy đúng những chữ vừa gõ trong ô đó.
+3. **Không trả lời không có nghĩa là đã đổi ô.** Ứng dụng bận được chờ tối đa 0,3 giây mỗi phím. Sau hai phím liền không có trả lời, hoặc trong Game Mode, hạn quay về 45 ms. Chữ thường được cho qua và từ được giữ lại. Muốn xoá vẫn phải có trả lời.
+4. **Phím bị dồn.** Hệ thống giao cả cụm phím dồn cho ứng dụng sau phím cuối, nên chờ chữ trước hiện ra là vô ích. tKey so ô với trạng thái trước cụm phím. Ngược lại, nếu phím không bị dồn mà ô vẫn hiện đúng từ của một đến ba phím trước, thì ô chỉ chậm (ví dụ chữ đầu vừa mở danh sách). tKey chờ tới gần hết hạn của phím. Ô hiện chữ khác thì vẫn từ chối nhanh như trước. Sau hai lần chờ vô ích trong 10 giây (ô từ chối chữ có dấu, ô giới hạn độ dài), tKey thôi chờ.
+5. **Ô tìm kiếm nổi** có thể nuốt phím xoá khi đang nạp kết quả. tKey so ô với từ đã gõ và với các dạng thiếu phím xoá, ở phím kế tiếp hoặc sau 40, 110, 220 ms.
+6. **Ứng dụng nền không trả lời** không bao giờ được chặn phím. Việc tìm bảng nổi chạy ở nền sau phím tắt hoặc cú bấm chuột.
+7. **`AXFrontmost` một mình không chứng minh được gì.** Trung tâm thông báo và vài dịch vụ hệ thống luôn trả lời đúng, kể cả khi không có cửa sổ. Bản nháp đầu của thay đổi này chỉ hỏi `AXFrontmost`, nên mỗi khi có thông báo trên màn hình, mọi từ đều ra chữ thô tới khi thông báo biến mất. Các dịch vụ đó không chỉ ra được ô nào, còn Spotlight và trình khởi chạy thì có.
+8. **Chữ mới không đi trên phím đang giữ.** Khi sửa dấu, tKey gửi chữ mới bằng một phím chữ cái giả. Nếu người dùng chưa nhả đúng phím đó, ứng dụng coi là phím lặp và bỏ chữ: `haf` ra `h`, `s]ar` ra `sa`. Trước đây tKey hỏi hệ thống phím nào đang giữ (`CGEventSource.keyState`). Trong ứng dụng đã cài, hệ thống trả lời là không giữ dù phím đang giữ (chưa rõ vì sao, cùng mã đó chạy từ Terminal thì trả lời đúng). Giờ tKey tự ghi phím nhấn và nhả từ chính các sự kiện nó nhận.
+9. **Phím chỉ thêm chữ cũng dùng được khi danh sách gợi ý đang mở** (`]`, `[`, `w` đầu từ), với cùng điều kiện như mục 2: phải đọc thấy chữ vừa gõ trước con trỏ.
+10. **Phím dấu gõ ngay sau khi đặt con trỏ** (`s`, `f`, `r`, `x`, `j`) được thử cho từ có sẵn trước. Nếu không có từ nào nhận dấu, nó là chữ đầu của từ mới và được ghi nhớ như mọi chữ khác.
+
+Phần còn theo chữ là nhãn thanh địa chỉ (`address_label` trong `core/lib.rs`). Đó là nhãn giao diện, không phải tên ứng dụng, và dùng chung với Windows. Trên Windows chỉ còn một tên: `League of Legends.exe`, để gợi ý sẵn chế độ game khi người dùng thêm ứng dụng.
+
+## So với các dự án mã nguồn mở
+
+Khảo sát bằng cách đọc mã ngày 2026-12-22, không chạy thử. Chỉ tham khảo ý tưởng, không chép mã.
+
+| Dự án | Cách chọn đường sửa chữ |
+|---|---|
+| [OpenKey](https://github.com/tuyenvm/OpenKey) | Danh sách ngắn. Mặc định chèn một ký tự tạm ở mọi nơi |
+| [Gõ Nhanh](https://github.com/khaphanspace/gonhanh.org) | Xét vai trò ô trước, rồi tới khoảng 36 trình duyệt và nhiều nhóm khác. Người dùng chỉnh được theo ứng dụng |
+| [XKey](https://github.com/xmannv/xkey) | Khoảng 32 trình duyệt, 12 terminal. Luật theo mã, tiêu đề, vai trò và lớp DOM |
+| [PHTV](https://github.com/PhamHungTien/PHTV) | Khoảng 85 mục trình duyệt. Tìm `AXWebArea` ở phần tử cha để tách thanh địa chỉ |
+| [Caffee](https://github.com/khanhicetea/Caffee) | Theo dõi vùng chọn để nhận ra phần tự điền, vẫn kèm danh sách |
+| [VKey](https://github.com/phatMT97/VKey) (Windows) | Lớp cửa sổ, và quét DLL WebView2 thay cho tên |
+| [ibus-bamboo](https://github.com/BambooEngine/ibus-bamboo), [fcitx5-lotus](https://github.com/LotusInputMethod/fcitx5-lotus) | Người dùng tự chọn chế độ cho từng ứng dụng |
+
+Trong số đã đọc, không bộ gõ tiếng Việt nào trên macOS bỏ hẳn được danh sách, và không dự án nào xử lý riêng danh sách gợi ý `@`. Ý đã áp dụng: gửi phím là mặc định, xét ô trước ứng dụng, nhận ra phần tự điền qua vùng chọn. Ý chưa áp dụng: bảng ghi đè theo ứng dụng do người dùng chỉnh, làm lối thoát khi một ứng dụng quá khác thường. Nhóm dễ cần tới nó là điều khiển máy từ xa, terminal và Excel.
+
+## Kết quả đo (2026-12-22, macOS 15.7.7, Apple M1 Pro)
+
+Gõ bằng phím giả có mã phím thật, bản dựng thử chạy riêng. "Cũ" là main 77f120f. Mã thử không đưa vào Git.
+
+| Nơi gõ | Cũ | Mới |
+|---|---|---|
+| Chrome 159, 15 ca trên 8 ô | 10/15 | 15/15 |
+| Firefox **162.0.2**, cùng bộ ca | 6/15 | 15/15 |
+| WebKit (WKWebView), cùng bộ ca | chưa chạy đủ bộ | 15/15 |
+| Teams, chat với chính mình, 9 ca | 2/9 (60 ms) | 9/9 (60 ms), 54/54 (25 ms, 6 lượt) |
+| ChatGPT, 7 ca | 6/7 | 7/7 |
+| Zalo, ô tìm kiếm, từ đầu tiên sau khi quay lại | 1/4 | 4/4 |
+| Bảng nổi tự tạo, 10 lần mở | để nguyên `haf nooij` | 10/10 |
+| Spotlight, `đường` | thỉnh thoảng sai | 12/12 |
+| Độ trễ trong tKey ở Chrome, giữa / chậm nhất | 1,7–2,1 / 41–49 ms | 1,4 / 5–7 ms |
+
+Độ trễ đo trước khi thêm quy tắc chờ ở mục 4. Quy tắc đó chỉ làm chậm phím khi ô chưa hiện chữ trước: chậm nhất 37 ms trong vòng lặp Teams và Zalo, khoảng 280 ms ở ô từ chối chữ có dấu.
+
+Có thông báo trên màn hình: 7/7 ca với cửa sổ giả giống thông báo. Một thông báo thật cũng hiện ra giữa lượt gõ Teams, cả lượt đó vẫn đúng.
+
+### Đo bằng phím ở tầng bàn phím
+
+Phím giả gửi bằng `CGEvent` **không** làm lộ lỗi ở mục 8, vì vậy mọi bảng trên đều không thấy nó. Lần đo này gửi phím qua `IOHIDPostEvent`, giữ phím trước thêm 5 đến 90 ms sau khi nhấn phím sau, như khi gõ tay. "Cũ" là 6eaa24b với câu trả lời "không giữ" như trong ứng dụng đã cài.
+
+| Nơi gõ | Cũ | Mới |
+|---|---|---|
+| Trang dsvn.vn thật, ô "Ga đi", `haf nooij` | `h nội` | `hà nội` |
+| Chrome, ô thường và ô có gợi ý, `s]ar`, `haf nooij` | sai mọi lượt | đúng mọi lượt |
+| Chrome, 6 loại ô, 60 ms mỗi phím | chưa đo | 18/18 |
+| WebKit, 3 loại ô | `sa` | 9/9 |
+| Firefox 162.0.2, 3 loại ô | `sa` | 5/6 ngay sau khi mở, rồi 18/18 |
+
+Kiểm thử mới về sửa phím nên gửi phím ở tầng này.
+
+## Còn lại
+
+- **Firefox vừa mở** tự đứng khoảng 0,4 giây trong lúc gõ những từ đầu. Ở 100 ms mỗi phím, phần lớn phiên đúng hoàn toàn (có 1/6 phiên sai ở bản gần cuối). Ở 45 ms, một từ trong khoảng đó vẫn có thể mất dấu.
+- **Ô tự điền trong Chrome ở 15 ms mỗi phím**: một lần ra `haf nội`, không lặp lại trong 16 ca sau. Người thật không gõ tới tốc độ này.
+- **Unicode tổ hợp**: lùi con trỏ về từ `vang` rồi gõ `x` ra `vangx`. Bản cũ cũng vậy.
+- **Trình khởi chạy vừa khởi động lần đầu** có thể lỡ một hai phím đầu, vì tKey chưa từng hỏi nó.
+- **Chưa thử**: bản sửa mục 8 đến 10 trong Teams và khi gõ tay, Safari thật, Telegram, Raycast và Alfred thật, macOS 26, game, Windows.

@@ -27,7 +27,7 @@ for arch in ['arm64','x86_64']:
     core = rust(('aarch64' if arch=='arm64' else arch)+'-apple-darwin')
     binary = str(build / ('tKey-'+arch))
     run('swiftc','-O','-target',target,'-module-cache-path',cache,'-import-objc-header',
-        'core/tkey.h','macos/main.swift','macos/Input.swift','macos/Panel.swift','macos/Updater.swift',core,'-Xlinker','-dead_strip','-o',binary)
+        'core/tkey.h','macos/main.swift','macos/Input.swift','macos/Traits.swift','macos/Panel.swift','macos/Updater.swift',core,'-Xlinker','-dead_strip','-o',binary)
     binaries.append(binary)
 run('lipo','-create',*binaries,'-output',str(exe))
 run('codesign','--force','--sign',os.environ.get('TKEY_SIGN_IDENTITY','-'),str(app))
