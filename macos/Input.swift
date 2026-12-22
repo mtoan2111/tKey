@@ -1916,11 +1916,10 @@ final class Input {
       && command == nil && modifiers.isEmpty && tk_caret_tone(UInt32(c))
     var verify: (() -> Bool)?
     if correction {
-      guard let source, let field = focus, CFEqual(source, field) else {
-        reset()
-        return false
+      // The caret may have been placed in another field than the last known one.
+      if let source, let field = focus, CFEqual(source, field) {
+        result = correctTone(UInt32(c), field, budget, &out, verify: &verify)
       }
-      result = correctTone(UInt32(c), field, budget, &out, verify: &verify)
       forget()
       erase = result
       // No word there takes this tone. The key is a letter that starts a word.
