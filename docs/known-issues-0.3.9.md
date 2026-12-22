@@ -24,7 +24,7 @@ Khi đọc báo cáo Mac, dùng 60/80 mẫu đầu Firefox, đối chiếu lại
 
 ### 1. Ô "Ga đi" trên trang bán vé tàu trong Edge mất dấu ở từ đầu tiên
 
-- **Cập nhật 2026-12-22.** Bản sau 6eaa24b ra `h nội` thay vì `haf nội`. Đã tìm ra nguyên nhân mất `à` và sửa: xem mục 8 trong [nhận diện theo khả năng](capability-detection.md). Trên trang thật trong Chrome, `haf nooij` ra `hà nội`. Chờ người dùng gõ tay xác nhận trong Edge.
+- **Cập nhật 2026-12-22.** Bản sau 6eaa24b ra `h nội` thay vì `haf nội`. Đã tìm ra nguyên nhân mất `à` và sửa: xem mục 8 trong [nhận diện theo khả năng](capability-detection.md). Trên trang thật trong Chrome và Edge, `haf nooij` ra `hà nội` (phím gửi ở tầng bàn phím).
 - **Hiện tượng.** Trong Edge, ô "Ga đi" của một trang bán vé tàu (ô `input` AngularJS có gợi ý `typeahead`, `autocomplete="off"`, đang mở DevTools): gõ `haf noi` ra `haf nội`. Từ đầu tiên không có dấu, từ sau có dấu.
 - **Phạm vi đã thử.** Cùng chuỗi gõ trong một ô khác (ô tìm kiếm Google) ra `hà` đúng. Lỗi giống nhau ở bản 0.3.8, `8a115ea` và `58399fd` kèm bản sửa ChatGPT. Vì vậy **không phải hồi quy** của nhánh 0.3.9. Chưa thử Chrome, Safari hay Firefox trên cùng trang.
 - **Dấu vết đã thu.** Với Edge, đường sửa chữ là gửi phím (không dùng Trợ năng): bộ gõ trả kết quả đúng, `stillFocused` đạt, rồi gửi chuỗi xoá và chèn, nhưng chữ hiện ra vẫn là phím gốc.
