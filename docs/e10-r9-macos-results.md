@@ -4,6 +4,8 @@ Báo cáo này chỉ nói về macOS. Kết quả Windows nằm ở `docs/e10-r9
 
 Mọi số liệu dưới đây đo trên một máy, bằng phím **tổng hợp** (CGEvent do công cụ thử tự phát, không phải phím vật lý). Chỗ nào chưa chạy thì ghi BLOCKED hoặc "chưa chạy". Không ghi PASS cho ca chưa thử.
 
+> **Cập nhật 2026-12-22:** không phát hành bản R9 này. Xem [mục 13](#13-kết-luận-go--no-go-cho-039).
+
 ## 1. Commit và môi trường
 
 | Mục | Giá trị |
@@ -234,7 +236,16 @@ Rủi ro: ứng dụng Electron/WebView mới (trình duyệt mới, biến th�
 
 ## 13. Kết luận GO / NO-GO cho 0.3.9
 
-**GO có điều kiện trên bản R9 `82ac991`** (cập nhật sau khi kiểm tra Firefox thường; trước đó là NO-GO có điều kiện vì B-02). Các điều kiện còn lại: ghi B-01 và B-03 vào known-issues, chạy phần "Chưa phủ" ở mục 7 nếu muốn tuyên bố sẵn sàng đầy đủ:
+**NO-GO. Không phát hành R9 `82ac991`, cũng không phát hành bản nháp 0.3.9 (`4001ecc`). Dùng main từ `7b9a96d` trở đi.** Kết luận này thay cho "GO có điều kiện" ở dưới. Hai lỗi được tìm ra sau khi báo cáo viết xong:
+
+- **Firefox 162.0.2** chèn chữ mà không thay vùng chọn, nên `haf` ra `hàa` ở mọi ô. Báo cáo này đo trên 162.0.1 nên không thấy. Mã macOS của R9 giống hệt `77f120f`, bản đạt 6/15 ca trên Firefox 162.0.2. Main mới đạt 15/15.
+- **Mất chữ khi gõ tay chồng phím**: `haf` ra `h`, `s]ar` ra `sa`. Người dùng gặp khi gõ thật, đo lại được trên `6eaa24b`. R9 chọn phím mang chữ bằng đúng dòng mã đó, còn `4001ecc` không kiểm tra phím đang giữ và có trường hợp gửi chữ bằng phím A. Đây là suy ra từ mã, chưa đo trực tiếp trên hai bản này. Phím giả `CGEvent` dùng trong báo cáo không làm lộ lỗi.
+
+Cả hai đã sửa trên main, cách sửa và kết quả đo ở [nhận diện theo khả năng](capability-detection.md). Main vẫn cần được kiểm thử như một bản phát hành trước khi thành 0.3.9.
+
+### Kết luận trước đó (đã thay thế)
+
+GO có điều kiện trên bản R9 `82ac991` (viết sau khi kiểm tra Firefox thường; trước nữa là NO-GO có điều kiện vì B-02). Các điều kiện còn lại: ghi B-01 và B-03 vào known-issues, chạy phần "Chưa phủ" ở mục 7 nếu muốn tuyên bố sẵn sàng đầy đủ:
 
 - Không có bằng chứng về hỏng dữ liệu: không có xoá nhầm, không phím tràn ô, không `viã` trong các ca đã thử.
 - Hai lỗi nặng nhất không do R9 gây ra và đều an toàn (chỉ ra chữ thô): B-01 (Teams `@`) và B-03 (Zalo gõ rất nhanh). Nên ghi vào `known-issues-0.3.9.md`.
