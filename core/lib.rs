@@ -199,8 +199,12 @@ pub fn address_label(name: &str) -> bool {
 pub unsafe extern "C" fn tk_address_label(label: *const c_char) -> bool {
     !label.is_null() && CStr::from_ptr(label).to_str().is_ok_and(address_label)
 }
-// A temporary separator replaces any selected inline browser completion.
-// Remove it and the superseded suffix in the same ordered batch.
+// A temporary character replaces any selected inline completion. No address or
+// list entry should contain it, or a new completion could follow. On Windows it
+// is also a letter: PowerPoint takes "·" for the end of a word, capitalizes the
+// sentence, and spends the next Backspace on undoing that.
+const TEMPORARY: u16 = if cfg!(windows) { 'ŋ' as u16 } else { '·' as u16 };
+// Removes the temporary character and the old suffix in one ordered batch.
 pub fn sequence(address: bool, erase: usize, text: &[u16], events: &mut [u16]) -> usize {
     if erase > CAPACITY || (text.is_empty() && erase == 0) || text.len() > CAPACITY {
         return 0;
@@ -211,7 +215,7 @@ pub fn sequence(address: bool, erase: usize, text: &[u16], events: &mut [u16]) -
         return 0;
     }
     if prefix != 0 {
-        events[0] = 0xb7;
+        events[0] = TEMPORARY;
         events[1] = 8;
     }
     events[prefix..prefix + erase].fill(8);

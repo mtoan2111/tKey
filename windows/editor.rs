@@ -10,7 +10,8 @@
 pub enum Role {
     /// An edit or combo box.
     Editor,
-    /// A row, menu item or the list around them. It cannot hold typed text.
+    /// A row, menu item, the list around them or anything else that cannot
+    /// take the keyboard itself. It cannot hold typed text.
     Suggestion,
     /// A page or another element that may or may not accept text.
     Other,

@@ -37,7 +37,7 @@ Khi danh sách gợi ý mở, đổi dòng hoặc đóng, trình duyệt báo `E
 Giờ sự kiện trong cùng cửa sổ chỉ yêu cầu nhận diện lại. [editor.rs](../windows/editor.rs) quyết định bàn phím còn ở ô cũ hay không:
 
 1. Cùng phần tử UI Automation thì giữ từ.
-2. Dòng danh sách, mục menu hoặc cây thì giữ từ và giữ loại của ô (địa chỉ, mật khẩu).
+2. Dòng danh sách, mục menu hoặc cây thì giữ từ và giữ loại của ô (địa chỉ, mật khẩu). Phần tử báo rằng chính nó không nhận được bàn phím (`IsKeyboardFocusable` sai) cũng vậy, dù thuộc loại nào: VS Code báo dòng gợi ý là một nhóm, còn ô soạn của Zalo cũng là nhóm nhưng nhận được bàn phím.
 3. Trang vừa mở có thể trả lời thay cho ô. Nếu gợi ý xuất hiện trước khi thấy ô nào, ô đầu tiên thấy sau đó được coi là ô đang gõ.
 4. Phần tử vừa bị xoá không trả lời thì hỏi lại, không coi là đã đổi ô.
 5. Gõ lên một ô bảng tính đang chọn thì ứng dụng mở vùng soạn đã chứa sẵn chữ đầu. Vùng soạn đầu tiên hiện ra sau một dòng hay ô như vậy được coi là nơi đang gõ, dù nó thuộc loại nào.
@@ -69,10 +69,24 @@ Lượt đo sau, trên bản có quy tắc 5. Phím giả 45 đến 70 ms mỗi 
 
 Người dùng đã gõ tay đúng ở ô Ga đi của dsvn.vn và ô địa chỉ Edge với bản có quy tắc 1 đến 4.
 
+### Phím mà tKey gửi đi
+
+- **Phím xoá có mã vật lý (scan code) như phím thật.** Phần mềm điều khiển từ xa chuyển tiếp mã này. AnyDesk bỏ qua phím xoá không có mã, nên máy bên kia hiện `chao·ào` thay vì `chào`.
+- **Ký tự tạm là một chữ cái (`ŋ`), không phải `·`.** PowerPoint coi `·` là dấu ngắt từ, viết hoa đầu câu, rồi dùng phím xoá kế tiếp để hoàn tác việc đó. Từ đầu câu vì vậy thừa một chữ: `haà`. macOS vẫn dùng `·`, chưa đo PowerPoint ở đó.
+
+| Nơi gõ, 45 đến 70 ms mỗi phím | Trước | Sau |
+|---|---:|---:|
+| AnyDesk tới một máy Windows khác, ô địa chỉ Chrome, từ có dấu | 0/3 | 30/30 |
+| VS Code, tệp văn bản | 7/12 | 24/24 |
+| PowerPoint, từ đầu trong khung chữ | 0/16 | 8/8 |
+| Notepad, Notepad++ | chưa đo | 12/12 mỗi ứng dụng |
+
+Sau thay đổi này, Excel đạt 25/25, Word 5/5, Edge, Chrome, Firefox 19/19 mỗi trình duyệt, Telegram và Zalo 12/12 mỗi ứng dụng. Chưa đo lại Teams.
+
 **Còn lại trên Windows:**
 
 - **Ô tự chọn sẵn phần gợi ý** (như thanh địa chỉ, nhưng trong trang web) vẫn cần bật tuỳ chọn **Ô tự điền gợi ý**. Khi tắt, `haf` ra `haà`. Edge khi tắt tuỳ chọn: 18/19, chỉ sai ca này.
-- **Chưa thử**: gõ tay với quy tắc 5, nhóm chat có nhiều người, sửa giữa ô Excel có sẵn chữ (F2), PowerPoint, Outlook, VS Code.
+- **Chưa thử**: gõ tay với quy tắc 5, nhóm chat có nhiều người, sửa giữa ô Excel có sẵn chữ (F2), Outlook, Remote Desktop, UltraViewer, TeamViewer.
 
 Ứng dụng chạy quyền quản trị không nhận được tiếng Việt khi tKey chạy quyền thường, vì Windows không gọi hook của tiến trình quyền thấp hơn. Hãy bật **Chạy với quyền quản trị** trong mục Nâng cao.
 
