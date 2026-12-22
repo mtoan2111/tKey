@@ -40,9 +40,10 @@ Giờ sự kiện trong cùng cửa sổ chỉ yêu cầu nhận diện lại. [
 2. Dòng danh sách, mục menu hoặc cây thì giữ từ và giữ loại của ô (địa chỉ, mật khẩu).
 3. Trang vừa mở có thể trả lời thay cho ô. Nếu gợi ý xuất hiện trước khi thấy ô nào, ô đầu tiên thấy sau đó được coi là ô đang gõ.
 4. Phần tử vừa bị xoá không trả lời thì hỏi lại, không coi là đã đổi ô.
-5. Bấm chuột, Tab, Enter, Esc, đổi cửa sổ hoặc sang ô khác thì bỏ từ như trước.
+5. Gõ lên một ô bảng tính đang chọn thì ứng dụng mở vùng soạn đã chứa sẵn chữ đầu. Vùng soạn đầu tiên hiện ra sau một dòng hay ô như vậy được coi là nơi đang gõ, dù nó thuộc loại nào.
+6. Bấm chuột, Tab, Enter, Esc, đổi cửa sổ hoặc sang ô khác thì bỏ từ như trước.
 
-Chữ đang gõ dở được chờ nhận diện tối đa 20 ms. Trong lượt đo dưới đây, từ sự kiện tới lúc nhận diện xong mất 4 ms ở giữa, chậm nhất 9 ms.
+Chữ đang gõ dở được chờ nhận diện tối đa 36 ms, và không vượt quá hạn 32 ms chung của mỗi phím. Trong Edge, từ sự kiện tới lúc nhận diện xong thường mất 4 ms, chậm nhất 9 ms. Excel cần khoảng 30 ms khi mở vùng soạn trên ô.
 
 | Edge, phím giả, 60 ms mỗi phím | `6eaa24b` | Sau sửa |
 |---|---:|---:|
@@ -52,7 +53,26 @@ Chữ đang gõ dở được chờ nhận diện tối đa 20 ms. Trong lượt
 | Ô địa chỉ, `s]ar` và `haf nooij` | 1/4 | 4/4 |
 | Ô tự điền, contenteditable, textarea | 12/12 | 12/12 |
 
-Hai ô gợi ý được lặp thêm 32/32. Mọi lượt đều bật tuỳ chọn ô tự điền. **Chưa thử**: chính trang dsvn.vn với tKey, phím vật lý, Chrome, Firefox, Teams, Zalo, Telegram, Office, và tốc độ 25 ms ngoài ô địa chỉ.
+Hai ô gợi ý được lặp thêm 32/32.
+
+Lượt đo sau, trên bản có quy tắc 5. Phím giả 45 đến 70 ms mỗi phím, phím trước nhả sau khi phím sau đã nhấn 20 ms như gõ tay. Bật tuỳ chọn ô tự điền.
+
+| Nơi gõ | Đúng |
+|---|---:|
+| Excel: bấm chuột vào ô trống rồi gõ `as`, `ddi`, `haf nooij` | 12/12 (trước đó `as` và `ddi` 0/8) |
+| Excel: chọn ô bằng phím rồi gõ `haf nooij` | 28/28 |
+| Word | 5/5 |
+| Edge, Chrome, Firefox: 8 loại ô và ô địa chỉ | 19/19 mỗi trình duyệt |
+| Telegram, mục Tin nhắn đã lưu | 12/12 |
+| Zalo, My Documents | 12/12 |
+| Teams, trò chuyện với chính mình, gồm `@Haf` và `chaof @Haf` | 16/16 |
+
+Người dùng đã gõ tay đúng ở ô Ga đi của dsvn.vn và ô địa chỉ Edge với bản có quy tắc 1 đến 4.
+
+**Còn lại trên Windows:**
+
+- **Ô tự chọn sẵn phần gợi ý** (như thanh địa chỉ, nhưng trong trang web) vẫn cần bật tuỳ chọn **Ô tự điền gợi ý**. Khi tắt, `haf` ra `haà`. Edge khi tắt tuỳ chọn: 18/19, chỉ sai ca này.
+- **Chưa thử**: gõ tay với quy tắc 5, nhóm chat có nhiều người, sửa giữa ô Excel có sẵn chữ (F2), PowerPoint, Outlook, VS Code.
 
 Ứng dụng chạy quyền quản trị không nhận được tiếng Việt khi tKey chạy quyền thường, vì Windows không gọi hook của tiến trình quyền thấp hơn. Hãy bật **Chạy với quyền quản trị** trong mục Nâng cao.
 

@@ -2031,12 +2031,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         });
         let word = active != WINDOW.get() && crate::INPUT.with_borrow(|e| e.composing());
         if target_before.is_some() || follow_up || word {
-            // Losing this race drops the word that is being typed.
-            let budget = Duration::from_millis(match (follow_up, word) {
-                (true, _) => 36,
-                (_, true) => 20,
-                _ => 8,
-            });
+            // Losing this race drops the word that is being typed. Excel needs
+            // about 30 ms to answer for the editor it opens on a cell.
+            let budget = Duration::from_millis(if follow_up || word { 36 } else { 8 });
             stamp = await_classification(stamp, budget);
         }
     }
