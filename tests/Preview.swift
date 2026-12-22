@@ -212,16 +212,56 @@ func preview() {
     let units: [UInt16] = [8, 0x103, 0x73]
     for held in [false, true] {
       var events: [CGEvent] = []
+      var keys = Input.HeldKeys()
+      if held { keys.note(51, down: true) }
       precondition(
         Input.replace(
           physical, units: units[...], count: 2, direct: true, split: false,
-          backspaceHeld: held, post: { events.append($0) }) == false)
-      let keys = events.map { (Int($0.getIntegerValueField(.keyboardEventKeycode)), $0.type) }
-      precondition(keys.allSatisfy { $0.0 == 51 })
-      precondition(keys.count == (held ? 3 : 2))
-      precondition(keys.first?.1 == (held ? .keyUp : .keyDown))
+          held: keys, post: { events.append($0) }) == false)
+      let sent = events.map { (Int($0.getIntegerValueField(.keyboardEventKeycode)), $0.type) }
+      precondition(sent.allSatisfy { $0.0 == 51 })
+      precondition(sent.count == (held ? 3 : 2))
+      precondition(sent.first?.1 == (held ? .keyUp : .keyDown))
       precondition(events.dropFirst(held ? 1 : 0).map { $0.type } == [.keyDown, .keyUp])
     }
+  }
+  // New text never travels on a letter that is still down, such as the "a" of
+  // "haf" when the tone key arrives before that letter is released.
+  do {
+    let letters = [0, 1, 2, 3, 38, 40]
+    for current in letters + [15, 33] {
+      for mask in 0..<(1 << letters.count) {
+        var keys = Input.HeldKeys()
+        for (i, code) in letters.enumerated() where mask & (1 << i) != 0 {
+          keys.note(code, down: true)
+        }
+        let free = letters.filter { $0 != current && !keys.contains($0) }
+        precondition(keys.carrier(besides: current) == free.first)
+        let physical = CGEvent(
+          keyboardEventSource: nil, virtualKey: CGKeyCode(current), keyDown: true)!
+        physical.flags = []
+        let units: [UInt16] = [8, 0xe0]
+        var events: [CGEvent] = []
+        let result = Input.replace(
+          physical, units: units[...], count: 1, direct: false, split: true, held: keys,
+          post: { events.append($0) })
+        precondition(result == (free.isEmpty ? nil : true))
+        precondition(events.count == (free.isEmpty ? 0 : 4))
+        precondition(
+          events.dropFirst(2).allSatisfy {
+            Int($0.getIntegerValueField(.keyboardEventKeycode)) == free[0]
+          })
+      }
+    }
+    var keys = Input.HeldKeys()
+    for code in [0, 63, 64, 127] {
+      keys.note(code, down: true)
+      precondition(keys.contains(code))
+      keys.note(code, down: false)
+      precondition(!keys.contains(code))
+    }
+    keys.note(128, down: true)
+    precondition(!keys.contains(128) && !keys.contains(-1))
   }
   precondition(Input.chatWithoutField(gameMode: 2, chatting: true))
   precondition(Input.chatWithoutField(gameMode: 3, chatting: true))

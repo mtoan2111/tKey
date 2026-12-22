@@ -250,8 +250,10 @@ final class Input {
   private var rangeTrust = RangeTrust()
   private var providerID = ""
   private var appID = ""
-  // True between the real Backspace press and its release.
-  private var backspaceDown = false
+  // Keys the user is holding, from the presses and releases the tap delivers.
+  // The application sees them in the same order. The table of the system is no
+  // substitute: in the installed app it reported a held letter as released.
+  private var held = HeldKeys()
 
   private static let tag: Int64 = 0x744b_6579
   var toggle: () -> Void = {}
@@ -1401,7 +1403,7 @@ final class Input {
       if !afterWait && CFEqual(focus, raw) { return true }
       var gap: FocusGap?
       if let owner = editor(raw, budget, gap: { gap = $0 }) { return CFEqual(focus, owner) }
-      guard erase > 0, gap == .passive, remains(focus, behind: raw, budget) else { return false }
+      guard gap == .passive, remains(focus, behind: raw, budget) else { return false }
       aside = true
       return true
     }
@@ -1411,8 +1413,9 @@ final class Input {
     var matched = false
     var late = false
     var observed: Caret = .unavailable
+    // New text that erases nothing, such as "]" for "ư", needs that evidence too.
     let safe = Self.allowErase(
-      Int(erase), inBar: inBar, requireMatch: aside || (delivered.uncertain && !inBar),
+      aside ? max(Int(erase), 1) : Int(erase), inBar: inBar, requireMatch: aside || (delivered.uncertain && !inBar),
       settling: settling, lagging: { late }, read: {
         let range = caret(focus, budget)
         observed = range
@@ -1562,13 +1565,36 @@ final class Input {
     (2...3).contains(gameMode) && chatting
   }
 
+  struct HeldKeys {
+    private var bits: (UInt64, UInt64) = (0, 0)
+
+    func contains(_ code: Int) -> Bool {
+      guard (0..<128).contains(code) else { return false }
+      return (code < 64 ? bits.0 : bits.1) & (1 << UInt64(code % 64)) != 0
+    }
+
+    mutating func note(_ code: Int, down: Bool) {
+      guard (0..<128).contains(code) else { return }
+      let bit: UInt64 = 1 << UInt64(code % 64)
+      func updated(_ word: UInt64) -> UInt64 { down ? word | bit : word & ~bit }
+      if code < 64 { bits.0 = updated(bits.0) } else { bits.1 = updated(bits.1) }
+    }
+
+    // A key that can carry new text. A second press of a letter that is still
+    // down looks like a repeat, and macOS applications then drop its text.
+    func carrier(besides current: Int) -> Int? {
+      [kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_D, kVK_ANSI_F, kVK_ANSI_J, kVK_ANSI_K]
+        .first { $0 != current && !contains($0) }
+    }
+  }
+
   // The window server drops a key press for a key it still sees as held. When
   // the user presses the next key before releasing Backspace, the Backspace
   // tKey sends to erase the old letter is lost and the letter stays beside the
   // new text. Releasing the key first, in tKey's own event, avoids that.
   static func replace(
     _ event: CGEvent, units: ArraySlice<UInt16>, count: Int,
-    direct: Bool, split: Bool, backspaceHeld: Bool = false, verify: () -> Bool = { true },
+    direct: Bool, split: Bool, held: HeldKeys = HeldKeys(), verify: () -> Bool = { true },
     post: (CGEvent) -> Void
   ) -> Bool? {
     guard count >= 0, !units.isEmpty, units.count >= count else { return nil }
@@ -1588,13 +1614,11 @@ final class Input {
       // Do not synthesize a second press of the physical key, or a
       // letter still held from the previous syllable, while splitting text.
       if !deleting && textKey == nil {
-        let current = Int(event.getIntegerValueField(.keyboardEventKeycode))
-        textKey = [kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_D, kVK_ANSI_F, kVK_ANSI_J, kVK_ANSI_K]
-          .first { $0 != current && !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
+        textKey = held.carrier(besides: Int(event.getIntegerValueField(.keyboardEventKeycode)))
         guard textKey != nil else { return nil }
       }
       let code = deleting ? kVK_Delete : (textKey ?? kVK_ANSI_A)
-      if deleting && backspaceHeld && !released {
+      if deleting && held.contains(kVK_Delete) && !released {
         released = true
         guard
           let up = CGEvent(
@@ -1640,12 +1664,11 @@ final class Input {
   private func handle(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent) -> Bool {
     if (type == .keyDown || type == .keyUp)
       && event.getIntegerValueField(.eventSourceUserData) != Self.tag
-      && event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Delete)
     {
-      backspaceDown = type == .keyDown
+      held.note(Int(event.getIntegerValueField(.keyboardEventKeycode)), down: type == .keyDown)
     }
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-      backspaceDown = false
+      held = HeldKeys()
       if gameMode != 0 { clearGame() } else { reset() }
       if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
       return false
@@ -1662,6 +1685,8 @@ final class Input {
       .maskCommand, .maskControl, .maskAlternate, .maskShift,
     ])
     if IsSecureEventInputEnabled() {
+      // Releases are hidden from now on.
+      held = HeldKeys()
       if gameMode != 0 { clearGame() } else { reset() }
       return false
     }
@@ -1886,8 +1911,8 @@ final class Input {
       return false
     }
     if searching { tk_suppress_expansion() }
-    let result: Int32
-    let correction = moved && !blind && sameApp && vietnamese && !inBar && !searching
+    var result: Int32 = 0
+    var correction = moved && !blind && sameApp && vietnamese && !inBar && !searching
       && command == nil && modifiers.isEmpty && tk_caret_tone(UInt32(c))
     var verify: (() -> Bool)?
     if correction {
@@ -1897,9 +1922,13 @@ final class Input {
       }
       result = correctTone(UInt32(c), field, budget, &out, verify: &verify)
       forget()
-      guard result > 0 else { return false }
       erase = result
-    } else {
+      // No word there takes this tone. The key is a letter that starts a word.
+      correction = result > 0
+    }
+    if !correction {
+      verify = nil
+      erase = 0
       result = tk_key(command ?? UInt32(c), inBar, false, &erase, &out)
     }
     if result == 0 && (enter || tapped) {
@@ -1986,7 +2015,7 @@ final class Input {
         direct: !batchTone && command == nil && c != 8 && c != 32 && !inBar && n <= 12
           && !out.prefix(Int(n)).contains(where: { (0xd800...0xdfff).contains($0) })
           && !event.flags.contains(.maskShift), split: traits.split,
-        backspaceHeld: backspaceDown, verify: current, post: { $0.tapPostEvent(proxy) })
+        held: held, verify: current, post: { $0.tapPostEvent(proxy) })
     else {
       reset()
       return enter

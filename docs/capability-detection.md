@@ -24,6 +24,9 @@ Trước đây tKey giữ nhiều danh sách mã ứng dụng: trình duyệt Ch
 5. **Ô tìm kiếm nổi** có thể nuốt phím xoá khi đang nạp kết quả. tKey so ô với từ đã gõ và với các dạng thiếu phím xoá, ở phím kế tiếp hoặc sau 40, 110, 220 ms.
 6. **Ứng dụng nền không trả lời** không bao giờ được chặn phím. Việc tìm bảng nổi chạy ở nền sau phím tắt hoặc cú bấm chuột.
 7. **`AXFrontmost` một mình không chứng minh được gì.** Trung tâm thông báo và vài dịch vụ hệ thống luôn trả lời đúng, kể cả khi không có cửa sổ. Bản nháp đầu của thay đổi này chỉ hỏi `AXFrontmost`, nên mỗi khi có thông báo trên màn hình, mọi từ đều ra chữ thô tới khi thông báo biến mất. Các dịch vụ đó không chỉ ra được ô nào, còn Spotlight và trình khởi chạy thì có.
+8. **Chữ mới không đi trên phím đang giữ.** Khi sửa dấu, tKey gửi chữ mới bằng một phím chữ cái giả. Nếu người dùng chưa nhả đúng phím đó, ứng dụng coi là phím lặp và bỏ chữ: `haf` ra `h`, `s]ar` ra `sa`. Trước đây tKey hỏi hệ thống phím nào đang giữ (`CGEventSource.keyState`). Trong ứng dụng đã cài, hệ thống trả lời là không giữ dù phím đang giữ (chưa rõ vì sao, cùng mã đó chạy từ Terminal thì trả lời đúng). Giờ tKey tự ghi phím nhấn và nhả từ chính các sự kiện nó nhận.
+9. **Phím chỉ thêm chữ cũng dùng được khi danh sách gợi ý đang mở** (`]`, `[`, `w` đầu từ), với cùng điều kiện như mục 2: phải đọc thấy chữ vừa gõ trước con trỏ.
+10. **Phím dấu gõ ngay sau khi đặt con trỏ** (`s`, `f`, `r`, `x`, `j`) được thử cho từ có sẵn trước. Nếu không có từ nào nhận dấu, nó là chữ đầu của từ mới và được ghi nhớ như mọi chữ khác.
 
 Phần còn theo chữ là nhãn thanh địa chỉ (`address_label` trong `core/lib.rs`). Đó là nhãn giao diện, không phải tên ứng dụng, và dùng chung với Windows. Trên Windows chỉ còn một tên: `League of Legends.exe`, để gợi ý sẵn chế độ game khi người dùng thêm ứng dụng.
 
@@ -63,10 +66,24 @@ Gõ bằng phím giả có mã phím thật, bản dựng thử chạy riêng. "
 
 Có thông báo trên màn hình: 7/7 ca với cửa sổ giả giống thông báo. Một thông báo thật cũng hiện ra giữa lượt gõ Teams, cả lượt đó vẫn đúng.
 
+### Đo bằng phím ở tầng bàn phím
+
+Phím giả gửi bằng `CGEvent` **không** làm lộ lỗi ở mục 8, vì vậy mọi bảng trên đều không thấy nó. Lần đo này gửi phím qua `IOHIDPostEvent`, giữ phím trước thêm 5 đến 90 ms sau khi nhấn phím sau, như khi gõ tay. "Cũ" là 6eaa24b với câu trả lời "không giữ" như trong ứng dụng đã cài.
+
+| Nơi gõ | Cũ | Mới |
+|---|---|---|
+| Trang dsvn.vn thật, ô "Ga đi", `haf nooij` | `h nội` | `hà nội` |
+| Chrome, ô thường và ô có gợi ý, `s]ar`, `haf nooij` | sai mọi lượt | đúng mọi lượt |
+| Chrome, 6 loại ô, 60 ms mỗi phím | chưa đo | 18/18 |
+| WebKit, 3 loại ô | `sa` | 9/9 |
+| Firefox 162.0.2, 3 loại ô | `sa` | 5/6 ngay sau khi mở, rồi 18/18 |
+
+Kiểm thử mới về sửa phím nên gửi phím ở tầng này.
+
 ## Còn lại
 
 - **Firefox vừa mở** tự đứng khoảng 0,4 giây trong lúc gõ những từ đầu. Ở 100 ms mỗi phím, phần lớn phiên đúng hoàn toàn (có 1/6 phiên sai ở bản gần cuối). Ở 45 ms, một từ trong khoảng đó vẫn có thể mất dấu.
 - **Ô tự điền trong Chrome ở 15 ms mỗi phím**: một lần ra `haf nội`, không lặp lại trong 16 ca sau. Người thật không gõ tới tốc độ này.
 - **Unicode tổ hợp**: lùi con trỏ về từ `vang` rồi gõ `x` ra `vangx`. Bản cũ cũng vậy.
 - **Trình khởi chạy vừa khởi động lần đầu** có thể lỡ một hai phím đầu, vì tKey chưa từng hỏi nó.
-- **Chưa thử**: gõ tay, Safari thật, Edge, Telegram, Raycast và Alfred thật, macOS 26, game, Windows.
+- **Chưa thử**: bản sửa mục 8 đến 10 trong Teams và khi gõ tay, Safari thật, Telegram, Raycast và Alfred thật, macOS 26, game, Windows.
