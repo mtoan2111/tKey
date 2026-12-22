@@ -1,6 +1,6 @@
 [package]
 name = "tkey"
-version = "0.3.9"
+version = "0.3.10"
 edition = "2021"
 license = "GPL-2.0-or-later"
 

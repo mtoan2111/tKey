@@ -1,6 +1,6 @@
 # tKey · Bộ gõ tiếng Việt cho macOS và Windows
 
-**Tải tKey 0.3.9** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.9/tKey-0.3.9-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.9/tKey-0.3.9-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.9/tKey-0.3.9-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.9/tKey-0.3.9-Windows-x86.zip) · [Bản mới nhất](https://github.com/mtoan2111/tKey/releases/latest)
+**Tải tKey 0.3.10** · [macOS](https://github.com/mtoan2111/tKey/releases/download/v0.3.10/tKey-0.3.10-macOS.pkg) · [Windows x64](https://github.com/mtoan2111/tKey/releases/download/v0.3.10/tKey-0.3.10-Windows-x64.zip) · [Windows ARM64](https://github.com/mtoan2111/tKey/releases/download/v0.3.10/tKey-0.3.10-Windows-arm64.zip) · [Windows x86](https://github.com/mtoan2111/tKey/releases/download/v0.3.10/tKey-0.3.10-Windows-x86.zip) · [Bản mới nhất](https://github.com/mtoan2111/tKey/releases/latest)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/tkey-macos-dark.png">
@@ -9,9 +9,9 @@
 
 tKey mặc định dùng **Telex** và **Unicode**. Nhấn <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> để chuyển giữa **V** (tiếng Việt) và **E** (tiếng Anh).
 
-[Bàn giao kiểm thử E10 R9](docs/e10-r9.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md) · [Lỗi đã biết của 0.3.9](docs/known-issues-0.3.9.md)
+[Bàn giao kiểm thử E10 R9](docs/e10-r9.md) · [Lịch sử kiểm thử và lỗi cần theo dõi](docs/e10-history.md) · [Lỗi đã biết của 0.3.9 và 0.3.10](docs/known-issues-0.3.9.md)
 
-> **Bản thử E10 dành cho người phát triển** · [Nguồn nhập TSF và InputMethodKit](docs/native-input.md). Khi nguồn E10 phù hợp đã kích hoạt, ứng dụng khay nhường phím cho nguồn này. Chọn **Luôn dùng bộ gõ tương thích** trong menu biểu tượng tKey để quay lại hook. Chỉ ghép các thành phần E10 với nhau. Tính năng chưa nằm trong bản phát hành 0.3.9.
+> **Bản thử E10 dành cho người phát triển** · [Nguồn nhập TSF và InputMethodKit](docs/native-input.md). Khi nguồn E10 phù hợp đã kích hoạt, ứng dụng khay nhường phím cho nguồn này. Chọn **Luôn dùng bộ gõ tương thích** trong menu biểu tượng tKey để quay lại hook. Chỉ ghép các thành phần E10 với nhau. Tính năng chưa nằm trong bản phát hành 0.3.10.
 
 ## Cài đặt
 
@@ -153,7 +153,7 @@ Khi kiểm tra và tải bản cập nhật, tKey kết nối đến GitHub. Git
 
 ## Code signing policy
 
-Bản Windows 0.3.9 trên GitHub Releases chưa có chữ ký Authenticode. Tệp `.sig` dùng để tKey xác thực gói cập nhật bằng Ed25519.
+Bản Windows 0.3.10 trên GitHub Releases chưa có chữ ký Authenticode. Tệp `.sig` dùng để tKey xác thực gói cập nhật bằng Ed25519.
 
 Dự án đang chuẩn bị đăng ký [SignPath Foundation](https://signpath.org/) cho các bản Windows sau. Người duy trì [mtoan2111](https://github.com/mtoan2111) chịu trách nhiệm rà soát mã và phê duyệt từng yêu cầu ký. Xem [chính sách quyền riêng tư](#privacy-policy).
 
