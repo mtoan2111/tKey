@@ -1155,7 +1155,8 @@ fn observe(rx: mpsc::Receiver<()>) {
                         kind = UNKNOWN;
                     }
                     if let (Ok(control), true) = (control, kind != UNKNOWN) {
-                        let role = role(control);
+                        let focusable = field.CurrentIsKeyboardFocusable();
+                        let role = role(control, focusable.map_or(true, |v| v.as_bool()));
                         let now = crate::editor::Focused {
                             element: field,
                             window: hwnd as usize,
@@ -1209,7 +1210,12 @@ fn observe(rx: mpsc::Receiver<()>) {
     }
 }
 // Rows and menu items are highlighted while the keyboard stays in an editor.
-fn role(control: windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID) -> Role {
+// Some applications give those rows another type, but then they still say that
+// they cannot take the keyboard themselves, as VS Code does with a group.
+fn role(
+    control: windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID,
+    focusable: bool,
+) -> Role {
     use windows::Win32::UI::Accessibility::*;
     if [UIA_EditControlTypeId, UIA_ComboBoxControlTypeId].contains(&control) {
         Role::Editor
@@ -1223,6 +1229,7 @@ fn role(control: windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID) -> Role 
         UIA_DataItemControlTypeId,
     ]
     .contains(&control)
+        || !focusable
     {
         Role::Suggestion
     } else {
@@ -1634,6 +1641,25 @@ fn ignored_synthetic(event: &KBDLLHOOKSTRUCT) -> bool {
         && (event.vkCode == u32::from(VK_PACKET)
             || SENDING.get()
             || GAME_MODE.load(Acquire) != 0)
+}
+
+/// One press or release that tKey sends: a character, or Backspace for unit 8.
+/// Backspace carries its scan code like the real key. Remote-desktop viewers
+/// such as AnyDesk forward that code and drop a key without one, so the old
+/// letters stayed on the other computer next to the new ones.
+fn stroke(unit: u16, release: bool) -> KEYBDINPUT {
+    const BACKSPACE_SCAN: u16 = 0x0e;
+    let (vk, scan, flags) = match unit {
+        8 => (VK_BACK, BACKSPACE_SCAN, 0),
+        _ => (0, unit, KEYEVENTF_UNICODE),
+    };
+    KEYBDINPUT {
+        wVk: vk,
+        wScan: scan,
+        dwFlags: flags | if release { KEYEVENTF_KEYUP } else { 0 },
+        time: 0,
+        dwExtraInfo: TAG,
+    }
 }
 
 unsafe fn process(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
@@ -2383,17 +2409,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         for release in 0..2 {
             let entry = &mut batch[2 * i + release];
             entry.r#type = INPUT_KEYBOARD;
-            let key = &mut entry.Anonymous.ki;
-            if unit == 8 {
-                key.wVk = VK_BACK;
-            } else {
-                key.wScan = unit;
-                key.dwFlags = KEYEVENTF_UNICODE;
-            }
-            if release != 0 {
-                key.dwFlags |= KEYEVENTF_KEYUP;
-            }
-            key.dwExtraInfo = TAG;
+            entry.Anonymous.ki = stroke(unit, release != 0);
         }
     }
     // A completion or programmatic selection may arrive during batch
@@ -2522,6 +2538,44 @@ impl Drop for Hooks {
             UnhookWindowsHookEx(self.0);
             UnhookWindowsHookEx(self.1);
             UnhookWinEvent(self.2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_that_cannot_take_the_keyboard_is_a_suggestion() {
+        use windows::Win32::UI::Accessibility::*;
+        // VS Code reports a suggestion as a group, Zalo its message box.
+        assert!(role(UIA_GroupControlTypeId, false) == Role::Suggestion);
+        assert!(role(UIA_GroupControlTypeId, true) == Role::Other);
+        assert!(role(UIA_ListItemControlTypeId, true) == Role::Suggestion);
+        for focusable in [false, true] {
+            assert!(role(UIA_EditControlTypeId, focusable) == Role::Editor);
+        }
+    }
+
+    #[test]
+    fn the_temporary_character_does_not_end_a_word() {
+        let mut units = [0; 4];
+        assert_eq!(crate::sequence(true, 1, &[0xe0], &mut units), 4);
+        assert!(char::from_u32(units[0].into()).is_some_and(char::is_alphabetic));
+        assert_eq!(units[1..], [8, 8, 0xe0]);
+    }
+
+    #[test]
+    fn backspace_is_sent_with_its_scan_code() {
+        for release in [false, true] {
+            let up = if release { KEYEVENTF_KEYUP } else { 0 };
+            let key = stroke(8, release);
+            assert_eq!((key.wVk, key.wScan, key.dwFlags), (VK_BACK, 0x0e, up));
+            assert_eq!(key.dwExtraInfo, TAG);
+            let key = stroke(0x1ea1, release);
+            let text = KEYEVENTF_UNICODE | up;
+            assert_eq!((key.wVk, key.wScan, key.dwFlags), (0, 0x1ea1, text));
         }
     }
 }
