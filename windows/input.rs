@@ -94,6 +94,10 @@ thread_local! {
     // Letter and digit presses handed to the game untouched while chat was closed.
     static PASSED: Cell<u32> = const { Cell::new(0) };
     static GAME_EXE: RefCell<String> = const { RefCell::new(String::new()) };
+    // An application without a mode whose input method reads off. It is
+    // typed in as before, and watched in case it turns out to switch.
+    static CANDIDATE: Cell<bool> = const { Cell::new(false) };
+    static WATCHED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 // Keep the whole word on one backend. The independent native sources
@@ -170,6 +174,7 @@ unsafe fn classify(hwnd: HWND) {
     game::tk_game_reset();
     GAME_CHAT.set(false);
     GAME_MODE.store(0, Release);
+    CANDIDATE.set(false);
     let panel = hwnd == WINDOW.get();
     // Reaching for the tray menu is not a change of application: a choice made
     // there belongs to the one in use. The menu brings the hidden window forward.
@@ -180,20 +185,34 @@ unsafe fn classify(hwnd: HWND) {
     IN_PANEL.set(panel);
     let name = executable(hwnd).unwrap_or_default();
     if !panel {
-        let mode = PRESETS.with_borrow(|apps| match apps.get(&name) {
-            Some(AppMode::Game(mode)) => *mode,
-            _ => 0,
+        // A mode the user chose always wins, also over a name tKey knows or
+        // has seen switch: that is how a wrong guess is undone.
+        let chosen = PRESETS.with_borrow(|apps| {
+            apps.get(&name).map(|mode| match mode {
+                AppMode::Game(mode) => *mode,
+                _ => 0,
+            })
+        });
+        let mode = chosen.unwrap_or_else(|| match gamechat::known(&name) {
+            0 if detected(&name) => game::FOLLOW,
+            known => known,
         });
         GAME_MODE.store(mode as usize, Release);
+        GAME_EXE.replace(name.clone());
         if mode != 0 {
             gamelog::start();
             gamelog::note(format!("focus enters {name} mode={mode}"));
-            GAME_EXE.replace(name.clone());
-            if matches!(mode, game::ENTER | game::T) {
+            if mode == game::FOLLOW {
+                // It may be in a text box already: ask before the first key.
+                request_chat_check(Duration::ZERO);
+            }
+            if matches!(mode, game::ENTER | game::T | game::FOLLOW) {
                 // The game may have kept its chat open while it was away.
                 request_chat_check(Duration::from_millis(150));
                 request_chat_check(Duration::from_millis(700));
             }
+        } else if chosen.is_none() && !name.is_empty() {
+            request_watch(Duration::from_millis(150));
         }
         activate(name);
         configure_route(PREFS.get());
@@ -1305,7 +1324,14 @@ unsafe extern "system" fn click(code: i32, msg: usize, data: isize) -> isize {
         if GAME_MODE.load(Acquire) != 0 && gamelog::enabled() {
             gamelog::mouse(msg as u32, GAME_CHAT.get(), GetForegroundWindow());
         }
-        if matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T)
+        if GAME_MODE.load(Acquire) == game::FOLLOW as usize {
+            // A click can open the game's text box, or leave it.
+            request_chat_check(Duration::from_millis(60));
+            request_chat_check(Duration::from_millis(250));
+        } else if CANDIDATE.get() {
+            watch_candidate(Duration::from_millis(60));
+        }
+        if matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T | game::FOLLOW)
             && !GAME_CHAT.get()
             && PENDING_RANGE
                 .get()
@@ -1520,11 +1546,24 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
         gamechat::advance();
         request_chat_check(Duration::from_millis(40));
     }
+    if mode == game::FOLLOW {
+        // Any key may open or close the text box of a game that tKey only
+        // follows. A game can need more than 40 ms after Enter or Esc.
+        request_chat_check(Duration::from_millis(40));
+        if action != 0 {
+            request_chat_check(Duration::from_millis(250));
+        }
+    }
     result
 }
 
 /// Compare the game's own chat state with ours shortly from now.
 unsafe fn request_chat_check(after: Duration) {
+    let purpose = if GAME_MODE.load(Acquire) == game::FOLLOW as usize {
+        gamechat::Purpose::Follow
+    } else {
+        gamechat::Purpose::Compare
+    };
     GAME_EXE.with_borrow(|exe| {
         gamechat::check(
             gamechat::generation(),
@@ -1533,15 +1572,79 @@ unsafe fn request_chat_check(after: Duration) {
             GAME_CHAT.get(),
             exe,
             after,
+            purpose,
         )
     });
+}
+
+/// Read the input method of an application that has no mode, to learn
+/// whether it switches it off and on like a game does.
+unsafe fn request_watch(after: Duration) {
+    GAME_EXE.with_borrow(|exe| {
+        gamechat::check(
+            gamechat::generation(),
+            PREVIOUS.get(),
+            WINDOW.get(),
+            false,
+            exe,
+            after,
+            gamechat::Purpose::Learn,
+        )
+    });
+}
+
+/// The same after a key or click, at most five times a second.
+unsafe fn watch_candidate(after: Duration) {
+    let now = Instant::now();
+    if WATCHED
+        .get()
+        .is_some_and(|last| now.duration_since(last) < Duration::from_millis(200))
+    {
+        return;
+    }
+    WATCHED.set(Some(now));
+    request_watch(after);
+}
+
+/// The worker read "off" for the application in front, which has no mode.
+pub(super) unsafe fn game_quiet(seq: u32, window: HWND) {
+    if window == PREVIOUS.get() && gamechat::current(seq, window) && GAME_MODE.load(Acquire) == 0 {
+        CANDIDATE.set(true);
+    }
+}
+
+/// The application in front has now been seen with its input method both off
+/// and on: from here on it is followed like a game, and its name is kept.
+pub(super) unsafe fn game_learned(seq: u32, window: HWND, open: bool) {
+    if window != PREVIOUS.get()
+        || !gamechat::current(seq, window)
+        || GAME_MODE.load(Acquire) != 0
+    {
+        return;
+    }
+    CANDIDATE.set(false);
+    let name = GAME_EXE.with_borrow(Clone::clone);
+    if name.is_empty() || PRESETS.with_borrow(|apps| apps.contains_key(&name)) {
+        return;
+    }
+    remember_game(&name);
+    gamelog::start();
+    gamelog::note(format!("{name} switches its input method: followed from now, open={open}"));
+    game::tk_game_reset();
+    game::tk_game_sync(open);
+    GAME_MODE.store(game::FOLLOW as usize, Release);
+    GAME_CHAT.set(open);
+    configure_route(PREFS.get());
+    if !open {
+        clear_composition();
+    }
 }
 
 /// Reject results from another foreground session or before a newer delimiter.
 pub(super) unsafe fn game_sync(seq: u32, game_window: HWND, open: bool) {
     if game_window != PREVIOUS.get()
         || !gamechat::current(seq, game_window)
-        || !matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T)
+        || !matches!(GAME_MODE.load(Acquire) as u8, game::ENTER | game::T | game::FOLLOW)
         || GAME_CHAT.get() == open
     {
         return;
@@ -1635,12 +1738,16 @@ pub(super) unsafe fn watchdog() {
 /// TeamViewer, RDP) inject the controller's keys with SendInput, so those carry
 /// LLKHF_INJECTED too and have to be composed like typed keys. What stays
 /// ignored: Unicode packets (text that is already composed), anything while
-/// Game Mode tracks held keys, and tKey's own output.
+/// Game Mode infers the chat from keys, and tKey's own output. An application
+/// that is only followed may be an ordinary one, and no key changes what tKey
+/// believes about it, so keys typed into it from another computer are handled
+/// like typed ones.
 fn ignored_synthetic(event: &KBDLLHOOKSTRUCT) -> bool {
+    let mode = GAME_MODE.load(Acquire) as u8;
     event.flags & LLKHF_INJECTED != 0
         && (event.vkCode == u32::from(VK_PACKET)
             || SENDING.get()
-            || GAME_MODE.load(Acquire) != 0)
+            || !matches!(mode, 0 | game::FOLLOW))
 }
 
 /// One press or release that tKey sends: a character, or Backspace for unit 8.
@@ -1732,6 +1839,9 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         return false;
     }
     let mode = GAME_MODE.load(Acquire) as u8;
+    if mode == 0 && !up && CANDIDATE.get() {
+        watch_candidate(Duration::from_millis(40));
+    }
     if mode != 0 && !up {
         let result = game_key(mode, vk);
         if result & game::COMPOSE == 0 {

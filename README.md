@@ -118,9 +118,11 @@ Trong **Ứng dụng**, thêm ứng dụng chạy trận đấu. Chọn một tr
 
 Trong Game Enter và Game T, nhấn Enter hoặc Esc để trở về điều khiển. Ở hai chế độ này, tKey chuyển lần nhấn đầu và lần nhả cho game, chặn phím mở hoặc đóng lặp do giữ lâu. Đổi ứng dụng sẽ xóa trạng thái chat. Nếu game từ chối mở chat, tự đóng chat hoặc đóng bằng chuột, hãy nhấn Esc để đồng bộ lại. Khi chơi, tKey bỏ qua gõ dấu và gõ tắt. Khi chat, tKey dùng kiểu gõ đã chọn và ưu tiên nguồn nhập E10 nếu tương thích.
 
+Trên Windows, tKey tự nhận game khi bạn chưa đặt chế độ cho ứng dụng đó. Liên Minh Huyền Thoại dùng sẵn Game Enter. Với ứng dụng khác, tKey đọc trạng thái bộ gõ mà cửa sổ báo cho Windows: game thường tắt bộ gõ khi đang điều khiển và bật lại khi mở ô chat. Ứng dụng nào đã được thấy cả hai trạng thái trong cùng một cửa sổ thì được ghi nhớ, và từ đó tKey chỉ gõ dấu khi ứng dụng báo đang nhận chữ. Vì vậy ở lần chơi đầu tiên, phím điều khiển chỉ đúng sau khi bạn mở chat một lần. Cửa sổ luôn báo tắt, như phiên Remote Desktop, không bị coi là game. Chế độ bạn chọn trong **Ứng dụng** luôn được ưu tiên: nếu tKey nhận nhầm, hãy thêm ứng dụng đó và chọn **Theo tKey**, **Tiếng Việt** hoặc **Tiếng Anh**.
+
 Trên Windows, sau Esc trong Game Auto, tKey chờ ô chat cũ đóng. Nếu game vẫn báo ô cũ có thể sửa, hãy mở lại chat bằng Enter hoặc nhấp vào ô mới để bộ gõ kiểm tra lại.
 
-Game Mode hoạt động qua ứng dụng khay tKey đang chạy. Cửa sổ toàn màn hình không tự kích hoạt Game Mode. Game có thể từ chối văn bản do bộ gõ gửi, hoặc không cung cấp đủ thông tin để tKey sửa chữ an toàn. Thử ở phòng tập trước. Để tắt, chọn lại **Theo tKey**, **Tiếng Việt**, **Tiếng Anh** hoặc gỡ ứng dụng khỏi danh sách.
+Game Mode hoạt động qua ứng dụng khay tKey đang chạy. Chỉ riêng việc chạy toàn màn hình không kích hoạt Game Mode. Game có thể từ chối văn bản do bộ gõ gửi, hoặc không cung cấp đủ thông tin để tKey sửa chữ an toàn. Thử ở phòng tập trước. Để tắt, chọn lại **Theo tKey**, **Tiếng Việt**, **Tiếng Anh** hoặc gỡ ứng dụng khỏi danh sách.
 
 ### Chuyển văn bản cũ sang Unicode
 
