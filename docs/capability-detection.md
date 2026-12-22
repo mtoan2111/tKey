@@ -30,6 +30,32 @@ Trước đây tKey giữ nhiều danh sách mã ứng dụng: trình duyệt Ch
 
 Phần còn theo chữ là nhãn thanh địa chỉ (`address_label` trong `core/lib.rs`). Đó là nhãn giao diện, không phải tên ứng dụng, và dùng chung với Windows. Trên Windows chỉ còn một tên: `League of Legends.exe`, để gợi ý sẵn chế độ game khi người dùng thêm ứng dụng.
 
+## Windows: gợi ý không phải là ô khác
+
+Khi danh sách gợi ý mở, đổi dòng hoặc đóng, trình duyệt báo `EVENT_OBJECT_FOCUS` cho dòng đang sáng rồi cho chính ô soạn. Có ô phát sự kiện này sau từng chữ. Trước đây [input.rs](../windows/input.rs) bỏ từ đang gõ ở mọi sự kiện, nên `haf nooij` ở ô Ga đi của dsvn.vn ra `hà noọi` và `s]ar` ở ô địa chỉ Edge ra `sưả`.
+
+Giờ sự kiện trong cùng cửa sổ chỉ yêu cầu nhận diện lại. [editor.rs](../windows/editor.rs) quyết định bàn phím còn ở ô cũ hay không:
+
+1. Cùng phần tử UI Automation thì giữ từ.
+2. Dòng danh sách, mục menu hoặc cây thì giữ từ và giữ loại của ô (địa chỉ, mật khẩu).
+3. Trang vừa mở có thể trả lời thay cho ô. Nếu gợi ý xuất hiện trước khi thấy ô nào, ô đầu tiên thấy sau đó được coi là ô đang gõ.
+4. Phần tử vừa bị xoá không trả lời thì hỏi lại, không coi là đã đổi ô.
+5. Bấm chuột, Tab, Enter, Esc, đổi cửa sổ hoặc sang ô khác thì bỏ từ như trước.
+
+Chữ đang gõ dở được chờ nhận diện tối đa 20 ms. Trong lượt đo dưới đây, từ sự kiện tới lúc nhận diện xong mất 4 ms ở giữa, chậm nhất 9 ms.
+
+| Edge, phím giả, 60 ms mỗi phím | `6eaa24b` | Sau sửa |
+|---|---:|---:|
+| Ô mô phỏng Ga đi, 2 chuỗi | 0/4 | 4/4 |
+| Ô có danh sách vẽ lại sau từng chữ, 2 chuỗi | 0/4 | 4/4 |
+| `@Haf`, `@Nguyeexn Vawn`, `chaof @Haf` | 0/6 | 6/6 |
+| Ô địa chỉ, `s]ar` và `haf nooij` | 1/4 | 4/4 |
+| Ô tự điền, contenteditable, textarea | 12/12 | 12/12 |
+
+Hai ô gợi ý được lặp thêm 32/32. Mọi lượt đều bật tuỳ chọn ô tự điền. **Chưa thử**: chính trang dsvn.vn với tKey, phím vật lý, Chrome, Firefox, Teams, Zalo, Telegram, Office, và tốc độ 25 ms ngoài ô địa chỉ.
+
+Ứng dụng chạy quyền quản trị không nhận được tiếng Việt khi tKey chạy quyền thường, vì Windows không gọi hook của tiến trình quyền thấp hơn. Hãy bật **Chạy với quyền quản trị** trong mục Nâng cao.
+
 ## So với các dự án mã nguồn mở
 
 Khảo sát bằng cách đọc mã ngày 2026-12-22, không chạy thử. Chỉ tham khảo ý tưởng, không chép mã.

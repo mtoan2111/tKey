@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use super::*;
-use crate::game;
+use crate::{editor::Role, game};
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering::*},
@@ -34,6 +34,11 @@ const CHAT_EDIT: usize = 4;
 const AFTER_ESCAPE: usize = UNKNOWN | CHAT_EDIT;
 static FIELD: AtomicUsize = AtomicUsize::new(UNKNOWN);
 static NOTIFY: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+// The editor that receives the keys, published by the worker before the
+// classification of the same generation. A word never crosses two editors.
+static EDITOR: AtomicUsize = AtomicUsize::new(0);
+// Clicks, Tabs, window changes and everything else that ends a visit.
+static MOVES: AtomicUsize = AtomicUsize::new(0);
 // Shared by the hook thread and the UI Automation thread. Never hold the lock
 // across a system call.
 static NAMES: Mutex<crate::names::NameCache> = Mutex::new(crate::names::NameCache::new());
@@ -56,6 +61,7 @@ thread_local! {
     static PENDING_RANGE: Cell<Option<PendingRange>> = const { Cell::new(None) };
     static DEFERRED_CHAR: Cell<Option<Deferred>> = const { Cell::new(None) };
     static FIRST_FOCUS_KEY: Cell<bool> = const { Cell::new(false) };
+    static WORD_EDITOR: Cell<usize> = const { Cell::new(0) };
     static CARET_SOURCE: Cell<Option<HWND>> = const { Cell::new(None) };
     static EDIT_CARET:Cell<Option<(HWND, usize)>>=const {Cell::new(None)};
     static REHOOK:Cell<bool>=const {Cell::new(false)};
@@ -207,7 +213,7 @@ pub(super) unsafe fn refresh_target() {
     let hwnd = GetForegroundWindow();
     PREVIOUS.set(hwnd);
     classify(hwnd);
-    reset(false);
+    reset();
 }
 
 // Bind the one-shot gesture to its original control. Identical text
@@ -1054,6 +1060,7 @@ fn observe(rx: mpsc::Receiver<()>) {
             CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
         {
             let mut retry = FocusRetry::default();
+            let mut editors = crate::editor::Editors::default();
             let mut delay = None;
             let mut settling: Option<(usize, Instant, usize)> = None;
             loop {
@@ -1101,6 +1108,7 @@ fn observe(rx: mpsc::Receiver<()>) {
                 } else {
                     settling = None;
                 }
+                let moves = MOVES.load(Acquire);
                 let hwnd = GetForegroundWindow();
                 let mut kind = UNKNOWN;
                 let mut chat_edit = false;
@@ -1139,6 +1147,27 @@ fn observe(rx: mpsc::Receiver<()>) {
                             }) && field.CurrentName().is_ok_and(|s| crate::address_label(&s.to_string()))))
                     {
                         kind = ADDRESS;
+                    }
+                    // A row that was removed while we asked has no type. That is
+                    // not another editor, so ask again.
+                    let control = field.CurrentControlType();
+                    if control.is_err() {
+                        kind = UNKNOWN;
+                    }
+                    if let (Ok(control), true) = (control, kind != UNKNOWN) {
+                        let role = role(control);
+                        let now = crate::editor::Focused {
+                            element: field,
+                            window: hwnd as usize,
+                            moves,
+                            kind,
+                            role,
+                        };
+                        let (editor, inherited) = editors.see(now, |a, b| {
+                            client.CompareElements(a, b).is_ok_and(|v| v.as_bool())
+                        });
+                        kind = inherited;
+                        EDITOR.store(editor, Release);
                     }
                 }
                 // A successful UIA read can still describe the chat Esc just
@@ -1179,7 +1208,29 @@ fn observe(rx: mpsc::Receiver<()>) {
         CoUninitialize();
     }
 }
-fn clear_composition(keep: bool) {
+// Rows and menu items are highlighted while the keyboard stays in an editor.
+fn role(control: windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID) -> Role {
+    use windows::Win32::UI::Accessibility::*;
+    if [UIA_EditControlTypeId, UIA_ComboBoxControlTypeId].contains(&control) {
+        Role::Editor
+    } else if [
+        UIA_ListItemControlTypeId,
+        UIA_ListControlTypeId,
+        UIA_MenuItemControlTypeId,
+        UIA_MenuControlTypeId,
+        UIA_TreeItemControlTypeId,
+        UIA_TreeControlTypeId,
+        UIA_DataItemControlTypeId,
+    ]
+    .contains(&control)
+    {
+        Role::Suggestion
+    } else {
+        Role::Other
+    }
+}
+
+fn clear_gestures() {
     DEFERRED_CHAR.set(None);
     HANDOFF.set(None);
     MISSED_START.set(None);
@@ -1187,20 +1238,27 @@ fn clear_composition(keep: bool) {
     CARET_SOURCE.set(None);
     SELECT_ALL.set(None);
     SHIFT_TAP.set(None);
-    EDIT_CARET.set(None);
     crate::tk_ctrl_shift(false, false, true);
+}
+
+fn clear_composition() {
+    clear_gestures();
+    EDIT_CARET.set(None);
     crate::tk_reset();
-    if !keep {
-        SHORTCUT.set(false);
-    }
+    SHORTCUT.set(false);
 }
 
-fn reset(keep: bool) {
-    invalidate(keep, UNKNOWN);
+fn reset() {
+    invalidate(UNKNOWN);
 }
 
-fn invalidate(keep: bool, state: usize) {
-    clear_composition(keep);
+fn invalidate(state: usize) {
+    clear_composition();
+    MOVES.fetch_add(1, AcqRel);
+    reclassify(state);
+}
+
+fn reclassify(state: usize) {
     FIELD
         .try_update(AcqRel, Acquire, |v| Some((v.wrapping_add(8) & !7) | state))
         .ok();
@@ -1210,11 +1268,18 @@ fn invalidate(keep: bool, state: usize) {
 }
 unsafe extern "system" fn focus(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     let active = GetForegroundWindow();
-    let same = PREVIOUS.replace(active) == active;
-    if !same {
+    if PREVIOUS.replace(active) != active {
         classify(active);
+        reset();
+    } else if active == WINDOW.get() {
+        reset();
+    } else {
+        // The element changed, not necessarily the editor: a suggestion list
+        // opening or closing arrives here after almost every letter. Protect
+        // the field again and let the next key compare the two editors.
+        clear_gestures();
+        reclassify(UNKNOWN);
     }
-    reset(same);
     FIRST_FOCUS_KEY.set(true);
 }
 fn key_name(vk: u16) -> &'static str {
@@ -1256,7 +1321,7 @@ unsafe extern "system" fn click(code: i32, msg: usize, data: isize) -> isize {
                 PENDING_RANGE.set(None);
             }
         }
-        reset(false);
+        reset();
         if msg as u32 == WM_LBUTTONDOWN {
             FIRST_FOCUS_KEY.set(true);
             CARET_SOURCE.set(focused_control(GetForegroundWindow()));
@@ -1404,7 +1469,7 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
         // Record the key as held: once the modifier is released its
         // autorepeat must not look like a fresh Enter that opens chat.
         game::hold(vk as u8);
-        clear_composition(false);
+        clear_composition();
         gamelog::note(format!("{} with a modifier goes to the game", key_name(vk)));
         return 0;
     }
@@ -1434,14 +1499,14 @@ unsafe fn game_key(mode: u8, vk: u16) -> u8 {
         if chat && !previous && mode != game::AUTO {
             // The game may have focused a different (even protected) field.
             // Warm up only on opening, never infer editability from Enter.
-            reset(false);
+            reset();
             FIRST_FOCUS_KEY.set(true);
         } else if mode == game::AUTO && action == game::ESCAPE {
-            invalidate(false, AFTER_ESCAPE);
+            invalidate(AFTER_ESCAPE);
         } else if mode == game::AUTO && action == game::RETURN_KEY {
-            reset(false);
+            reset();
         } else {
-            clear_composition(false);
+            clear_composition();
         }
     }
     if action != 0 && matches!(mode, game::ENTER | game::T) {
@@ -1479,10 +1544,10 @@ pub(super) unsafe fn game_sync(seq: u32, game_window: HWND, open: bool) {
     GAME_CHAT.set(open);
     configure_route(PREFS.get());
     if open {
-        reset(false);
+        reset();
         FIRST_FOCUS_KEY.set(true);
     } else {
-        clear_composition(false);
+        clear_composition();
     }
 }
 
@@ -1625,7 +1690,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     };
     if !up && PREVIOUS.replace(active) != active {
         classify(active);
-        reset(false);
+        reset();
         FIRST_FOCUS_KEY.set(true);
     }
     if active.is_null() && !up {
@@ -1807,7 +1872,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             }
         }
     }
-    let expected = EDIT_CARET.take();
+    let mut expected = EDIT_CARET.take();
     let ctrl = down(VK_CONTROL);
     let alt = down(VK_MENU);
     if hot != MODIFIERS_ONLY
@@ -1906,7 +1971,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         && !down(VK_SHIFT)
         && active != WINDOW.get();
     if matches!(vk, VK_TAB | VK_ESCAPE | VK_F6) || (vk == VK_RETURN && !enter) {
-        reset(false);
+        reset();
         return false;
     }
     if matches!(
@@ -1947,7 +2012,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             return false;
         };
         if caret_source.is_some_and(|source| source != target) {
-            reset(false);
+            reset();
             caret_source = None;
         }
         Some(target)
@@ -1964,8 +2029,14 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
                 && (VK_A..=VK_Z).contains(&vk)
                 && focused_control(active) == Some(field)
         });
-        if target_before.is_some() || follow_up {
-            let budget = Duration::from_millis(if follow_up { 36 } else { 8 });
+        let word = active != WINDOW.get() && crate::INPUT.with_borrow(|e| e.composing());
+        if target_before.is_some() || follow_up || word {
+            // Losing this race drops the word that is being typed.
+            let budget = Duration::from_millis(match (follow_up, word) {
+                (true, _) => 36,
+                (_, true) => 20,
+                _ => 8,
+            });
             stamp = await_classification(stamp, budget);
         }
     }
@@ -1987,6 +2058,11 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
             }
         }
         return false;
+    }
+    let editor = EDITOR.load(Acquire);
+    if active != WINDOW.get() && WORD_EDITOR.replace(editor) != editor {
+        expected = None;
+        crate::tk_reset();
     }
     let thread = GetWindowThreadProcessId(active, null_mut());
     let mut info: GUITHREADINFO = zeroed();
@@ -2158,7 +2234,7 @@ unsafe fn process_key(event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
     };
     let Some(edit) = result else {
         if enter {
-            reset(false);
+            reset();
         } else if tapped {
             EDIT_CARET.set(caret.map(|start| (info.hwndFocus, start)));
         } else if vk == VK_BACK {
