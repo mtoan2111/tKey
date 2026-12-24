@@ -18,6 +18,13 @@
 //! for a game. A few well-known games are listed so that they are right from
 //! their first key, before tKey has seen them switch.
 //!
+//! An ordinary application that draws its own interface in one window switches
+//! its input method too, on in a text field and off elsewhere (Qt does). What
+//! tells it from a game is the text caret: such an application shows the
+//! system caret in its text field, and a game draws its chat box itself and
+//! has none. A window seen with its input method on and a caret is never
+//! taken for a game, and a name learned before the caret was seen is dropped.
+//!
 //! The read happens on a worker thread and never in the keyboard hook. The
 //! answer comes back as a posted message, which carries the number of the game
 //! event it belongs to so that a late answer cannot undo a newer key.
@@ -38,6 +45,11 @@ pub const QUIET: u32 = WM_APP + 8;
 /// It has now been seen both off and on. The message says which it is now.
 pub const SWITCHES_ON: u32 = WM_APP + 9;
 pub const SWITCHES_OFF: u32 = WM_APP + 10;
+/// A followed application has its input method on and shows a text caret.
+pub const TEXT_FIELD: u32 = WM_APP + 11;
+/// The caret of a text field may be created a moment after the input method
+/// is switched on: look once more this long after, before calling it a game.
+const CARET_WAIT: Duration = Duration::from_millis(100);
 
 /// Games right from their first key. A name tKey could not try in the real
 /// game only follows what that game reports, so a wrong guess about its chat
@@ -148,39 +160,61 @@ unsafe fn mode(window: HWND) -> Option<usize> {
     (sent != 0).then_some(answer)
 }
 
-/// The window of that thread that has the keyboard focus.
-unsafe fn focus(window: HWND) -> usize {
+/// The window of that thread that has the keyboard focus, and whether the
+/// thread shows a text caret.
+unsafe fn focus(window: HWND) -> (usize, bool) {
     let mut info: GUITHREADINFO = zeroed();
     info.cbSize = size_of::<GUITHREADINFO>() as u32;
     let thread = GetWindowThreadProcessId(window, null_mut());
     if thread == 0 || GetGUIThreadInfo(thread, &mut info) == 0 {
-        return 0;
+        return (0, false);
     }
-    info.hwndFocus as usize
+    (info.hwndFocus as usize, !info.hwndCaret.is_null())
 }
 
 /// What has been read for one application that has no mode. Both states must
 /// come from the same focused window: a viewer whose own dialogs take text
 /// does not switch the window that shows the other computer. Off must be read
-/// twice: one such read can be a window that is still starting.
+/// twice: one such read can be a window that is still starting. A window that
+/// was on with a text caret has a real text field, and is remembered as that.
 #[derive(Default)]
 pub struct Watch {
     focus: usize,
     on: bool,
     off: u8,
+    text: usize,
 }
 
 impl Watch {
-    pub fn see(&mut self, focus: usize, on: bool) {
+    pub fn see(&mut self, focus: usize, on: bool, caret: bool) {
         if focus != self.focus {
-            *self = Self { focus, on: false, off: 0 };
+            *self = Self { focus, on: false, off: 0, text: self.text };
+        }
+        if on && caret {
+            self.text = focus;
         }
         self.on |= on;
         self.off = self.off.saturating_add(u8::from(!on));
     }
     pub fn switches(&self) -> bool {
-        self.focus != 0 && self.on && self.off >= 2
+        self.focus != 0 && self.on && self.off >= 2 && self.focus != self.text
     }
+}
+
+/// The watch kept for one application, by executable name.
+fn watch<'a>(watched: &'a mut Vec<(String, Watch)>, exe: &str) -> &'a mut Watch {
+    let index = match watched.iter().position(|(name, _)| name == exe) {
+        Some(index) => index,
+        None => {
+            // Bounded: a name seen long ago is simply learned again.
+            if watched.len() >= 64 {
+                watched.remove(0);
+            }
+            watched.push((exe.to_owned(), Watch::default()));
+            watched.len() - 1
+        }
+    };
+    &mut watched[index].1
 }
 
 /// What has been seen for one game: the mode was nonzero while chat was
@@ -239,23 +273,21 @@ fn work(rx: mpsc::Receiver<Request>) {
             continue;
         }
         if request.purpose == Purpose::Learn {
-            let at = unsafe { focus(window) };
+            let (at, caret) = unsafe { focus(window) };
             if !unsafe { current(request.seq, window) } {
                 continue;
             }
-            let index = match watched.iter().position(|(name, _)| *name == request.exe) {
-                Some(index) => index,
-                None => {
-                    // Bounded: a name seen long ago is simply learned again.
-                    if watched.len() >= 64 {
-                        watched.remove(0);
-                    }
-                    watched.push((request.exe.clone(), Watch::default()));
-                    watched.len() - 1
+            let watch = watch(&mut watched, &request.exe);
+            watch.see(at, on, caret);
+            if on && watch.switches() {
+                std::thread::sleep(CARET_WAIT);
+                let (again, caret) = unsafe { focus(window) };
+                if again != at || !unsafe { current(request.seq, window) } {
+                    continue;
                 }
-            };
-            watched[index].1.see(at, on);
-            let message = match (watched[index].1.switches(), on) {
+                watch.see(at, on, caret);
+            }
+            let message = match (watch.switches(), on) {
                 (true, true) => SWITCHES_ON,
                 (true, false) => SWITCHES_OFF,
                 (false, false) => QUIET,
@@ -274,6 +306,22 @@ fn work(rx: mpsc::Receiver<Request>) {
                 seen.len() - 1
             }
         };
+        if on && request.purpose == Purpose::Follow {
+            // What tKey follows may be an application it took for a game
+            // before its caret was there to see. The window thread knows.
+            let (at, caret) = unsafe { focus(window) };
+            if caret && unsafe { current(request.seq, window) } {
+                watch(&mut watched, &request.exe).see(at, on, caret);
+                unsafe {
+                    PostMessageW(
+                        request.panel as HWND,
+                        TEXT_FIELD,
+                        request.seq as usize,
+                        window as isize,
+                    );
+                }
+            }
+        }
         seen[index].1.learn(request.believed, on);
         let trusted = request.purpose == Purpose::Follow || seen[index].1.trusted();
         if trusted && on != request.believed {
@@ -326,19 +374,68 @@ mod tests {
     #[test]
     fn an_application_that_switches_its_input_method_is_a_game() {
         let mut game = Watch::default();
-        game.see(7, false);
-        game.see(7, false);
+        game.see(7, false, false);
+        game.see(7, false, false);
         assert!(!game.switches());
-        game.see(7, true);
+        game.see(7, true, false);
+        assert!(game.switches());
+    }
+
+    #[test]
+    fn a_text_field_with_a_caret_is_not_a_chat_box() {
+        let mut app = Watch::default();
+        app.see(7, false, false);
+        app.see(7, false, false);
+        app.see(7, true, true);
+        assert!(!app.switches());
+        // Not later either, when the caret is read a moment too early.
+        app.see(7, false, false);
+        app.see(7, true, false);
+        assert!(!app.switches());
+        // Nor after another of its windows had the focus in between.
+        app.see(9, true, false);
+        app.see(7, false, false);
+        app.see(7, false, false);
+        app.see(7, true, false);
+        assert!(!app.switches());
+    }
+
+    #[test]
+    fn a_caret_seen_after_the_switch_takes_it_back() {
+        let mut app = Watch::default();
+        app.see(7, false, false);
+        app.see(7, false, false);
+        app.see(7, true, false);
+        assert!(app.switches());
+        app.see(7, true, true);
+        assert!(!app.switches());
+    }
+
+    #[test]
+    fn a_caret_while_the_input_method_is_off_says_nothing() {
+        let mut game = Watch::default();
+        game.see(7, false, true);
+        game.see(7, false, true);
+        game.see(7, true, false);
+        assert!(game.switches());
+    }
+
+    #[test]
+    fn a_launcher_with_a_text_field_does_not_hide_the_game_window() {
+        let mut game = Watch::default();
+        game.see(5, true, true);
+        game.see(7, false, false);
+        game.see(7, false, false);
+        game.see(7, true, false);
         assert!(game.switches());
     }
 
     #[test]
     fn one_off_read_while_a_window_starts_is_not_a_switch() {
         let mut starting = Watch::default();
-        starting.see(7, false);
+        starting.see(7, false, false);
         for _ in 0..4 {
-            starting.see(7, true);
+            starting.see(7, true, false);
         }
         assert!(!starting.switches());
     }
@@ -347,13 +444,13 @@ mod tests {
     fn a_viewer_that_is_always_off_is_never_a_game() {
         let mut viewer = Watch::default();
         for _ in 0..4 {
-            viewer.see(7, false);
+            viewer.see(7, false, false);
         }
         assert!(!viewer.switches());
         // Its own dialog takes text, in another window: still not a switch.
-        viewer.see(9, true);
+        viewer.see(9, true, true);
         assert!(!viewer.switches());
-        viewer.see(7, false);
+        viewer.see(7, false, false);
         assert!(!viewer.switches());
     }
 
@@ -361,7 +458,7 @@ mod tests {
     fn an_ordinary_application_is_never_a_game() {
         let mut editor = Watch::default();
         for _ in 0..4 {
-            editor.see(7, true);
+            editor.see(7, true, true);
         }
         assert!(!editor.switches());
     }

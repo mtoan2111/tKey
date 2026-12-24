@@ -1672,6 +1672,32 @@ pub(super) unsafe fn game_learned(seq: u32, window: HWND, open: bool) {
     }
 }
 
+/// The application in front, which tKey took for a game by itself, has its
+/// input method on and shows a text caret: an ordinary application with a
+/// text field. Its name is dropped and it is typed in like any other.
+pub(super) unsafe fn game_text_field(seq: u32, window: HWND) {
+    if window != PREVIOUS.get()
+        || !gamechat::current(seq, window)
+        || GAME_MODE.load(Acquire) != game::FOLLOW as usize
+    {
+        return;
+    }
+    let name = GAME_EXE.with_borrow(Clone::clone);
+    // A listed game is followed whatever it shows.
+    if gamechat::known(&name) != 0 || !forget_game(&name) {
+        return;
+    }
+    gamelog::note(format!("{name} shows a text caret: not a game, no longer followed"));
+    game::tk_game_reset();
+    GAME_MODE.store(0, Release);
+    configure_route(PREFS.get());
+    if !GAME_CHAT.replace(false) {
+        // Nothing was composed while its text box was believed closed.
+        reset();
+        FIRST_FOCUS_KEY.set(true);
+    }
+}
+
 /// Reject results from another foreground session or before a newer delimiter.
 pub(super) unsafe fn game_sync(seq: u32, game_window: HWND, open: bool) {
     if game_window != PREVIOUS.get()

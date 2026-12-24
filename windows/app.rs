@@ -383,6 +383,16 @@ unsafe fn remember_game(name: &str) {
         write_string(KEY, w!("DetectedGames"), &all);
     }
 }
+/// Drop a name that turned out to be an ordinary application. False when it
+/// was not there.
+unsafe fn forget_game(name: &str) -> bool {
+    let removed = DETECTED.with_borrow_mut(|names| names.remove(name));
+    if removed {
+        let all = DETECTED.with_borrow(|names| names.iter().cloned().collect::<Vec<_>>().join("\n"));
+        write_string(KEY, w!("DetectedGames"), &all);
+    }
+    removed
+}
 unsafe fn load_detected() {
     DETECTED.replace(
         read_string(KEY, w!("DetectedGames"))
@@ -1500,6 +1510,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> is
         gamechat::SWITCHES_ON | gamechat::SWITCHES_OFF => {
             input::game_learned(wp as u32, lp as HWND, msg == gamechat::SWITCHES_ON)
         }
+        gamechat::TEXT_FIELD => input::game_text_field(wp as u32, lp as HWND),
         UPDATE_TRAY => {
             if wp == 1 && PREFS.get().sound {
                 play(PREFS.get().enabled)
