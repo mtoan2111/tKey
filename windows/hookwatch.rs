@@ -112,18 +112,21 @@ impl KeyboardWatch {
 /// here, because the caller looks again a moment later, after any callback
 /// that was still on its way has run.
 #[derive(Default)]
-pub struct Unseen(Option<(u32, u32, usize)>);
+pub struct Unseen(Option<(u32, u32, usize, u32)>);
 
 impl Unseen {
     /// Called on each watchdog tick with last-input time, the hook callbacks
-    /// so far and the window in front. True when there was input in the
-    /// interval, neither hook was called, and that window was in front all
-    /// along: a key taken in one window says nothing about the next one.
-    pub fn check(&mut self, input: u32, events: u32, front: usize) -> bool {
-        let now = (input, events, front);
-        self.0
-            .replace(now)
-            .is_some_and(|before| before.0 != input && before.1 == events && before.2 == front)
+    /// so far, the window in front and the number of times the focus has gone
+    /// to another program. True when there was input in the interval, neither
+    /// hook was called, and that window had the keyboard all along: a key
+    /// taken in one window says nothing about the next one. The window alone
+    /// does not show that, because the focus can leave it and come back
+    /// between two ticks.
+    pub fn check(&mut self, input: u32, events: u32, front: usize, moves: u32) -> bool {
+        let now = (input, events, front, moves);
+        self.0.replace(now).is_some_and(|before| {
+            before.0 != input && before.1 == events && before.2 == front && before.3 == moves
+        })
     }
 }
 
@@ -221,22 +224,32 @@ mod tests {
     fn a_key_nobody_here_saw_is_noticed_in_one_interval() {
         let mut unseen = Unseen::default();
         // The first look has nothing to compare with.
-        assert!(!unseen.check(100, 0, 7));
+        assert!(!unseen.check(100, 0, 7, 0));
         // Typing that the hooks saw, then a pause, then typing they did not.
-        assert!(!unseen.check(1100, 14, 7));
-        assert!(!unseen.check(1100, 14, 7));
-        assert!(unseen.check(2100, 14, 7));
+        assert!(!unseen.check(1100, 14, 7, 0));
+        assert!(!unseen.check(1100, 14, 7, 0));
+        assert!(unseen.check(2100, 14, 7, 0));
         // Mouse movement in the same interval may be all the input there was.
-        assert!(!unseen.check(3100, 40, 7));
-        assert!(unseen.check(4100, 40, 7));
+        assert!(!unseen.check(3100, 40, 7, 0));
+        assert!(unseen.check(4100, 40, 7, 0));
     }
 
     #[test]
     fn a_key_taken_in_one_window_is_not_held_against_the_next() {
         let mut unseen = Unseen::default();
-        unseen.check(100, 0, 7);
-        assert!(!unseen.check(1100, 0, 8));
-        assert!(unseen.check(2100, 0, 8));
+        unseen.check(100, 0, 7, 0);
+        assert!(!unseen.check(1100, 0, 8, 1));
+        assert!(unseen.check(2100, 0, 8, 1));
+    }
+
+    #[test]
+    fn a_key_taken_on_a_short_visit_elsewhere_is_not_held_against_this_window() {
+        let mut unseen = Unseen::default();
+        unseen.check(100, 0, 7, 3);
+        // Window 7 is in front at both ticks. In between the focus went to
+        // another program, which took a key, and came back.
+        assert!(!unseen.check(1100, 0, 7, 5));
+        assert!(unseen.check(2100, 0, 7, 5));
     }
 
     #[test]
