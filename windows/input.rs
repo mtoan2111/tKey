@@ -97,13 +97,17 @@ thread_local! {
     static KEY_BEAT: RefCell<crate::hookwatch::KeyboardWatch> = RefCell::new(crate::hookwatch::KeyboardWatch::default());
     // Keys that another program's hook took before this one saw them.
     static UNSEEN_BEAT: RefCell<crate::hookwatch::Unseen> = RefCell::new(crate::hookwatch::Unseen::default());
-    // The window in front when a tick found such input, until it is confirmed.
-    static SUSPECT: Cell<HWND> = const { Cell::new(null_mut()) };
+    // The window in front when a tick found such input, and the focus moves
+    // counted by then, until it is confirmed.
+    static SUSPECT: Cell<(HWND, u32)> = const { Cell::new((null_mut(), 0)) };
     // The window the hooks were renewed for, and whether a key has arrived
     // in it since.
     static TRIED: Cell<HWND> = const { Cell::new(null_mut()) };
     static PROVEN: Cell<bool> = const { Cell::new(false) };
-    static LAST_FRONT: Cell<HWND> = const { Cell::new(null_mut()) };
+    static LAST_FRONT: Cell<(HWND, u32)> = const { Cell::new((null_mut(), 0)) };
+    // The program that last got the focus, and how often that has changed.
+    static FOCUS_OWNER: Cell<u32> = const { Cell::new(0) };
+    static FOCUS_MOVES: Cell<u32> = const { Cell::new(0) };
     static TAKERS: RefCell<Option<crate::hookwatch::Takers>> = const { RefCell::new(None) };
     static AHEAD_NOW: Cell<bool> = const { Cell::new(false) };
     static AHEAD_STEP: Cell<usize> = const { Cell::new(0) };
@@ -1308,7 +1312,14 @@ fn reclassify(state: usize) {
         let _ = tx.try_send(());
     }
 }
-unsafe extern "system" fn focus(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+unsafe extern "system" fn focus(_: HWINEVENTHOOK, _: u32, source: HWND, _: i32, _: i32, _: u32, _: u32) {
+    // Counted from the event's own window. By the time this runs the focus
+    // may be back where it was, and a visit that short still took its keys.
+    let mut owner = 0;
+    GetWindowThreadProcessId(source, &mut owner);
+    if FOCUS_OWNER.replace(owner) != owner || owner == 0 {
+        FOCUS_MOVES.set(FOCUS_MOVES.get().wrapping_add(1));
+    }
     let active = GetForegroundWindow();
     if PREVIOUS.replace(active) != active {
         classify(active);
@@ -1762,7 +1773,7 @@ unsafe fn learn_taker(window: HWND) {
 // front of ours, or ours is gone. Either way the hooks are installed again,
 // which also puts them in front. That is done once for a window, so a window
 // whose keys can never be seen (one that runs as administrator) costs one try.
-unsafe fn watch_unseen(hwnd: HWND, front: HWND) {
+unsafe fn watch_unseen(hwnd: HWND, front: HWND, moves: u32) {
     let tried = TRIED.get();
     if !tried.is_null() {
         if PROVEN.take() {
@@ -1781,23 +1792,28 @@ unsafe fn watch_unseen(hwnd: HWND, front: HWND) {
     };
     if GetLastInputInfo(&mut last) != 0
         && UNSEEN_BEAT
-            .with_borrow_mut(|beat| beat.check(last.dwTime, HOOK_EVENTS.get(), front as usize))
+            .with_borrow_mut(|beat| beat.check(last.dwTime, HOOK_EVENTS.get(), front as usize, moves))
         && TRIED.get().is_null()
         && !front.is_null()
         && front != hwnd
         && SetTimer(hwnd, UNSEEN, UNSEEN_MS, None) != 0
     {
-        SUSPECT.set(front);
+        SUSPECT.set((front, moves));
     }
 }
 
 /// The second look at input no hook saw. The tick emptied KEY_EVENTS, so a
-/// count here is a callback that was on its way when the tick looked.
+/// count here is a callback that was on its way when the tick looked. So was
+/// a focus move counted since: the key may belong to the window before.
 pub(super) unsafe fn unseen() {
     let hwnd = WINDOW.get();
     KillTimer(hwnd, UNSEEN);
-    let front = SUSPECT.replace(null_mut());
-    if front.is_null() || KEY_EVENTS.get() != 0 || GetForegroundWindow() != front {
+    let (front, moves) = SUSPECT.replace((null_mut(), 0));
+    if front.is_null()
+        || KEY_EVENTS.get() != 0
+        || GetForegroundWindow() != front
+        || FOCUS_MOVES.get() != moves
+    {
         return;
     }
     TRIED.set(front);
@@ -1839,7 +1855,8 @@ pub(super) unsafe fn watchdog() {
     let raw = RAW_KEYS.take();
     let hwnd = WINDOW.get();
     let front = GetForegroundWindow();
-    let stayed = LAST_FRONT.replace(front) == front;
+    let moves = FOCUS_MOVES.get();
+    let stayed = LAST_FRONT.replace((front, moves)) == (front, moves);
     if KEY_BEAT.with_borrow_mut(|beat| beat.check(raw, seen)) {
         REHOOK.set(true);
         // The slower keyboard watch found the same thing. Learn from it too.
@@ -1848,7 +1865,7 @@ pub(super) unsafe fn watchdog() {
             PROVEN.set(false);
         }
     }
-    watch_unseen(hwnd, front);
+    watch_unseen(hwnd, front, moves);
     watch_keyboard(hwnd, seen == 0);
     // Renewal runs before dispatch. Wake the next iteration even if the
     // last input has stopped and there are no other messages pending.
