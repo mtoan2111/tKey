@@ -199,6 +199,15 @@ static void end_composing(TKeyEngine *self) {
     commit(&self->parent, composed, count);
 }
 
+// For a key that goes on to the application. The terminal of VS Code writes the word
+// twice when Enter comes right behind it, and a key cannot be sent later.
+#define APART_MS 15
+static void end_before_key(TKeyEngine *self) {
+    if (!composing) return;
+    end_composing(self);
+    if (!joined) g_usleep(APART_MS * 1000);
+}
+
 // False when letters would have to change that were written before the preedit.
 static gboolean compose(TKeyEngine *self, int erase, const uint16_t *units, int count) {
     if (erase > composing) return FALSE;
@@ -670,7 +679,7 @@ static gboolean handle_key(TKeyEngine *self, const Key *key) {
     if (protected_field(self) || (self->purpose == PURPOSE_TERMINAL || !(self->caps & IBUS_CAP_SURROUNDING_TEXT) ? password_asked() : FALSE)
         || !(settings.vietnamese || settings.expand)
         || state & (IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_MOD4_MASK | IBUS_SUPER_MASK)) {
-        end_composing(self);
+        end_before_key(self);
         forget_word();
         return FALSE;
     }
@@ -678,7 +687,7 @@ static gboolean handle_key(TKeyEngine *self, const Key *key) {
     guint code = keyval == IBUS_KEY_BackSpace ? 8 : keyval;
     if (code != 8 && (code < 32 || code > 126)) {
         // Enter, arrows, function keys: the word ends and the key passes.
-        end_composing(self);
+        end_before_key(self);
         forget_word();
         return FALSE;
     }
@@ -693,7 +702,7 @@ static gboolean handle_key(TKeyEngine *self, const Key *key) {
         by_key = TRUE;
         if (route(self) == COMPOSE) {
             if (typed || (code == 8 && composing)) return compose(self, code == 8, out, code != 8);
-            end_composing(self);
+            end_before_key(self);
             return FALSE;
         }
         if (code == 8 || route(self) == BACKSPACE || (self->shell && route(self) != TERMINAL)) return FALSE;
