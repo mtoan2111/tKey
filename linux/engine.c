@@ -38,6 +38,7 @@ typedef struct {
     int missed;       // Reports that should have come and did not.
     gboolean silent;  // It did not answer the last question.
     gboolean agrees;  // It has reported text that tKey wrote, so it is believed.
+    gboolean tells_gone; // It has reported letters gone after a Backspace.
     gboolean holds;   // It has shown a word of several letters, so it keeps text.
     gboolean captures; // Its field is only a catcher for keys and empties itself.
     gboolean shell;   // GNOME Shell passes everything on to the application.
@@ -54,6 +55,11 @@ static Erase chosen = AUTO;
 // text safely: what is not there is refused and no longer ends the session.
 static int shell_version;
 #define KEYS_LOST 50
+// Before this it gave the caret in bytes.
+#define CARET_IN_LETTERS 46
+// Before this it did not pass on that a field is empty, and the applications of that
+// time do not answer when asked for their text. What tKey wrote is trusted then.
+#define EMPTY_TOLD 44
 
 static void find_shell_version(void) {
     GDBusConnection *session = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
@@ -74,11 +80,17 @@ static gboolean keys_lost(const TKeyEngine *self) {
     return self->shell && shell_version >= KEYS_LOST;
 }
 
+static gboolean empty_untold(const TKeyEngine *self) {
+    return self->shell && shell_version < EMPTY_TOLD;
+}
+
 // What tKey has written of the current word, to recognise it in the text the
 // application reports. Cleared with the word.
 static uint16_t word[64];
 static int written;
 static gint64 last_edit;
+// How long before that the change before it was.
+static int pause_before;
 // How much of the start of the word no recent edit has touched: reports that are
 // still on their way have that much of it too.
 static int untouched;
@@ -118,7 +130,8 @@ static void forget_word(void) {
 }
 
 static void remember(int erase, const uint16_t *units, int count) {
-    if (since_edit() >= SETTLED_MS) untouched = written;
+    pause_before = since_edit();
+    if (pause_before >= SETTLED_MS) untouched = written;
     last_edit = g_get_monotonic_time();
     written = erase < written ? written - erase : 0;
     untouched = MIN(untouched, written);
@@ -469,6 +482,10 @@ static gboolean look_again(gpointer data) {
             word_seen(self);
             return G_SOURCE_REMOVE;
         }
+        if (empty_untold(self) && self->agrees && passed >= PACE_MS) {
+            word_seen(self);
+            return G_SOURCE_REMOVE;
+        }
         if (answered && self->agrees ? ms_since(edit_before) < LATE_MS : passed < (self->agrees ? REPORT_MS : FIRST_MS))
             return ask_again(self, passed);
         if (keys_lost(self) && !shows(before, before_count, 0)) {
@@ -481,6 +498,15 @@ static gboolean look_again(gpointer data) {
             word_seen(self);
         }
         // Both have dealt with the timer that is running here.
+        return G_SOURCE_REMOVE;
+    }
+    if (empty_untold(self)) {
+        // After a pause the field may have been emptied. Then Backspace changes nothing.
+        gboolean doubtful = known && self->tells_gone && !answered && pause_before >= FIRST_MS
+            && (after_caret || caret_at > before_count - kept);
+        if (passed < (doubtful ? FIRST_MS : PACE_MS * (erased + 2))) return G_SOURCE_CONTINUE;
+        if (doubtful) word_gone(self);
+        else letters_gone(self);
         return G_SOURCE_REMOVE;
     }
     if (passed <= (!known ? PACE_MS * erased : odd ? FIRST_MS : REPORT_MS))
@@ -570,7 +596,7 @@ static void replace(TKeyEngine *self, const Key *key, int erase, const uint16_t 
 static void change(TKeyEngine *self, gboolean *setting, gboolean value);
 
 static void settle_doubt(TKeyEngine *self) {
-    if (doubt == EMPTIED && keys_lost(self) && self->holds) doubt = MOVED;
+    if (doubt == EMPTIED && (keys_lost(self) || empty_untold(self)) && self->holds) doubt = MOVED;
     if (doubt == EMPTIED) self->captures = TRUE;
     if (doubt == MOVED) {
         // Firefox tells only when the next key arrives: that letter starts a word.
@@ -582,6 +608,7 @@ static void settle_doubt(TKeyEngine *self) {
             int erase = 0;
             if (tk_key(first, false, false, &erase, out) == 0) remember(0, &first, 1);
             else forget_word();
+            if (written && shows(word, written, 0)) stale = FALSE;
         }
     }
     doubt = NONE;
@@ -747,7 +774,7 @@ static void focus_in(IBusEngine *engine) {
     TKeyEngine *self = (TKeyEngine *)engine;
     self->reports = TRUE;
     self->missed = 0;
-    self->silent = self->agrees = self->holds = self->captures = selected = FALSE;
+    self->silent = self->agrees = self->tells_gone = self->holds = self->captures = selected = FALSE;
     composing = 0;
     g_clear_pointer(&reported, g_free);
     forget_word();
@@ -821,13 +848,18 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     IBUS_ENGINE_CLASS(tkey_engine_parent_class)->set_surrounding_text(engine, text, cursor, anchor);
     TKeyEngine *self = (TKeyEngine *)engine;
     glong length = 0;
-    gunichar *left = g_utf8_to_ucs4_fast(ibus_text_get_text(text), -1, &length);
+    const char *all = ibus_text_get_text(text);
+    gunichar *left = g_utf8_to_ucs4_fast(all, -1, &length);
+    if (self->shell && shell_version < CARET_IN_LETTERS) {
+        cursor = (guint)g_utf8_strlen(all, (gssize)MIN(cursor, strlen(all)));
+        anchor = (guint)g_utf8_strlen(all, (gssize)MIN(anchor, strlen(all)));
+    }
     int caret = (int)MIN(MIN(cursor, anchor), (guint)length);
     int after = (int)length - caret;
     int was_at = caret_at;
     selected = cursor != anchor;
     g_free(reported);
-    reported = g_strdup(ibus_text_get_text(text));
+    reported = g_strdup(all);
     reported_caret = MIN(cursor, (guint)length);
     self->silent = FALSE;
     heard = TRUE;
@@ -859,7 +891,7 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
         } else if (awaiting == WHOLE) {
             if (self->agrees && !late) word_gone(self);
         } else if (gone) {
-            self->reports = TRUE;
+            self->reports = self->tells_gone = TRUE;
             self->missed = 0;
             letters_gone(self);
         } else if (before_seen && caret <= expected) odd = TRUE;
@@ -882,7 +914,9 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     // to something else, as Google Docs and terminals in web pages do. What such a
     // field holds says nothing about the text. An application that reports only
     // before each key never shows the letter at all.
-    if (!same && !settled && (seen_since_key ? caret < was_at : !length && !self->agrees)) doubt = EMPTIED;
+    // Where nothing is told of an empty field, each letter then appears alone.
+    gboolean alone = empty_untold(self) && written > 1 && typed && length == 1 && left[0] == typed;
+    if (!same && !settled && (alone || (seen_since_key ? caret < was_at : !length && !self->agrees))) doubt = EMPTIED;
     else if (same && written > 1) {
         self->captures = FALSE;
         self->holds = TRUE;
@@ -905,8 +939,8 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
 
 static void tkey_engine_init(TKeyEngine *self) {
     // Older IBus does not name the client: take every one on GNOME Wayland for it.
-    const char *session = g_getenv("XDG_SESSION_TYPE"), *desktop = g_getenv("XDG_CURRENT_DESKTOP");
-    self->shell = !g_strcmp0(session, "wayland") && desktop && strstr(desktop, "GNOME");
+    // GNOME Shell 42 hides the kind of session and desktop from IBus.
+    self->shell = shell_version && g_getenv("WAYLAND_DISPLAY");
 }
 
 static void tkey_engine_class_init(TKeyEngineClass *klass) {
