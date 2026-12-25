@@ -17,14 +17,18 @@
 //                not report, and keys typed meanwhile wait too. Before that, the
 //                application must report that the old letters are there at all:
 //                a page can empty its field without telling an input method.
+//   compose      GNOME Shell 50 loses keys sent by an input method, so a field that
+//                only catches keys, as in Google Docs, cannot be told to erase. There
+//                and only there the word is shown as a preedit until it ends.
 #include <ibus.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "tkey.h"
 #include "settings.h"
 #include "terminal.h"
 
-typedef enum { AUTO, SURROUNDING, TERMINAL, BACKSPACE } Erase;
+typedef enum { AUTO, SURROUNDING, TERMINAL, BACKSPACE, COMPOSE } Erase;
 
 typedef struct {
     IBusEngine parent;
@@ -34,6 +38,7 @@ typedef struct {
     int missed;       // Reports that should have come and did not.
     gboolean silent;  // It did not answer the last question.
     gboolean agrees;  // It has reported text that tKey wrote, so it is believed.
+    gboolean holds;   // It has shown a word of several letters, so it keeps text.
     gboolean captures; // Its field is only a catcher for keys and empties itself.
     gboolean shell;   // GNOME Shell passes everything on to the application.
 } TKeyEngine;
@@ -44,6 +49,30 @@ G_DEFINE_TYPE(TKeyEngine, tkey_engine, IBUS_TYPE_ENGINE)
 #define PURPOSE_TERMINAL 10
 
 static Erase chosen = AUTO;
+
+// Of GNOME Shell. From 50 on it loses every key an input method sends, but deletes
+// text safely: what is not there is refused and no longer ends the session.
+static int shell_version;
+#define KEYS_LOST 50
+
+static void find_shell_version(void) {
+    GDBusConnection *session = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    GVariant *reply = session ? g_dbus_connection_call_sync(session, "org.gnome.Shell", "/org/gnome/Shell",
+        "org.freedesktop.DBus.Properties", "Get", g_variant_new("(ss)", "org.gnome.Shell", "ShellVersion"),
+        G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, NULL, NULL) : NULL;
+    if (reply) {
+        GVariant *value;
+        g_variant_get(reply, "(v)", &value);
+        if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) shell_version = atoi(g_variant_get_string(value, NULL));
+        g_variant_unref(value);
+        g_variant_unref(reply);
+    }
+    if (session) g_object_unref(session);
+}
+
+static gboolean keys_lost(const TKeyEngine *self) {
+    return self->shell && shell_version >= KEYS_LOST;
+}
 
 // What tKey has written of the current word, to recognise it in the text the
 // application reports. Cleared with the word.
@@ -61,6 +90,8 @@ static gboolean stale;
 static gboolean by_key;
 // The application has reported the word since the last key.
 static gboolean seen_since_key;
+// It has reported anything since the last change.
+static gboolean heard;
 
 // Firefox resets the input method within 2 ms of every edit tKey makes. A reset
 // that close to an edit is an answer to it and not the user moving away.
@@ -76,8 +107,13 @@ static int since_edit(void) {
     return ms > G_MAXINT ? G_MAXINT : (int)ms;
 }
 
+// What a report right after a change makes likely. The editor of VS Code gives a wrong
+// caret for a moment, so only the last report before the next key counts.
+static enum { NONE, MOVED, EMPTIED } doubt;
+
 static void forget_word(void) {
     tk_reset();
+    doubt = NONE;
     written = untouched = typed = 0;
 }
 
@@ -87,6 +123,7 @@ static void remember(int erase, const uint16_t *units, int count) {
     written = erase < written ? written - erase : 0;
     untouched = MIN(untouched, written);
     stale = TRUE;
+    heard = FALSE;
     for (int i = 0; i < count; ++i) {
         gboolean ends = units[i] < 128 && !g_ascii_isalnum((gchar)units[i]);
         if (ends || written == G_N_ELEMENTS(word)) written = untouched = 0;
@@ -97,6 +134,7 @@ static void remember(int erase, const uint16_t *units, int count) {
 static Erase route(const TKeyEngine *self) {
     if (chosen != AUTO) return chosen;
     if (self->purpose == PURPOSE_TERMINAL) return TERMINAL;
+    if (keys_lost(self)) return self->captures ? COMPOSE : SURROUNDING;
     if (self->shell || self->captures) return BACKSPACE;
     // Google Docs in Firefox offers the text of a hidden field that is always empty,
     // so deleting there must wait until the application has shown what was typed.
@@ -119,6 +157,38 @@ static void commit(IBusEngine *engine, const uint16_t *units, int count) {
     g_free(text);
 }
 
+// The compose route: what the preedit shows.
+static uint16_t composed[2 * TK_CAPACITY];
+static int composing;
+
+static void show_composed(TKeyEngine *self) {
+    char *text = g_utf16_to_utf8(composed, composing, NULL, NULL, NULL);
+    // Whoever takes the focus away gets the word written.
+    ibus_engine_update_preedit_text_with_mode(&self->parent, ibus_text_new_from_string(text ? text : ""),
+        (guint)composing, composing > 0, IBUS_ENGINE_PREEDIT_COMMIT);
+    g_free(text);
+}
+
+static void end_composing(TKeyEngine *self) {
+    if (!composing) return;
+    int count = composing;
+    composing = 0;
+    show_composed(self);
+    commit(&self->parent, composed, count);
+}
+
+// False when letters would have to change that were written before the preedit.
+static gboolean compose(TKeyEngine *self, int erase, const uint16_t *units, int count) {
+    if (erase > composing) return FALSE;
+    composing -= erase;
+    if (composing + count > (int)G_N_ELEMENTS(composed)) end_composing(self);
+    memcpy(composed + composing, units, (size_t)count * sizeof *units);
+    composing += count;
+    if (count && units[count - 1] < 128 && !g_ascii_isalnum((gchar)units[count - 1])) end_composing(self);
+    else show_composed(self);
+    return TRUE;
+}
+
 // The backspace route. Committed text overtakes Backspace keys, so it has to wait
 // until they have arrived, and keys typed meanwhile are held.
 //
@@ -132,6 +202,9 @@ static void commit(IBusEngine *engine, const uint16_t *units, int count) {
 // again, but on a busy computer it can take a second.
 #define FIRST_MS 300
 #define REPORT_MS 1500
+#define PROBE_MS 120
+// Now and then Firefox says nothing after an edit until the next real key.
+#define TRUST_MS 60
 typedef struct { guint keyval, keycode, state; } Key;
 static GQueue held = G_QUEUE_INIT;
 static uint16_t waiting[4 * TK_CAPACITY];
@@ -141,18 +214,22 @@ static guint timer;
 static gboolean key_down;
 
 // What is waited for: the report of the whole old word, and then of its letters
-// being gone. In PAUSE nothing is known of the text and time alone decides.
-static enum { NOTHING, WHOLE, GONE, PAUSE } awaiting;
+// being gone. In PAUSE nothing is known of the text and time alone decides. PROBE
+// finds out once whether the field shows what is typed at all.
+static enum { NOTHING, WHOLE, GONE, PAUSE, PROBE } awaiting;
 static gint64 waiting_since, edit_before;
 static Key cause;
 static uint16_t before[G_N_ELEMENTS(word)];
 static int before_count, before_untouched, kept, erased;
-static gboolean before_seen, answered;
+static gboolean before_seen, answered, heard_before;
 // The letters are gone, but the text looks different from what was expected.
 static gboolean odd;
 // The last report: the caret, whether text is selected, and how much follows.
 static int caret_at, after_caret;
 static gboolean selected;
+// The text of the last report and where its caret is, for GNOME Shell counts in it.
+static char *reported;
+static guint reported_caret;
 
 static gboolean handle_key(TKeyEngine *self, const Key *key);
 
@@ -173,6 +250,10 @@ static void stop_timer(void) {
 
 static gboolean pace(gpointer data);
 
+static gboolean typed_letter(const Key *key) {
+    return key->keyval < 128 && g_ascii_isalnum((gchar)key->keyval);
+}
+
 // A letter or Backspace without Ctrl, Alt or Super.
 static gboolean plain(const Key *key) {
     return !(key->state & (IBUS_RELEASE_MASK | IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_MOD4_MASK | IBUS_SUPER_MASK))
@@ -186,7 +267,13 @@ static void release_keys(TKeyEngine *self) {
             return;
         }
         Key *key = g_queue_pop_head(&held);
-        if (!handle_key(self, key)) {
+        gboolean done = handle_key(self, key);
+        if (!done && keys_lost(self)) {
+            // Only letters and Backspace are held then.
+            uint16_t letter = (uint16_t)key->keyval;
+            if (key->keyval == IBUS_KEY_BackSpace) ibus_engine_delete_surrounding_text(&self->parent, -1, 1);
+            else commit(&self->parent, &letter, 1);
+        } else if (!done) {
             ibus_engine_forward_key_event(&self->parent, key->keyval, key->keycode, key->state);
             if (!self->shell) {
                 ibus_engine_forward_key_event(&self->parent, key->keyval, key->keycode, key->state | IBUS_RELEASE_MASK);
@@ -261,10 +348,11 @@ static void await(TKeyEngine *self, int what) {
     timer = g_timeout_add(ASK_MS, look_again, self);
 }
 
-// Soon at first, for an application that has to be asked every time.
+// Soon at first, for an application that has to be asked every time, and then ever
+// later: Firefox gives the old text while it is busy, and every question keeps it so.
 static gboolean ask_again(TKeyEngine *self, int passed) {
     ask(self);
-    timer = g_timeout_add(passed < PACE_MS ? ASK_MS : PACE_MS, look_again, self);
+    timer = g_timeout_add((guint)MAX(passed, ASK_MS), look_again, self);
     return G_SOURCE_REMOVE;
 }
 
@@ -282,29 +370,115 @@ static void letters_gone(TKeyEngine *self) {
     release_keys(self);
 }
 
-// The old word is no longer before the caret: the key starts a word of its own.
-static void word_gone(TKeyEngine *self) {
+// GNOME Shell turns letters into bytes by the text before the caret, which stands
+// after a selected completion, while Chrome counts the bytes before the selection.
+// So this takes as many letters as have the right number of bytes.
+static int letters_to_delete(int erase) {
+    if (!selected || !reported || erase > before_count) return erase;
+    char *old = g_utf16_to_utf8(before + before_count - erase, erase, NULL, NULL, NULL);
+    const char *caret = g_utf8_offset_to_pointer(reported, reported_caret), *from = caret;
+    glong bytes = old ? (glong)strlen(old) : 0;
+    g_free(old);
+    int letters = 0;
+    for (; from > reported && caret - from < bytes; ++letters) from = g_utf8_prev_char(from);
+    return caret - from == bytes ? letters : erase;
+}
+
+// Whether the last report has these letters `back` letters before the caret.
+static gboolean shows(const uint16_t *letters, int count, int back) {
+    if (!reported || (int)reported_caret < count + back) return FALSE;
+    const char *at = g_utf8_offset_to_pointer(reported, (glong)reported_caret - back - count);
+    for (int i = 0; i < count; ++i, at = g_utf8_next_char(at))
+        if (g_utf8_get_char(at) != letters[i]) return FALSE;
+    return TRUE;
+}
+
+// The key waited for an answer and is worked on now.
+static void replay(TKeyEngine *self) {
     stop_timer();
     awaiting = NOTHING;
-    waiting_count = waiting_erase = 0;
-    forget_word();
     Key *again = g_new(Key, 1);
     *again = cause;
     g_queue_push_head(&held, again);
     release_keys(self);
 }
 
+// Where GNOME Shell loses keys, a field must show its text for tKey to delete there.
+// True if that is not known yet and the key has to wait for the answer.
+static gboolean probe(TKeyEngine *self, const Key *key) {
+    if (!keys_lost(self) || self->purpose == PURPOSE_TERMINAL) return FALSE;
+    if (self->captures) {
+        // Judged too early if the letters passed on as keys are there after all. Of
+        // text from the preedit that says nothing: the terminal of VS Code keeps it.
+        int apart = written - composing;
+        if (composing && apart > 0 && shows(word, apart, 0)) {
+            end_composing(self);
+            self->captures = FALSE;
+            self->agrees = TRUE;
+        }
+        return FALSE;
+    }
+    if (self->agrees || !written || !typed_letter(key) || shows(word, written, 0)) return FALSE;
+    cause = *key;
+    await(self, PROBE);
+    ask(self);
+    return TRUE;
+}
+
+// Deletes and writes in one step, which the application sees as one change.
+static void delete_and_write(TKeyEngine *self) {
+    stop_timer();
+    awaiting = NOTHING;
+    take_in_held();
+    if (waiting_erase) {
+        int letters = letters_to_delete(waiting_erase);
+        ibus_engine_delete_surrounding_text(&self->parent, -letters, (guint)letters);
+    }
+    waiting_erase = 0;
+    write_waiting(self);
+    release_keys(self);
+}
+
+static void word_seen(TKeyEngine *self) {
+    if (keys_lost(self)) delete_and_write(self);
+    else erase_waiting(self);
+}
+
+// The old word is no longer before the caret: the key starts a word of its own.
+static void word_gone(TKeyEngine *self) {
+    stop_timer();
+    awaiting = NOTHING;
+    waiting_count = waiting_erase = 0;
+    forget_word();
+    replay(self);
+}
+
 static gboolean look_again(gpointer data) {
     TKeyEngine *self = data;
     int passed = ms_since(waiting_since);
     gboolean known = before_seen && self->reports;
+    if (awaiting == PROBE) {
+        if (passed < PROBE_MS) return ask_again(self, passed);
+        self->captures = TRUE;
+        replay(self);
+        return G_SOURCE_REMOVE;
+    }
     if (awaiting == WHOLE) {
+        if (keys_lost(self) && self->agrees && !heard_before && !answered
+            && passed >= (waiting_since - edit_before < LATE_MS * 1000 ? TRUST_MS : FIRST_MS)) {
+            word_seen(self);
+            return G_SOURCE_REMOVE;
+        }
         if (answered && self->agrees ? ms_since(edit_before) < LATE_MS : passed < (self->agrees ? REPORT_MS : FIRST_MS))
             return ask_again(self, passed);
-        if (answered && self->agrees) word_gone(self);
+        if (keys_lost(self) && !shows(before, before_count, 0)) {
+            // It cannot be deleted, so the key stands for itself.
+            self->captures = !self->agrees;
+            word_gone(self);
+        } else if (answered && self->agrees) word_gone(self);
         else {
             self->silent = !answered;
-            erase_waiting(self);
+            word_seen(self);
         }
         // Both have dealt with the timer that is running here.
         return G_SOURCE_REMOVE;
@@ -318,6 +492,14 @@ static gboolean look_again(gpointer data) {
 
 // The focus is leaving: write what is due now, and drop keys meant for later.
 static void stop_pacing(TKeyEngine *self) {
+    if (timer && keys_lost(self)) {
+        if (awaiting == PROBE) {
+            uint16_t letter = (uint16_t)cause.keyval;
+            commit(&self->parent, &letter, 1);
+        }
+        delete_and_write(self);
+        return;
+    }
     stop_timer();
     awaiting = NOTHING;
     for (; waiting_erase; --waiting_erase) stroke(&self->parent, IBUS_KEY_BackSpace, 14);
@@ -338,10 +520,18 @@ static void replace(TKeyEngine *self, const Key *key, int erase, const uint16_t 
     kept = known ? written - erase : 0;
     gboolean stale_before = stale, by_key_before = by_key;
     before_seen = known && written && !stale;
+    heard_before = heard;
     answered = FALSE;
     remember(erase, units, count);
     by_key = FALSE;
     switch (route(self)) {
+    case COMPOSE:
+        if (!compose(self, erase, units, count)) {
+            uint16_t letter = (uint16_t)key->keyval;
+            forget_word();
+            if (key->keyval != IBUS_KEY_BackSpace) compose(self, 0, &letter, 1);
+        }
+        break;
     case TERMINAL: {
         uint16_t batch[2 * TK_CAPACITY];
         for (int i = 0; i < erase; ++i) batch[i] = 0x7f;
@@ -362,12 +552,40 @@ static void replace(TKeyEngine *self, const Key *key, int erase, const uint16_t 
         if (!known) awaiting = PAUSE;
         break;
     default:
+        if (self->shell) {
+            memcpy(waiting, units, (size_t)count * sizeof *units);
+            waiting_count = count;
+            waiting_erase = erase;
+            if (before_count && stale_before && !self->silent) {
+                await(self, WHOLE);
+                if (!by_key_before) ask(self);
+            } else delete_and_write(self);
+            break;
+        }
         if (erase) ibus_engine_delete_surrounding_text(engine, -erase, erase);
         if (count) commit(engine, units, count);
     }
 }
 
 static void change(TKeyEngine *self, gboolean *setting, gboolean value);
+
+static void settle_doubt(TKeyEngine *self) {
+    if (doubt == EMPTIED && keys_lost(self) && self->holds) doubt = MOVED;
+    if (doubt == EMPTIED) self->captures = TRUE;
+    if (doubt == MOVED) {
+        // Firefox tells only when the next key arrives: that letter starts a word.
+        // Too late if the letter was a tone or mark and has edited the old word.
+        uint16_t first = typed;
+        forget_word();
+        if (first) {
+            uint16_t out[TK_CAPACITY];
+            int erase = 0;
+            if (tk_key(first, false, false, &erase, out) == 0) remember(0, &first, 1);
+            else forget_word();
+        }
+    }
+    doubt = NONE;
+}
 
 static gboolean handle_key(TKeyEngine *self, const Key *key) {
     guint keyval = key->keyval, state = key->state;
@@ -378,16 +596,20 @@ static gboolean handle_key(TKeyEngine *self, const Key *key) {
         return TRUE;
     }
     if (keyval >= IBUS_KEY_Shift_L && keyval <= IBUS_KEY_Hyper_R) return FALSE;
+    settle_doubt(self);
     seen_since_key = FALSE;
     if (protected_field(self) || (self->purpose == PURPOSE_TERMINAL || !(self->caps & IBUS_CAP_SURROUNDING_TEXT) ? password_asked() : FALSE)
         || !(settings.vietnamese || settings.expand)
         || state & (IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_MOD4_MASK | IBUS_SUPER_MASK)) {
+        end_composing(self);
         forget_word();
         return FALSE;
     }
+    if (probe(self, key)) return TRUE;
     guint code = keyval == IBUS_KEY_BackSpace ? 8 : keyval;
     if (code != 8 && (code < 32 || code > 126)) {
         // Enter, arrows, function keys: the word ends and the key passes.
+        end_composing(self);
         forget_word();
         return FALSE;
     }
@@ -400,7 +622,12 @@ static gboolean handle_key(TKeyEngine *self, const Key *key) {
         out[0] = (uint16_t)code;
         remember(code == 8, out, code != 8);
         by_key = TRUE;
-        if (code == 8 || route(self) == BACKSPACE) return FALSE;
+        if (route(self) == COMPOSE) {
+            if (typed || (code == 8 && composing)) return compose(self, code == 8, out, code != 8);
+            end_composing(self);
+            return FALSE;
+        }
+        if (code == 8 || route(self) == BACKSPACE || (self->shell && route(self) != TERMINAL)) return FALSE;
         commit(&self->parent, out, 1);
         return TRUE;
     }
@@ -414,7 +641,12 @@ static gboolean process_key(IBusEngine *engine, guint keyval, guint keycode, gui
     if (!(state & IBUS_RELEASE_MASK)) key_down = TRUE;
     if (!timer) return handle_key(self, &key);
     // Through GNOME Shell a key would repeat until its release, so both wait.
-    if (state & IBUS_RELEASE_MASK && !self->shell) return FALSE;
+    if (state & IBUS_RELEASE_MASK && (!self->shell || keys_lost(self))) return FALSE;
+    if (keys_lost(self) && !plain(&key)) {
+        if (awaiting == PROBE) replay(self);
+        else delete_and_write(self);
+        return handle_key(self, &key);
+    }
     Key *later = g_new(Key, 1);
     *later = key;
     g_queue_push_tail(&held, later);
@@ -424,7 +656,8 @@ static gboolean process_key(IBusEngine *engine, guint keyval, guint keycode, gui
 static void set_capabilities(IBusEngine *engine, guint caps) {
     TKeyEngine *self = (TKeyEngine *)engine;
     // A word is never continued by another route.
-    if (self->caps != caps) forget_word();
+    // GNOME Shell adds one when the application first reports its text.
+    if (self->caps != caps && !self->shell) forget_word();
     self->caps = caps;
 }
 
@@ -467,6 +700,7 @@ static void refresh_menu(IBusEngine *engine, IBusPropList *menu) {
 }
 
 static void change(TKeyEngine *self, gboolean *setting, gboolean value) {
+    end_composing(self);
     if (*setting != value) {
         *setting = value;
         forget_word();
@@ -513,7 +747,9 @@ static void focus_in(IBusEngine *engine) {
     TKeyEngine *self = (TKeyEngine *)engine;
     self->reports = TRUE;
     self->missed = 0;
-    self->silent = self->agrees = self->captures = selected = FALSE;
+    self->silent = self->agrees = self->holds = self->captures = selected = FALSE;
+    composing = 0;
+    g_clear_pointer(&reported, g_free);
     forget_word();
     // Asking once tells the client that surrounding text is wanted.
     ibus_engine_get_surrounding_text(engine, NULL, NULL, NULL);
@@ -521,6 +757,7 @@ static void focus_in(IBusEngine *engine) {
 
 static void leave(IBusEngine *engine) {
     stop_pacing((TKeyEngine *)engine);
+    composing = 0;
     forget_word();
 }
 
@@ -542,6 +779,7 @@ static IBusEngine *create(IBusFactory *factory, const gchar *name, gpointer data
     static int count;
     char path[64];
     g_snprintf(path, sizeof path, "/org/freedesktop/IBus/Engine/tKey/%d", ++count);
+    if (!shell_version) find_shell_version();
     GType type = tkey_engine_get_type();
     GObjectClass *klass = g_type_class_ref(type);
     gboolean named = g_object_class_find_property(klass, "has-focus-id") != NULL;
@@ -562,7 +800,9 @@ static void enable(IBusEngine *engine) {
 
 static void client_reset(IBusEngine *engine) {
     (void)engine;
-    if (since_edit() > ECHO_MS) forget_word();
+    if (since_edit() <= ECHO_MS) return;
+    composing = 0;
+    forget_word();
 }
 
 // Whether the first count letters of the word end `back` letters before the caret.
@@ -586,7 +826,19 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     int after = (int)length - caret;
     int was_at = caret_at;
     selected = cursor != anchor;
+    g_free(reported);
+    reported = g_strdup(ibus_text_get_text(text));
+    reported_caret = MIN(cursor, (guint)length);
     self->silent = FALSE;
+    heard = TRUE;
+    if (awaiting == PROBE) {
+        g_free(left);
+        if (!shows(word, written, 0)) return;
+        self->agrees = TRUE;
+        stale = FALSE;
+        replay(self);
+        return;
+    }
     if (awaiting) {
         gboolean whole = awaiting != PAUSE && !before_seen && word_at(left, before, caret, before_count, 0);
         // LibreOffice leaves out a space at the end, so the caret can be further left.
@@ -603,7 +855,7 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
             before_seen = self->agrees = TRUE;
             caret_at = caret;
             after_caret = after;
-            if (awaiting == WHOLE) erase_waiting(self);
+            if (awaiting == WHOLE) word_seen(self);
         } else if (awaiting == WHOLE) {
             if (self->agrees && !late) word_gone(self);
         } else if (gone) {
@@ -620,7 +872,7 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     }
     caret_at = caret;
     after_caret = after;
-    if (!written || timer) {
+    if (!written || timer || composing) {
         g_free(left);
         return;
     }
@@ -630,28 +882,25 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     // to something else, as Google Docs and terminals in web pages do. What such a
     // field holds says nothing about the text. An application that reports only
     // before each key never shows the letter at all.
-    if (!same && !settled && (seen_since_key ? caret < was_at : !length && !self->agrees)) self->captures = TRUE;
-    else if (same && written > 1) self->captures = FALSE;
+    if (!same && !settled && (seen_since_key ? caret < was_at : !length && !self->agrees)) doubt = EMPTIED;
+    else if (same && written > 1) {
+        self->captures = FALSE;
+        self->holds = TRUE;
+    }
     if (same || (typed && caret && left[caret - 1] == typed)) seen_since_key = TRUE;
     if (same) {
         untouched = written;
         stale = FALSE;
         self->agrees = TRUE;
+        doubt = NONE;
     }
     for (int back = 0; !same && !settled && back <= TK_CAPACITY; ++back)
         same = word_at(left, word, caret, untouched, back);
     g_free(left);
-    if (same || self->captures) return;
-    // Firefox tells only when the next key arrives: that letter starts a word.
-    // Too late if the letter was a tone or mark and has edited the old word.
-    uint16_t first = settled ? 0 : typed;
-    forget_word();
-    if (first) {
-        uint16_t out[TK_CAPACITY];
-        int erase = 0;
-        if (tk_key(first, false, false, &erase, out) == 0) remember(0, &first, 1);
-        else forget_word();
-    }
+    if (same && doubt == MOVED) doubt = NONE;
+    if (same || self->captures || doubt == EMPTIED) return;
+    if (settled) forget_word();
+    else doubt = MOVED;
 }
 
 static void tkey_engine_init(TKeyEngine *self) {
