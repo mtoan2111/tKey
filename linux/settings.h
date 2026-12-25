@@ -3,6 +3,7 @@
 #pragma once
 #include <gio/gio.h>
 #include <string.h>
+#include <unistd.h>
 #include "tkey.h"
 
 static struct { gboolean vietnamese, vni, modern, expand; } settings = { TRUE, FALSE, FALSE, FALSE };
@@ -84,6 +85,12 @@ static void open_abbreviations(void) {
             "# Lưu tệp là dùng được ngay: gõ mã rồi nhấn phím cách.\n"
             "# Dòng bắt đầu bằng dấu # bị bỏ qua. Xoá dấu # ở dòng dưới để thử.\n"
             "#tp\tthành phố\n", -1, NULL);
+    // GNOME Shell 42 starts IBus without it, and then no editor finds the display.
+    if (!g_getenv("XDG_RUNTIME_DIR")) {
+        char *run = g_strdup_printf("/run/user/%u", (unsigned)getuid());
+        if (g_file_test(run, G_FILE_TEST_IS_DIR)) g_setenv("XDG_RUNTIME_DIR", run, TRUE);
+        g_free(run);
+    }
     char *uri = g_filename_to_uri(path, NULL, NULL);
     GError *error = NULL;
     if (!g_app_info_launch_default_for_uri(uri, NULL, &error)) {
