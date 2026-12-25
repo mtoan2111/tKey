@@ -242,6 +242,7 @@ static gboolean compose(TKeyEngine *self, int erase, const uint16_t *units, int 
 #define TRUST_MS 60
 // Without GNOME Shell in between a report comes by itself, if at all.
 #define DIRECT_MS 100
+#define AHEAD_MS 8
 typedef struct { guint keyval, keycode, state; } Key;
 static GQueue held = G_QUEUE_INIT;
 static uint16_t waiting[4 * TK_CAPACITY];
@@ -267,6 +268,7 @@ static gboolean selected;
 // The text of the last report and where its caret is, for GNOME Shell counts in it.
 static char *reported;
 static guint reported_caret;
+static gint64 last_report;
 
 static gboolean handle_key(TKeyEngine *self, const Key *key);
 
@@ -762,6 +764,8 @@ static gboolean handle_key(TKeyEngine *self, const Key *key) {
 static gboolean process_key(IBusEngine *engine, guint keyval, guint keycode, guint state) {
     Key key = { keyval, keycode, state };
     TKeyEngine *self = (TKeyEngine *)engine;
+    // Other applications report right before the key.
+    if (!self->shell && !by_key && written && last_report > last_edit && ms_since(last_report) >= AHEAD_MS) self->prompt = TRUE;
     if (!(state & IBUS_RELEASE_MASK)) key_down = TRUE;
     if (!timer) return handle_key(self, &key);
     // Through GNOME Shell a key would repeat until its release, so both wait.
@@ -925,8 +929,9 @@ static void enable(IBusEngine *engine) {
 }
 
 static void client_reset(IBusEngine *engine) {
-    (void)engine;
-    if (since_edit() <= ECHO_MS) return;
+    const TKeyEngine *self = (TKeyEngine *)engine;
+    // On a busy computer the answer takes longer. Firefox gives it to a deletion too.
+    if (since_edit() <= (self->prompt ? DIRECT_MS : ECHO_MS) || (self->prompt && awaiting)) return;
     composing = 0;
     forget_word();
 }
@@ -1013,7 +1018,7 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     }
     caret_at = caret;
     after_caret = after;
-    if (written && !self->shell && !by_key && since_edit() < ECHO_MS) self->prompt = TRUE;
+    last_report = g_get_monotonic_time();
     if (!written || timer || composing) {
         g_free(left);
         return;
