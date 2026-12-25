@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tkey.h"
+#include "settings.h"
 
 typedef enum { AUTO, SURROUNDING, TERMINAL, BACKSPACE } Erase;
 
@@ -122,9 +123,9 @@ static guint timer;
 
 // What is waited for: the report of the whole old word, so that an earlier look
 // of the text is not taken for the letters being gone, and then that they are.
-static enum { NOTHING, WHOLE, GONE } awaiting;
+static enum { NOTHING, WHOLE, GONE, PAUSE } awaiting;
 static uint16_t before[G_N_ELEMENTS(word)];
-static int before_count;
+static int before_count, kept;
 static gboolean before_seen;
 // The last report: the caret, and how much text follows it.
 static int caret_at, after_caret;
@@ -204,8 +205,11 @@ static void replace(TKeyEngine *self, int erase, const uint16_t *units, int coun
     IBusEngine *engine = &self->parent;
     memcpy(before, word, sizeof before);
     before_count = written;
+    // An abbreviation can be longer than the last word. Then nothing is known.
+    gboolean known = erase <= written;
+    kept = known ? written - erase : 0;
     gboolean stale_before = stale, by_key_before = by_key;
-    before_seen = written && !stale;
+    before_seen = known && written && !stale;
     remember(erase, units, count);
     by_key = FALSE;
     switch (route(self)) {
@@ -221,10 +225,11 @@ static void replace(TKeyEngine *self, int erase, const uint16_t *units, int coun
         waiting_count = count;
         waiting_erase = erase;
         if (!count || !self->shell) pace(self);
-        else if (self->reports && stale_before && by_key_before) {
+        else if (known && self->reports && stale_before && by_key_before) {
             awaiting = WHOLE;
             timer = g_timeout_add(WHOLE_MS, no_report, self);
         } else erase_waiting(self);
+        if (!known) awaiting = PAUSE;
         break;
     default:
         if (erase) ibus_engine_delete_surrounding_text(engine, -erase, erase);
@@ -232,11 +237,18 @@ static void replace(TKeyEngine *self, int erase, const uint16_t *units, int coun
     }
 }
 
+static void change(TKeyEngine *self, gboolean *setting, gboolean value);
+
 static gboolean handle_key(TKeyEngine *self, const Key *key) {
     guint keyval = key->keyval, state = key->state;
     if (state & IBUS_RELEASE_MASK) return FALSE;
+    guint held_down = state & (IBUS_CONTROL_MASK | IBUS_SHIFT_MASK | IBUS_MOD1_MASK | IBUS_MOD4_MASK | IBUS_SUPER_MASK);
+    if (keyval == IBUS_KEY_space && held_down == (IBUS_CONTROL_MASK | IBUS_SHIFT_MASK)) {
+        change(self, &settings.vietnamese, !settings.vietnamese);
+        return TRUE;
+    }
     if (keyval >= IBUS_KEY_Shift_L && keyval <= IBUS_KEY_Hyper_R) return FALSE;
-    if (protected_field(self)
+    if (protected_field(self) || !(settings.vietnamese || settings.expand)
         || state & (IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_MOD4_MASK | IBUS_SUPER_MASK)) {
         forget_word();
         return FALSE;
@@ -287,7 +299,81 @@ static void set_content_type(IBusEngine *engine, guint purpose, guint hints) {
     self->purpose = purpose;
 }
 
+static IBusProperty *item(const char *key, IBusPropType type, const char *label, gboolean on, IBusPropList *sub) {
+    return ibus_property_new(key, type, ibus_text_new_from_string(label), NULL, NULL, TRUE, TRUE,
+        on ? PROP_STATE_CHECKED : PROP_STATE_UNCHECKED, sub);
+}
+
+// The menu under the keyboard indicator. GNOME Shell and the IBus panel show the
+// symbol of "InputMode" as the indicator.
+static IBusPropList *build_menu(void) {
+    IBusPropList *methods = ibus_prop_list_new(), *menu = ibus_prop_list_new();
+    ibus_prop_list_append(methods, item("Telex", PROP_TYPE_RADIO, "Telex", !settings.vni, NULL));
+    ibus_prop_list_append(methods, item("VNI", PROP_TYPE_RADIO, "VNI", settings.vni, NULL));
+    IBusProperty *mode = item("InputMode", PROP_TYPE_TOGGLE, "Tiếng Việt (Ctrl+Shift+Space)", settings.vietnamese, NULL);
+    ibus_property_set_symbol(mode, ibus_text_new_from_static_string(settings.vietnamese ? "V" : "E"));
+    ibus_prop_list_append(menu, mode);
+    ibus_prop_list_append(menu, item("Method", PROP_TYPE_MENU, settings.vni ? "Kiểu gõ: VNI" : "Kiểu gõ: Telex", FALSE, methods));
+    ibus_prop_list_append(menu, item("Modern", PROP_TYPE_TOGGLE, "Đặt dấu kiểu mới (hoà, thuý)", settings.modern, NULL));
+    ibus_prop_list_append(menu, item("Expand", PROP_TYPE_TOGGLE, "Gõ tắt", settings.expand, NULL));
+    ibus_prop_list_append(menu, item("Edit", PROP_TYPE_NORMAL, "Sửa danh sách gõ tắt…", FALSE, NULL));
+    return menu;
+}
+
+// GNOME Shell takes a whole menu only once and then single items.
+static void refresh_menu(IBusEngine *engine, IBusPropList *menu) {
+    IBusProperty *one;
+    for (guint i = 0; (one = ibus_prop_list_get(menu, i)); ++i) {
+        IBusPropList *more = ibus_property_get_sub_props(one);
+        if (more) refresh_menu(engine, more);
+        ibus_engine_update_property(engine, one);
+    }
+}
+
+static void change(TKeyEngine *self, gboolean *setting, gboolean value) {
+    if (*setting != value) {
+        *setting = value;
+        forget_word();
+        apply_settings();
+        save_settings();
+    }
+    IBusPropList *menu = g_object_ref_sink(build_menu());
+    refresh_menu(&self->parent, menu);
+    g_object_unref(menu);
+}
+
+static void menu_chosen(IBusEngine *engine, const gchar *name, guint state) {
+    TKeyEngine *self = (TKeyEngine *)engine;
+    gboolean on = state == PROP_STATE_CHECKED;
+    if (!strcmp(name, "InputMode")) change(self, &settings.vietnamese, on);
+    else if (!strcmp(name, "Modern")) change(self, &settings.modern, on);
+    else if (!strcmp(name, "Expand")) change(self, &settings.expand, on);
+    else if (!strcmp(name, "Telex") && on) change(self, &settings.vni, FALSE);
+    else if (!strcmp(name, "VNI") && on) change(self, &settings.vni, TRUE);
+    else if (!strcmp(name, "Edit")) {
+        open_abbreviations();
+        change(self, &settings.expand, TRUE);
+    }
+}
+
+static guint reload;
+static gboolean reload_abbreviations(gpointer data) {
+    (void)data;
+    reload = 0;
+    forget_word();
+    apply_settings();
+    return G_SOURCE_REMOVE;
+}
+
+// Editors save in several steps, so wait for them to finish.
+static void abbreviations_changed(GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, gpointer data) {
+    (void)monitor; (void)file; (void)other; (void)event; (void)data;
+    if (reload) g_source_remove(reload);
+    reload = g_timeout_add(300, reload_abbreviations, NULL);
+}
+
 static void focus_in(IBusEngine *engine) {
+    ibus_engine_register_properties(engine, build_menu());
     ((TKeyEngine *)engine)->reports = FALSE;
     ((TKeyEngine *)engine)->missed = 0;
     forget_word();
@@ -295,32 +381,45 @@ static void focus_in(IBusEngine *engine) {
     ibus_engine_get_surrounding_text(engine, NULL, NULL, NULL);
 }
 
-#if IBUS_CHECK_VERSION(1, 5, 27)
-static void focus_in_id(IBusEngine *engine, const gchar *path, const gchar *client) {
-    (void)path;
+static void leave(IBusEngine *engine) {
+    stop_pacing((TKeyEngine *)engine);
+    forget_word();
+}
+
+static void focus_in_id(IBusEngine *engine, const gchar *path, const gchar *client, gpointer data) {
+    (void)path; (void)data;
     ((TKeyEngine *)engine)->shell = g_strcmp0(client, "gnome-shell") == 0;
     focus_in(engine);
 }
 
-// Without has-focus-id, IBus does not say who the client is.
+static void focus_out_id(IBusEngine *engine, const gchar *path, gpointer data) {
+    (void)path; (void)data;
+    leave(engine);
+}
+
+// From 1.5.27 on, IBus says who the client is if asked. This looks for it when
+// running, so that one build serves older versions too.
 static IBusEngine *create(IBusFactory *factory, const gchar *name, gpointer data) {
     (void)data;
     static int count;
     char path[64];
     g_snprintf(path, sizeof path, "/org/freedesktop/IBus/Engine/tKey/%d", ++count);
-    return g_object_new(tkey_engine_get_type(), "engine-name", name, "object-path", path, "connection",
-        ibus_service_get_connection((IBusService *)factory), "has-focus-id", TRUE, NULL);
+    GType type = tkey_engine_get_type();
+    GObjectClass *klass = g_type_class_ref(type);
+    gboolean named = g_object_class_find_property(klass, "has-focus-id") != NULL;
+    g_type_class_unref(klass);
+    IBusEngine *engine = g_object_new(type, "engine-name", name, "object-path", path, "connection",
+        ibus_service_get_connection((IBusService *)factory), named ? "has-focus-id" : NULL, TRUE, NULL);
+    if (named) {
+        g_signal_connect(engine, "focus-in-id", G_CALLBACK(focus_in_id), NULL);
+        g_signal_connect(engine, "focus-out-id", G_CALLBACK(focus_out_id), NULL);
+    }
+    return engine;
 }
-#endif
 
 static void enable(IBusEngine *engine) {
     forget_word();
     ibus_engine_get_surrounding_text(engine, NULL, NULL, NULL);
-}
-
-static void leave(IBusEngine *engine) {
-    stop_pacing((TKeyEngine *)engine);
-    forget_word();
 }
 
 static void client_reset(IBusEngine *engine) {
@@ -348,10 +447,9 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     int caret = (int)MIN(MIN(cursor, anchor), (guint)length);
     int after = (int)length - caret;
     if (awaiting) {
-        int kept = written - waiting_count;
-        gboolean whole = !before_seen && word_at(left, before, caret, before_count, 0);
+        gboolean whole = awaiting != PAUSE && !before_seen && word_at(left, before, caret, before_count, 0);
         gboolean gone = awaiting == GONE && before_seen && caret == caret_at - (before_count - kept)
-            && word_at(left, word, caret, kept, 0);
+            && word_at(left, before, caret, kept, 0);
         g_free(left);
         if (whole) {
             before_seen = TRUE;
@@ -414,9 +512,7 @@ static void tkey_engine_class_init(TKeyEngineClass *klass) {
     base->set_capabilities = set_capabilities;
     base->set_content_type = set_content_type;
     base->focus_in = focus_in;
-#if IBUS_CHECK_VERSION(1, 5, 27)
-    base->focus_in_id = focus_in_id;
-#endif
+    base->property_activate = menu_chosen;
     base->focus_out = leave;
     base->reset = client_reset;
     base->set_surrounding_text = surrounding;
@@ -431,13 +527,12 @@ static void stopped(IBusBus *bus, gpointer data) {
 
 int main(int argc, char **argv) {
     const char *how = g_getenv("TKEY_ERASE");
-    const char *method = g_getenv("TKEY_METHOD");
     // For an application that is judged wrongly.
     if (how)
         chosen = !strcmp(how, "surrounding") ? SURROUNDING : !strcmp(how, "terminal") ? TERMINAL
             : !strcmp(how, "backspace") ? BACKSPACE : AUTO;
-    tk_configure(method && !strcmp(method, "vni"), false, false);
-    tk_options(true, false);
+    load_settings();
+    apply_settings();
     ibus_init();
     IBusBus *bus = ibus_bus_new();
     if (!ibus_bus_is_connected(bus)) {
@@ -446,11 +541,12 @@ int main(int argc, char **argv) {
     }
     g_signal_connect(bus, "disconnected", G_CALLBACK(stopped), NULL);
     IBusFactory *factory = ibus_factory_new(ibus_bus_get_connection(bus));
-#if IBUS_CHECK_VERSION(1, 5, 27)
     g_signal_connect(factory, "create-engine", G_CALLBACK(create), NULL);
-#else
-    ibus_factory_add_engine(factory, "tkey", tkey_engine_get_type());
-#endif
+    char *folder = config_path(NULL), *path = config_path("gotat.txt");
+    g_mkdir_with_parents(folder, 0700);
+    GFile *list = g_file_new_for_path(path);
+    GFileMonitor *monitor = g_file_monitor_file(list, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+    if (monitor) g_signal_connect(monitor, "changed", G_CALLBACK(abbreviations_changed), NULL);
     if (argc > 1 && !strcmp(argv[1], "--ibus"))
         ibus_bus_request_name(bus, "org.freedesktop.IBus.tKey", 0);
     ibus_main();
