@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component>
+  <name>org.freedesktop.IBus.tKey</name>
+  <description>tKey Vietnamese input</description>
+  <exec>@EXEC@ --ibus</exec>
+  <version>@VERSION@</version>
+  <author>tKey</author>
+  <license>GPL-2.0-or-later</license>
+  <homepage>https://github.com/mtoan2111/tKey</homepage>
+  <textdomain>tkey</textdomain>
+  <engines>
+    <engine>
+      <name>tkey</name>
+      <language>vi</language>
+      <license>GPL-2.0-or-later</license>
+      <author>tKey</author>
+      <layout>us</layout>
+      <longname>tKey</longname>
+      <description>tKey Vietnamese input</description>
+      <symbol>V</symbol>
+      <rank>50</rank>
+    </engine>
+  </engines>
+</component>
