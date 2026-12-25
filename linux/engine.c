@@ -4,7 +4,8 @@
 //
 // How the old letters are erased depends on the application:
 //   surrounding  it lets an input method delete text next to the caret. Letters
-//                are committed too, so that everything arrives by one route.
+//                are committed too, so that everything arrives by one route. Only
+//                once it has shown that it reports the text that was typed.
 //   terminal     it passes committed text on to a program, for which DEL erases:
 //                both go in one commit. Terminals may claim surrounding text and
 //                then ignore the deletion, so this is decided first.
@@ -97,7 +98,9 @@ static Erase route(const TKeyEngine *self) {
     if (chosen != AUTO) return chosen;
     if (self->purpose == PURPOSE_TERMINAL) return TERMINAL;
     if (self->shell || self->captures) return BACKSPACE;
-    return self->caps & IBUS_CAP_SURROUNDING_TEXT ? SURROUNDING : BACKSPACE;
+    // Google Docs in Firefox offers the text of a hidden field that is always empty,
+    // so deleting there must wait until the application has shown what was typed.
+    return self->caps & IBUS_CAP_SURROUNDING_TEXT && self->agrees ? SURROUNDING : BACKSPACE;
 }
 
 static gboolean protected_field(const TKeyEngine *self) {
@@ -124,6 +127,7 @@ static void commit(IBusEngine *engine, const uint16_t *units, int count) {
 // the bridge to those loses one of two Backspaces in a row.
 #define PACE_MS 20
 #define LET_GO_MS 4
+#define ASK_MS 5
 // How long to wait for a report. An application that has reported before does so
 // again, but on a busy computer it can take a second.
 #define FIRST_MS 300
@@ -144,6 +148,8 @@ static Key cause;
 static uint16_t before[G_N_ELEMENTS(word)];
 static int before_count, before_untouched, kept, erased;
 static gboolean before_seen, answered;
+// The letters are gone, but the text looks different from what was expected.
+static gboolean odd;
 // The last report: the caret, whether text is selected, and how much follows.
 static int caret_at, after_caret;
 static gboolean selected;
@@ -252,11 +258,19 @@ static void await(TKeyEngine *self, int what) {
     stop_timer();
     awaiting = what;
     waiting_since = g_get_monotonic_time();
-    timer = g_timeout_add(PACE_MS, look_again, self);
+    timer = g_timeout_add(ASK_MS, look_again, self);
+}
+
+// Soon at first, for an application that has to be asked every time.
+static gboolean ask_again(TKeyEngine *self, int passed) {
+    ask(self);
+    timer = g_timeout_add(passed < PACE_MS ? ASK_MS : PACE_MS, look_again, self);
+    return G_SOURCE_REMOVE;
 }
 
 static void erase_waiting(TKeyEngine *self) {
     erased = waiting_erase;
+    odd = FALSE;
     await(self, GONE);
     for (; waiting_erase; --waiting_erase) stroke(&self->parent, IBUS_KEY_BackSpace, 14);
 }
@@ -285,10 +299,8 @@ static gboolean look_again(gpointer data) {
     int passed = ms_since(waiting_since);
     gboolean known = before_seen && self->reports;
     if (awaiting == WHOLE) {
-        if (answered && self->agrees ? ms_since(edit_before) < LATE_MS : passed < (self->agrees ? REPORT_MS : FIRST_MS)) {
-            ask(self);
-            return G_SOURCE_CONTINUE;
-        }
+        if (answered && self->agrees ? ms_since(edit_before) < LATE_MS : passed < (self->agrees ? REPORT_MS : FIRST_MS))
+            return ask_again(self, passed);
         if (answered && self->agrees) word_gone(self);
         else {
             self->silent = !answered;
@@ -297,10 +309,8 @@ static gboolean look_again(gpointer data) {
         // Both have dealt with the timer that is running here.
         return G_SOURCE_REMOVE;
     }
-    if (passed <= (known ? REPORT_MS : PACE_MS * erased)) {
-        if (known) ask(self);
-        return G_SOURCE_CONTINUE;
-    }
+    if (passed <= (!known ? PACE_MS * erased : odd ? FIRST_MS : REPORT_MS))
+        return known ? ask_again(self, passed) : G_SOURCE_CONTINUE;
     if (known && ++self->missed == 3) self->reports = FALSE;
     letters_gone(self);
     return G_SOURCE_REMOVE;
@@ -579,7 +589,9 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     self->silent = FALSE;
     if (awaiting) {
         gboolean whole = awaiting != PAUSE && !before_seen && word_at(left, before, caret, before_count, 0);
-        gboolean gone = awaiting == GONE && before_seen && caret == caret_at - (before_count - kept)
+        // LibreOffice leaves out a space at the end, so the caret can be further left.
+        int expected = caret_at - (before_count - kept);
+        gboolean gone = awaiting == GONE && before_seen && (caret == expected || (!kept && caret < expected))
             && word_at(left, before, caret, kept, 0);
         // Text from before the last edit, still on its way.
         gboolean late = ms_since(edit_before) < SETTLED_MS;
@@ -598,7 +610,8 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
             self->reports = TRUE;
             self->missed = 0;
             letters_gone(self);
-        } else if (before_seen && after < after_caret) {
+        } else if (before_seen && caret <= expected) odd = TRUE;
+        else if (before_seen && after < after_caret) {
             // The first Backspace went to a completion selected after the caret.
             after_caret = after;
             stroke(engine, IBUS_KEY_BackSpace, 14);
@@ -615,8 +628,9 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     gboolean same = word_at(left, word, caret, written, 0);
     // The letter was there and is gone without another key: the field hands keys
     // to something else, as Google Docs and terminals in web pages do. What such a
-    // field holds says nothing about the text.
-    if (!same && seen_since_key && !settled && caret < was_at) self->captures = TRUE;
+    // field holds says nothing about the text. An application that reports only
+    // before each key never shows the letter at all.
+    if (!same && !settled && (seen_since_key ? caret < was_at : !length && !self->agrees)) self->captures = TRUE;
     else if (same && written > 1) self->captures = FALSE;
     if (same || (typed && caret && left[caret - 1] == typed)) seen_since_key = TRUE;
     if (same) {
