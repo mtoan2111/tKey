@@ -10,7 +10,7 @@ run('cargo','build','--locked','--release','--lib')
 target = Path(os.environ.get('CARGO_TARGET_DIR', root / 'target'))
 flags = subprocess.check_output(['pkg-config','--cflags','--libs','ibus-1.0'], text=True).split()
 binary = out / 'ibus-engine-tkey'
-run(os.environ.get('CC','cc'),'-std=c11','-O2','-Wall','-Wextra','-Icore','linux/engine.c',
+run(os.environ.get('CC','cc'),'-std=gnu11','-O2','-Wall','-Wextra','-Icore','linux/engine.c',
     str(target / 'release/libtkey.a'),*flags,'-lpthread','-ldl','-lm','-Wl,--gc-sections','-s','-o',str(binary))
 version = os.environ.get('TKEY_VERSION') or re.search(r'^version = "(.+)"', (root / 'Cargo.toml').read_text(), re.M).group(1)
 component = (root / 'linux/tkey.xml.in').read_text(encoding='utf8')
