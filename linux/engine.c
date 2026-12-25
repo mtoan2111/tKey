@@ -102,8 +102,6 @@ static gboolean stale;
 static gboolean by_key;
 // The application has reported the word since the last key.
 static gboolean seen_since_key;
-// It has reported anything since the last change.
-static gboolean heard;
 
 // Firefox resets the input method within 2 ms of every edit tKey makes. A reset
 // that close to an edit is an answer to it and not the user moving away.
@@ -136,7 +134,6 @@ static void remember(int erase, const uint16_t *units, int count) {
     written = erase < written ? written - erase : 0;
     untouched = MIN(untouched, written);
     stale = TRUE;
-    heard = FALSE;
     for (int i = 0; i < count; ++i) {
         gboolean ends = units[i] < 128 && !g_ascii_isalnum((gchar)units[i]);
         if (ends || written == G_N_ELEMENTS(word)) written = untouched = 0;
@@ -163,9 +160,21 @@ static void stroke(IBusEngine *engine, guint keyval, guint keycode) {
     ibus_engine_forward_key_event(engine, keyval, keycode, IBUS_RELEASE_MASK);
 }
 
+// GNOME Shell passes on only the last of several texts committed at nearly the same
+// time, so they are joined while keys that had to wait are worked off, and nothing
+// is asked of the application right after a text.
+static GString *joined;
+static gint64 last_commit;
+
 static void commit(IBusEngine *engine, const uint16_t *units, int count) {
     char *text = g_utf16_to_utf8(units, count, NULL, NULL, NULL);
     if (!text) return;
+    if (joined) {
+        g_string_append(joined, text);
+        g_free(text);
+        return;
+    }
+    last_commit = g_get_monotonic_time();
     ibus_engine_commit_text(engine, ibus_text_new_from_string(text));
     g_free(text);
 }
@@ -234,7 +243,7 @@ static gint64 waiting_since, edit_before;
 static Key cause;
 static uint16_t before[G_N_ELEMENTS(word)];
 static int before_count, before_untouched, kept, erased;
-static gboolean before_seen, answered, heard_before, key_before;
+static gboolean before_seen, answered, key_before;
 // The letters are gone, but the text looks different from what was expected.
 static gboolean odd;
 // The last report: the caret, whether text is selected, and how much follows.
@@ -253,6 +262,7 @@ static int ms_since(gint64 then) {
 // Firefox and LibreOffice keep the report of text they were given until something
 // else happens. An empty commit writes nothing and makes them report.
 static void ask(TKeyEngine *self) {
+    if (self->shell && ms_since(last_commit) < PACE_MS) return;
     if (!selected) ibus_engine_commit_text(&self->parent, ibus_text_new_from_static_string(""));
 }
 
@@ -273,20 +283,49 @@ static gboolean plain(const Key *key) {
         && (key->keyval == IBUS_KEY_BackSpace || (key->keyval >= 32 && key->keyval < 127));
 }
 
+static void take_in_held(void);
+static void delete_and_write(TKeyEngine *self);
+
+// Works off the held keys, of which there are only letters and Backspace, in one go.
+static void write_held(TKeyEngine *self) {
+    if (!self->captures) {
+        waiting_count = waiting_erase = 0;
+        memcpy(before, word, sizeof before);
+        before_count = written;
+        take_in_held();
+        delete_and_write(self);
+        return;
+    }
+    joined = g_string_new(NULL);
+    while (!g_queue_is_empty(&held)) {
+        Key *key = g_queue_pop_head(&held);
+        uint16_t letter = (uint16_t)key->keyval;
+        if (!handle_key(self, key) && key->keyval != IBUS_KEY_BackSpace) commit(&self->parent, &letter, 1);
+        g_free(key);
+    }
+    GString *all = joined;
+    joined = NULL;
+    if (all->len) {
+        last_commit = g_get_monotonic_time();
+        ibus_engine_commit_text(&self->parent, ibus_text_new_from_string(all->str));
+    }
+    g_string_free(all, TRUE);
+    // The text took the preedit away.
+    if (composing) show_composed(self);
+}
+
 static void release_keys(TKeyEngine *self) {
+    if (keys_lost(self) && !timer && !g_queue_is_empty(&held)) {
+        write_held(self);
+        return;
+    }
     while (!timer && !g_queue_is_empty(&held)) {
         if (!self->shell && plain(g_queue_peek_head(&held))) {
             pace(self);
             return;
         }
         Key *key = g_queue_pop_head(&held);
-        gboolean done = handle_key(self, key);
-        if (!done && keys_lost(self)) {
-            // Only letters and Backspace are held then.
-            uint16_t letter = (uint16_t)key->keyval;
-            if (key->keyval == IBUS_KEY_BackSpace) ibus_engine_delete_surrounding_text(&self->parent, -1, 1);
-            else commit(&self->parent, &letter, 1);
-        } else if (!done) {
+        if (!handle_key(self, key)) {
             ibus_engine_forward_key_event(&self->parent, key->keyval, key->keycode, key->state);
             if (!self->shell) {
                 ibus_engine_forward_key_event(&self->parent, key->keyval, key->keycode, key->state | IBUS_RELEASE_MASK);
@@ -323,6 +362,8 @@ static void take_in_held(void) {
         }
         count = MAX(count, 0);
         remember(erase, out, count);
+        by_key = FALSE;
+        typed = 0;
         waiting_erase += MAX(erase - waiting_count, 0);
         waiting_count = MAX(waiting_count - erase, 0);
         memcpy(waiting + waiting_count, out, (size_t)count * sizeof *out);
@@ -478,7 +519,7 @@ static gboolean look_again(gpointer data) {
     }
     if (awaiting == WHOLE) {
         // A key passed on may still be on its way, and will be reported.
-        if (keys_lost(self) && self->agrees && !key_before && !heard_before && !answered
+        if (keys_lost(self) && self->agrees && !key_before && !answered
             && passed >= (waiting_since - edit_before < LATE_MS * 1000 ? TRUST_MS : FIRST_MS)) {
             word_seen(self);
             return G_SOURCE_REMOVE;
@@ -548,7 +589,6 @@ static void replace(TKeyEngine *self, const Key *key, int erase, const uint16_t 
     gboolean stale_before = stale;
     key_before = by_key;
     before_seen = known && written && !stale;
-    heard_before = heard;
     answered = FALSE;
     remember(erase, units, count);
     by_key = FALSE;
@@ -864,7 +904,6 @@ static void surrounding(IBusEngine *engine, IBusText *text, guint cursor, guint 
     reported = g_strdup(all);
     reported_caret = MIN(cursor, (guint)length);
     self->silent = FALSE;
-    heard = TRUE;
     if (awaiting == PROBE) {
         g_free(left);
         if (!shows(word, written, 0)) return;
