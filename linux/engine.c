@@ -234,7 +234,7 @@ static gint64 waiting_since, edit_before;
 static Key cause;
 static uint16_t before[G_N_ELEMENTS(word)];
 static int before_count, before_untouched, kept, erased;
-static gboolean before_seen, answered, heard_before;
+static gboolean before_seen, answered, heard_before, key_before;
 // The letters are gone, but the text looks different from what was expected.
 static gboolean odd;
 // The last report: the caret, whether text is selected, and how much follows.
@@ -477,7 +477,8 @@ static gboolean look_again(gpointer data) {
         return G_SOURCE_REMOVE;
     }
     if (awaiting == WHOLE) {
-        if (keys_lost(self) && self->agrees && !heard_before && !answered
+        // A key passed on may still be on its way, and will be reported.
+        if (keys_lost(self) && self->agrees && !key_before && !heard_before && !answered
             && passed >= (waiting_since - edit_before < LATE_MS * 1000 ? TRUST_MS : FIRST_MS)) {
             word_seen(self);
             return G_SOURCE_REMOVE;
@@ -544,7 +545,8 @@ static void replace(TKeyEngine *self, const Key *key, int erase, const uint16_t 
     // An abbreviation can be longer than the last word. Then nothing is known.
     gboolean known = erase <= written && !self->captures;
     kept = known ? written - erase : 0;
-    gboolean stale_before = stale, by_key_before = by_key;
+    gboolean stale_before = stale;
+    key_before = by_key;
     before_seen = known && written && !stale;
     heard_before = heard;
     answered = FALSE;
@@ -573,7 +575,7 @@ static void replace(TKeyEngine *self, const Key *key, int erase, const uint16_t 
         else if (known && before_count && stale_before && !self->silent) {
             await(self, WHOLE);
             // After a key passed on, the report comes by itself.
-            if (!by_key_before) ask(self);
+            if (!key_before) ask(self);
         } else erase_waiting(self);
         if (!known) awaiting = PAUSE;
         break;
@@ -584,7 +586,7 @@ static void replace(TKeyEngine *self, const Key *key, int erase, const uint16_t 
             waiting_erase = erase;
             if (before_count && stale_before && !self->silent) {
                 await(self, WHOLE);
-                if (!by_key_before) ask(self);
+                if (!key_before) ask(self);
             } else delete_and_write(self);
             break;
         }

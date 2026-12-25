@@ -25,7 +25,9 @@ Biểu tượng **V** là đang gõ tiếng Việt, **E** là đang tắt. Bấm
 
 Danh sách gõ tắt là tệp `~/.config/tkey/gotat.txt`. Mỗi dòng gồm mã, một phím Tab và nội dung, giống tệp xuất từ tKey trên Windows và macOS. Lưu tệp là dùng được ngay: gõ mã rồi nhấn phím cách. Gõ tắt chạy cả khi đang ở **E**.
 
-Ô mật khẩu được để nguyên. Terminal không cho biết lúc nào đang hỏi mật khẩu (`sudo`), nên hãy chuyển sang **E** trước khi gõ mật khẩu ở đó.
+Ô mật khẩu được để nguyên. Khi một chương trình trong terminal hỏi mật khẩu (`sudo`, `ssh`, `passwd`), tKey cũng ngừng bỏ dấu, ở mọi terminal, cho đến khi nhập xong. Nếu câu hỏi nằm trên máy khác, chẳng hạn chạy `sudo` sau khi đã `ssh` sang đó, tKey không biết được: hãy chuyển sang **E** trước.
+
+Trên GNOME 50 (Ubuntu 26.04), GNOME không cho bộ gõ gửi phím Backspace. Vì vậy trong vài chỗ không báo lại nội dung, như Google Docs hay terminal của VS Code, từ đang gõ có gạch chân cho đến khi gõ xong từ. Các ô nhập khác không có gạch chân.
 
 ## Nếu một ứng dụng gõ sai
 
